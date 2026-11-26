@@ -4,8 +4,8 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, fold_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{archive::{self}, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind, Conflict}, health};
-use f76manager_tui::{features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
+use f76manager_tui::{archive::{self}, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health};
+use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
 #[derive(Parser)]
@@ -34,7 +34,7 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
     }
 }
 #[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
-struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: Vec<Conflict>, conflict_selected: usize, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>,
+struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_channel: Channel,
     themes: Vec<Theme>, theme_warnings: Vec<String>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool }
@@ -87,8 +87,8 @@ impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
         App { state, state_file, page: Feature::Dashboard, selected: 0, notice: "F76 Manager - Linux TUI, press ? for keys".into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
-            backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: Vec::new(),
-            conflict_selected: 0, health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()),
+            backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
+            health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()),
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
             themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)) }
     }
@@ -114,10 +114,17 @@ impl App {
         self.save()
     }
     fn refresh_conflicts(&mut self) -> Result<()> {
-        self.conflicts = deploy::analyze_conflicts(&self.state.mods)?;
-        self.conflict_selected = self.conflict_selected.min(self.conflicts.len().saturating_sub(1));
+        self.conflicts.load(deploy::analyze_conflicts(&self.state.mods)?);
         self.page = Feature::Conflicts;
-        self.notice = format!("{} conflicts among enabled mods; asset overlaps involving BA2 have game-dependent precedence", self.conflicts.len());
+        self.notice = self.conflicts.summary();
+        Ok(())
+    }
+    /// Make the chosen mod win the selected overlap: move it below the others, save, and scan again.
+    fn conflict_make_winner(&mut self) -> Result<()> {
+        let outcome = self.conflicts.promote_selected(&mut self.state)?;
+        self.save()?;
+        self.conflicts.load(deploy::analyze_conflicts(&self.state.mods)?);
+        self.notice = if outcome.changed { format!("{}. Press d on the Mods page to deploy.", outcome.message) } else { outcome.message };
         Ok(())
     }
     /// Enter on a health finding: go to the page where it is fixed, or show its detail when there is no such page.
@@ -793,11 +800,15 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Groups: c create/e rename/Space toggle/r remove • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
-                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts && !app.conflicts.is_empty() => app.conflict_selected = (app.conflict_selected + 1).min(app.conflicts.len()-1),
-                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Conflicts => app.conflict_selected = app.conflict_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Conflicts => app.conflicts.move_selection(-1),
+                    KeyCode::Left | KeyCode::Char('h') if app.page == Feature::Conflicts => app.conflicts.move_candidate(-1),
+                    KeyCode::Right | KeyCode::Char('l') if app.page == Feature::Conflicts => app.conflicts.move_candidate(1),
+                    KeyCode::Char('v') if app.page == Feature::Conflicts => { let other = app.conflicts.tab.other(); app.conflicts.set_tab(other); },
+                    KeyCode::Char('w') | KeyCode::Enter if app.page == Feature::Conflicts => { let result = app.conflict_make_winner(); report(app, "Make winner", result); },
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Dashboard && !app.health.is_empty() => app.health_selected = (app.health_selected + 1).min(app.health.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Dashboard => app.health_selected = app.health_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Backups && !app.backups.is_empty() => app.backup_selected = (app.backup_selected + 1).min(app.backups.len()-1),
@@ -935,13 +946,23 @@ fn draw(f: &mut Frame, app: &App) {
             let mut list_state = ListState::default(); if !app.ba2_entries.is_empty() { list_state.select(Some(app.ba2_selected.min(app.ba2_entries.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Conflicts => {
-            let items = if app.conflicts.is_empty() {
-                vec![ListItem::new("No overlapping paths found among enabled mods.")]
+            let visible = app.conflicts.visible();
+            let items = if visible.is_empty() {
+                vec![ListItem::new(if app.conflicts.all.is_empty() { "No overlapping paths found among enabled mods." } else { "Nothing in this view. Press v to switch." })]
             } else {
-                app.conflicts.iter().map(|conflict| ListItem::new(format!("{}\nMods: {}\n{}", conflict.path, conflict.mods.join(" → "), conflict.resolution))).collect::<Vec<_>>()
+                visible.iter().enumerate().map(|(row, conflict)| {
+                    let mut text = format!("[{}] {}\nMods: {}\n{}", conflict.status.label(), conflict.path, conflict.mods.join(" → "), conflict.resolution);
+                    if row == app.conflicts.selected {
+                        let candidates = app.conflicts.candidates();
+                        if candidates.is_empty() { text.push_str("\nNothing to resolve here"); }
+                        else { text.push_str(&format!("\nMake winner: {}   (h/l choose, w apply)", candidates.iter().enumerate().map(|(i, name)| if i == app.conflicts.candidate { format!("[{name}]") } else { name.clone() }).collect::<Vec<_>>().join(" ")) ); }
+                    }
+                    ListItem::new(text)
+                }).collect::<Vec<_>>()
             };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Conflicts • enabled mods • j/k select • 6 refresh • 2 back")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let mut list_state = ListState::default(); if !app.conflicts.is_empty() { list_state.select(Some(app.conflict_selected.min(app.conflicts.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+            let (real, harmless) = app.conflicts.counts();
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Conflicts • {} • {real} differ, {harmless} identical", app.conflicts.tab.label())).title_bottom("j/k select • h/l pick a mod • w make it the winner • v switch view • 6 rescan")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut list_state = ListState::default(); if !visible.is_empty() { list_state.select(Some(app.conflicts.selected.min(visible.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Backups => {
             let items = if app.backups.is_empty() { vec![ListItem::new("No backups found.")] }
@@ -1657,7 +1678,38 @@ mod tui_feature_tests {
         add_folder_mod(&mut app, &dir, "First", &[("Meshes/Rock.nif", "a")]);
         add_folder_mod(&mut app, &dir, "Second", &[("meshes/rock.nif", "b")]);
         app.refresh_conflicts().unwrap();
-        assert!(app.conflicts.iter().any(|c| c.mods == vec!["First".to_string(), "Second".to_string()] && c.resolution.contains("Winner: Second")), "{:?}", app.conflicts);
+        assert!(app.conflicts.all.iter().any(|c| c.mods == vec!["First".to_string(), "Second".to_string()] && c.resolution.contains("Winner: Second")), "{:?}", app.conflicts);
+    }
+
+    #[test]
+    fn the_conflicts_page_splits_identical_copies_and_makes_a_winner() {
+        let dir = Scratch::new("tui-make-winner");
+        let mut app = app_in(&dir, false);
+        add_folder_mod(&mut app, &dir, "First", &[("Meshes/rock.nif", "aaaa"), ("same.txt", "same")]);
+        add_folder_mod(&mut app, &dir, "Second", &[("meshes/rock.nif", "bbbb"), ("SAME.txt", "same")]);
+        add_folder_mod(&mut app, &dir, "Third", &[("MESHES/ROCK.NIF", "cccc")]);
+        app.refresh_conflicts().unwrap();
+        assert!(app.notice.contains("2 conflict(s) with different contents; 2 identical"), "{}", app.notice);
+        let screen = rendered(&app);
+        assert!(screen.contains("Conflicts") && screen.contains("[Differs]") && screen.contains("First → Second → Third"), "{screen}");
+        assert!(screen.contains("Make winner: [First] Second"), "the selected row offers the mods that are not winning: {screen}");
+        assert!(!screen.contains("same.txt"), "identical copies are on the other view");
+
+        app.conflicts.move_candidate(1);
+        assert_eq!(app.conflicts.candidate_name().as_deref(), Some("Second"));
+        app.conflict_make_winner().unwrap();
+        let names = app.state.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names, ["First", "Third", "Second"], "Second moved below Third and nothing else moved");
+        assert!(app.state.deployment_pending && app.notice.contains("Press d on the Mods page"), "{}", app.notice);
+        let saved: State = serde_json::from_slice(&fs::read(&app.state_file).unwrap()).unwrap();
+        assert_eq!(saved.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), names);
+        assert_eq!(app.conflicts.current().unwrap().winner.as_deref(), Some("Second"));
+
+        let other = app.conflicts.tab.other();
+        app.conflicts.set_tab(other);
+        let screen = rendered(&app);
+        assert!(screen.contains("[Identical]") && screen.contains("same.txt") && screen.contains("Nothing to resolve here"), "{screen}");
+        assert!(app.conflict_make_winner().is_err(), "an identical overlap has no winner to pick");
     }
 
     // ---- health check

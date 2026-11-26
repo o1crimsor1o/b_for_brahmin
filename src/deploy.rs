@@ -7,7 +7,7 @@ use crate::{
     validate_relative, ArchiveList, DeployedFile, ModEntry, State,
 };
 use anyhow::{Context, Result};
-use std::{collections::{BTreeMap, HashMap}, fs, io, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::{BTreeMap, HashMap, HashSet}, fs, io, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
 fn nanos() -> Result<u128> { Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()) }
 
@@ -431,19 +431,117 @@ pub fn restore_backup(state: &mut State, state_file: &Path, selected: &BackupEnt
 // Conflicts and library copying
 // ---------------------------------------------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Conflict { pub path: String, pub mods: Vec<String>, pub resolution: String }
+/// How the copies of one overlapping path compare. Identical copies are harmless: load order does not change what the game sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictStatus {
+    /// The contents differ, so the mod that loads last (or the game's own rules for archives) decides what you get.
+    Differs,
+    /// Every copy has the same size and SHA-256.
+    Identical,
+    /// Could not be compared, for example a texture inside a BA2 against a loose `.dds`, or an unreadable file.
+    Unknown,
+}
 
-type ConflictMap = HashMap<String, (String, Vec<(usize, String, bool)>)>;
-fn add_conflict_source(map: &mut ConflictMap, path: &Path, entry: &ModEntry, is_ba2: bool) {
-    let group = map.entry(fold_path(path)).or_insert_with(|| (path.to_string_lossy().replace('\\', "/"), Vec::new()));
-    if !group.1.iter().any(|(_, name, _)| name == &entry.name) {
-        group.1.push((entry.load_order, entry.name.clone(), is_ba2));
-        group.1.sort_by_key(|(order, _, _)| *order);
+impl ConflictStatus {
+    pub fn label(self) -> &'static str { match self { Self::Differs => "Differs", Self::Identical => "Identical", Self::Unknown => "Unknown" } }
+    /// Identical copies are the only ones that never need attention.
+    pub fn is_harmless(self) -> bool { self == Self::Identical }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conflict {
+    pub path: String,
+    /// Every mod that provides the path, in load order.
+    pub mods: Vec<String>,
+    pub resolution: String,
+    pub status: ConflictStatus,
+    /// The mod that wins by load order when the copies are loose files. `None` when a BA2 is involved and the game decides.
+    pub winner: Option<String>,
+}
+
+impl Conflict {
+    /// Mods that would have to load below the others for `candidate` to win, in other words everything but the candidate.
+    /// `None` when the candidate does not take part or load order does not decide this overlap.
+    pub fn others_than(&self, candidate: &str) -> Option<Vec<String>> {
+        if self.winner.is_none() || !self.mods.iter().any(|name| name == candidate) { return None; }
+        Some(self.mods.iter().filter(|name| name.as_str() != candidate).cloned().collect())
     }
 }
 
-/// Files provided by more than one enabled mod: the deployed paths themselves, and the assets inside BA2 archives.
+/// Where the bytes of one copy live.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Source { File(PathBuf), Entry { archive: PathBuf, name: String } }
+
+struct Owner { order: usize, name: String, is_ba2: bool, source: Source }
+type ConflictMap = HashMap<String, (String, Vec<Owner>)>;
+fn add_conflict_source(map: &mut ConflictMap, path: &Path, entry: &ModEntry, source: Source) {
+    let is_ba2 = entry.source.is_file();
+    let group = map.entry(fold_path(path)).or_insert_with(|| (path.to_string_lossy().replace('\\', "/"), Vec::new()));
+    if !group.1.iter().any(|owner| owner.name == entry.name) {
+        group.1.push(Owner { order: entry.load_order, name: entry.name.clone(), is_ba2, source });
+        group.1.sort_by_key(|owner| owner.order);
+    }
+}
+
+/// Size and hash of every copy that sits in more than one mod. Files are measured first and only hashed when the sizes agree,
+/// so a texture pack with a thousand real differences never reads most of its data.
+#[derive(Default)]
+struct Probe { sizes: HashMap<Source, (u64, bool)>, hashes: HashMap<Source, String> }
+
+impl Probe {
+    fn measure(&mut self, groups: &[&Vec<Owner>]) {
+        let mut by_archive: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        for owner in groups.iter().flat_map(|owners| owners.iter()) {
+            match &owner.source {
+                Source::File(path) => if let Ok(metadata) = fs::metadata(path) { self.sizes.insert(owner.source.clone(), (metadata.len(), false)); },
+                Source::Entry { archive, name } => { by_archive.entry(archive.clone()).or_default().insert(name.clone()); }
+            }
+        }
+        for (archive, wanted) in by_archive {
+            if let Ok(found) = ba2::entry_info(&archive, &wanted, false) {
+                for (name, info) in found { self.sizes.insert(Source::Entry { archive: archive.clone(), name }, (info.size, info.texture)); }
+            }
+        }
+    }
+
+    fn hash(&mut self, sources: &[&Source]) {
+        let mut by_archive: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        for source in sources {
+            match source {
+                Source::File(path) => if let Ok(digest) = hash_file(path) { self.hashes.insert((*source).clone(), digest); },
+                Source::Entry { archive, name } => { by_archive.entry(archive.clone()).or_default().insert(name.clone()); }
+            }
+        }
+        for (archive, wanted) in by_archive {
+            if let Ok(found) = ba2::entry_info(&archive, &wanted, true) {
+                for (name, info) in found { if let Some(digest) = info.sha256 { self.hashes.insert(Source::Entry { archive: archive.clone(), name }, digest); } }
+            }
+        }
+    }
+}
+
+fn is_dds(source: &Source) -> bool {
+    let name = match source { Source::File(path) => path.to_string_lossy().to_lowercase(), Source::Entry { name, .. } => name.to_lowercase() };
+    name.ends_with(".dds")
+}
+
+/// Different sizes mean different contents. Equal sizes are compared by hash. A BA2 texture against a loose `.dds` is not
+/// comparable (the archive stores it split into chunks), so it stays unknown.
+fn classify(owners: &[Owner], probe: &Probe) -> ConflictStatus {
+    let measured = owners.iter().map(|owner| probe.sizes.get(&owner.source)).collect::<Vec<_>>();
+    let texture = measured.iter().any(|entry| entry.is_some_and(|(_, texture)| *texture));
+    let loose_dds = owners.iter().any(|owner| matches!(owner.source, Source::File(_)) && is_dds(&owner.source));
+    if texture && loose_dds { return ConflictStatus::Unknown; }
+    let sizes = measured.iter().filter_map(|entry| entry.map(|(size, _)| *size)).collect::<HashSet<_>>();
+    if sizes.len() > 1 { return ConflictStatus::Differs; }
+    if measured.iter().any(Option::is_none) { return ConflictStatus::Unknown; }
+    let digests = owners.iter().filter_map(|owner| probe.hashes.get(&owner.source)).collect::<HashSet<_>>();
+    if owners.iter().any(|owner| !probe.hashes.contains_key(&owner.source)) { return ConflictStatus::Unknown; }
+    if digests.len() == 1 { ConflictStatus::Identical } else { ConflictStatus::Differs }
+}
+
+/// Files provided by more than one enabled mod: the deployed paths themselves, and the assets inside BA2 archives. Each overlap
+/// is classified as identical, different or unknown by comparing the real contents.
 pub fn analyze_conflicts(mods: &[ModEntry]) -> Result<Vec<Conflict>> {
     let mut deployed_paths = ConflictMap::new();
     let mut asset_paths = ConflictMap::new();
@@ -453,12 +551,13 @@ pub fn analyze_conflicts(mods: &[ModEntry]) -> Result<Vec<Conflict>> {
         if entry.source.is_file() {
             anyhow::ensure!(entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "unsupported file mod: {}", entry.source.display());
             let filename = PathBuf::from(entry.source.file_name().unwrap_or_default().to_string_lossy().to_string());
-            add_conflict_source(&mut deployed_paths, &filename, entry, true);
+            add_conflict_source(&mut deployed_paths, &filename, entry, Source::File(entry.source.clone()));
             let (_, names) = ba2::list(&entry.source).with_context(|| format!("analyzing BA2 mod {}", entry.name))?;
             for name in names {
                 let relative = PathBuf::from(name.replace('\\', "/"));
                 validate_archive_path(&relative).with_context(|| format!("unsafe asset path in {}", entry.name))?;
-                add_conflict_source(&mut asset_paths, &relative, entry, true);
+                let source = Source::Entry { archive: entry.source.clone(), name: fold_path(&relative) };
+                add_conflict_source(&mut asset_paths, &relative, entry, source);
             }
         } else {
             let root = if entry.source.join("Data").is_dir() { entry.source.join("Data") } else { entry.source.clone() };
@@ -468,26 +567,47 @@ pub fn analyze_conflicts(mods: &[ModEntry]) -> Result<Vec<Conflict>> {
                 if !file.file_type().is_file() { continue; }
                 let relative = file.path().strip_prefix(&root)?.to_path_buf();
                 validate_relative(&relative)?;
-                add_conflict_source(&mut deployed_paths, &relative, entry, false);
-                add_conflict_source(&mut asset_paths, &relative, entry, false);
+                add_conflict_source(&mut deployed_paths, &relative, entry, Source::File(file.path().to_path_buf()));
+                add_conflict_source(&mut asset_paths, &relative, entry, Source::File(file.path().to_path_buf()));
             }
         }
     }
+    let scopes = [("Data files", deployed_paths), ("Contained assets", asset_paths)];
+    let overlaps = scopes.iter().flat_map(|(_, groups)| groups.values()).filter(|(_, owners)| owners.len() > 1).map(|(_, owners)| owners).collect::<Vec<_>>();
+    let mut probe = Probe::default();
+    probe.measure(&overlaps);
+    // Hash only the groups whose sizes agree and that can be compared at all.
+    let mut to_hash = Vec::new();
+    for owners in &overlaps {
+        let sizes = owners.iter().filter_map(|owner| probe.sizes.get(&owner.source).map(|(size, _)| *size)).collect::<HashSet<_>>();
+        if sizes.len() == 1 && owners.iter().all(|owner| probe.sizes.contains_key(&owner.source)) { to_hash.extend(owners.iter().map(|owner| &owner.source)); }
+    }
+    probe.hash(&to_hash);
     let mut found = Vec::new();
-    for (scope, groups) in [("Data files", deployed_paths), ("Contained assets", asset_paths)] {
+    for (scope, groups) in scopes {
         for (_, (path, owners)) in groups {
             if owners.len() < 2 { continue; }
-            let any_ba2 = owners.iter().any(|(_, _, is_ba2)| *is_ba2);
-            let all_ba2 = owners.iter().all(|(_, _, is_ba2)| *is_ba2);
-            let winner = owners.last().map(|(_, name, _)| name.as_str()).unwrap_or("unknown");
-            let resolution = if scope == "Data files" || !any_ba2 { format!("Winner: {winner} (later load order during deployment)") }
+            let status = classify(&owners, &probe);
+            let any_ba2 = owners.iter().any(|owner| owner.is_ba2);
+            let all_ba2 = owners.iter().all(|owner| owner.is_ba2);
+            let last = owners.last().map(|owner| owner.name.clone()).unwrap_or_else(|| "unknown".into());
+            let by_load_order = scope == "Data files" || !any_ba2;
+            let resolution = if status.is_harmless() { "Identical copies; load order does not matter".to_string() }
+                else if by_load_order { format!("Winner: {last} (later load order during deployment)") }
                 else if all_ba2 { "Game precedence depends on BA2 loading rules and archive names".to_string() }
                 else { "Loose-file versus BA2 precedence depends on game loading rules".to_string() };
-            found.push(Conflict { path: format!("{scope}: {path}"), mods: owners.into_iter().map(|(_, name, _)| name).collect(), resolution });
+            let winner = (by_load_order && !status.is_harmless()).then(|| last.clone());
+            found.push(Conflict { path: format!("{scope}: {path}"), mods: owners.into_iter().map(|owner| owner.name).collect(), resolution, status, winner });
         }
     }
     found.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
     Ok(found)
+}
+
+/// Counts for display: overlaps that need a look, and identical ones that do not.
+pub fn conflict_counts(conflicts: &[Conflict]) -> (usize, usize) {
+    let harmless = conflicts.iter().filter(|conflict| conflict.status.is_harmless()).count();
+    (conflicts.len() - harmless, harmless)
 }
 
 /// Copy a folder's files into the mod library. Symlinks are not followed or copied.
@@ -997,6 +1117,127 @@ mod tests {
         assert_eq!(conflicts[1].mods, vec!["A", "B", "C"]);
         assert_eq!(conflicts[1].resolution, "Winner: C (later load order during deployment)");
         assert!(conflicts.iter().all(|c| !c.mods.contains(&"Off".to_string())), "disabled mods are ignored");
+    }
+
+    fn tiny_dds(fill: u8) -> Vec<u8> {
+        let mut header = [0u32; 31];
+        header[0] = 124; header[1] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000; header[2] = 4; header[3] = 4; header[4] = 8; header[6] = 1;
+        header[18] = 32; header[19] = 0x4; header[20] = u32::from_le_bytes(*b"DXT1"); header[26] = 0x1000;
+        let mut out = b"DDS ".to_vec();
+        out.extend(header.iter().flat_map(|word| word.to_le_bytes()));
+        out.extend([fill; 8]);
+        out
+    }
+
+    fn status_of(conflicts: &[Conflict], path: &str) -> ConflictStatus { conflicts.iter().find(|c| c.path == path).unwrap_or_else(|| panic!("no {path} in {conflicts:?}")).status }
+
+    #[test]
+    fn identical_loose_copies_are_harmless_and_have_no_winner_to_pick() {
+        let mut f = fixture();
+        f.add_loose("A", &[("Meshes/same.nif", "same bytes")]);
+        f.add_loose("B", &[("meshes/SAME.NIF", "same bytes")]);
+        let conflicts = analyze_conflicts(&f.state.mods).unwrap();
+        assert_eq!(conflicts.len(), 2);
+        for conflict in &conflicts {
+            assert_eq!(conflict.status, ConflictStatus::Identical, "{conflict:?}");
+            assert_eq!(conflict.winner, None);
+            assert_eq!(conflict.resolution, "Identical copies; load order does not matter");
+        }
+        assert_eq!(conflict_counts(&conflicts), (0, 2));
+    }
+
+    #[test]
+    fn different_size_or_same_size_different_bytes_is_a_real_conflict() {
+        let mut f = fixture();
+        f.add_loose("A", &[("big.txt", "longer text"), ("swap.txt", "aaaa"), ("same.txt", "same")]);
+        f.add_loose("B", &[("big.txt", "short"), ("swap.txt", "bbbb"), ("same.txt", "same")]);
+        let conflicts = analyze_conflicts(&f.state.mods).unwrap();
+        assert_eq!(status_of(&conflicts, "Data files: big.txt"), ConflictStatus::Differs, "sizes differ");
+        assert_eq!(status_of(&conflicts, "Data files: swap.txt"), ConflictStatus::Differs, "same size, different hash");
+        assert_eq!(status_of(&conflicts, "Data files: same.txt"), ConflictStatus::Identical);
+        let swap = conflicts.iter().find(|c| c.path == "Data files: swap.txt").unwrap();
+        assert_eq!(swap.winner.as_deref(), Some("B"));
+        assert_eq!(swap.others_than("A").unwrap(), vec!["B"]);
+        assert_eq!(swap.others_than("Nobody"), None);
+        assert_eq!(conflict_counts(&conflicts), (4, 2), "two scopes per path");
+    }
+
+    #[test]
+    fn all_copies_must_match_for_a_group_to_be_identical() {
+        let mut f = fixture();
+        f.add_loose("A", &[("x.txt", "1111")]);
+        f.add_loose("B", &[("x.txt", "1111")]);
+        f.add_loose("C", &[("x.txt", "2222")]);
+        let conflicts = analyze_conflicts(&f.state.mods).unwrap();
+        assert_eq!(status_of(&conflicts, "Data files: x.txt"), ConflictStatus::Differs);
+        assert_eq!(conflicts.iter().find(|c| c.path == "Data files: x.txt").unwrap().winner.as_deref(), Some("C"));
+    }
+
+    #[test]
+    fn assets_inside_archives_are_compared_by_content() {
+        let mut f = fixture();
+        fs::create_dir_all(f.dir.path().join("lib")).unwrap();
+        // "one" and "two" are the same size, so only the hash can tell them apart; "twin" matches "one" exactly.
+        for (name, body) in [("one", "one"), ("two", "two"), ("twin", "one")] {
+            f.dir.write(&format!("pack-{name}/Interface/shared.txt"), body.as_bytes());
+            ba2::pack(&f.dir.path().join(format!("pack-{name}")), Some(&f.dir.path().join(format!("lib/{name}.ba2"))), None).unwrap();
+        }
+        let add = |f: &mut Fixture, name: &str, order: usize| f.state.mods.push(ModEntry { name: format!("{name}.ba2"), source: f.dir.path().join(format!("lib/{name}.ba2")), enabled: true, load_order: order, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        add(&mut f, "one", 1);
+        add(&mut f, "twin", 2);
+        let same = analyze_conflicts(&f.state.mods).unwrap();
+        assert_eq!(status_of(&same, "Contained assets: interface/shared.txt"), ConflictStatus::Identical);
+        assert_eq!(same[0].winner, None);
+        add(&mut f, "two", 3);
+        let differ = analyze_conflicts(&f.state.mods).unwrap();
+        let asset = differ.iter().find(|c| c.path == "Contained assets: interface/shared.txt").unwrap();
+        assert_eq!(asset.status, ConflictStatus::Differs);
+        assert_eq!(asset.winner, None, "the game decides between archives, so there is no load-order winner to pick");
+        assert_eq!(asset.resolution, "Game precedence depends on BA2 loading rules and archive names");
+    }
+
+    #[test]
+    fn a_loose_file_is_compared_with_the_same_asset_inside_an_archive() {
+        let mut f = fixture();
+        fs::create_dir_all(f.dir.path().join("lib")).unwrap();
+        f.dir.write("pack/Interface/shared.txt", b"shared");
+        ba2::pack(&f.dir.path().join("pack"), Some(&f.dir.path().join("lib/pack.ba2")), None).unwrap();
+        f.state.mods.push(ModEntry { name: "pack.ba2".into(), source: f.dir.path().join("lib/pack.ba2"), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        f.add_loose("Loose", &[("Interface/shared.txt", "shared")]);
+        let conflicts = analyze_conflicts(&f.state.mods).unwrap();
+        assert_eq!(status_of(&conflicts, "Contained assets: interface/shared.txt"), ConflictStatus::Identical);
+        f.dir.write("lib/Loose/Interface/shared.txt", b"edited!");
+        assert_eq!(status_of(&analyze_conflicts(&f.state.mods).unwrap(), "Contained assets: interface/shared.txt"), ConflictStatus::Differs);
+    }
+
+    #[test]
+    fn a_texture_in_an_archive_against_a_loose_dds_is_unknown_not_a_guess() {
+        let mut f = fixture();
+        fs::create_dir_all(f.dir.path().join("lib")).unwrap();
+        f.dir.write("pack/Textures/a.dds", &tiny_dds(0x11));
+        ba2::pack(&f.dir.path().join("pack"), None, Some(&f.dir.path().join("lib/tex.ba2"))).unwrap();
+        f.state.mods.push(ModEntry { name: "tex.ba2".into(), source: f.dir.path().join("lib/tex.ba2"), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        f.dir.write("lib/Loose/Textures/a.dds", &tiny_dds(0x11));
+        f.state.mods.push(ModEntry { name: "Loose".into(), source: f.dir.path().join("lib/Loose"), enabled: true, load_order: 2, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        let conflicts = analyze_conflicts(&f.state.mods).unwrap();
+        assert_eq!(status_of(&conflicts, "Contained assets: textures/a.dds"), ConflictStatus::Unknown);
+        assert!(!ConflictStatus::Unknown.is_harmless(), "unknown must stay visible");
+    }
+
+    #[test]
+    fn two_texture_archives_with_the_same_texture_are_identical_and_different_ones_differ() {
+        let mut f = fixture();
+        fs::create_dir_all(f.dir.path().join("lib")).unwrap();
+        for (name, fill) in [("t1", 0x11), ("t2", 0x11), ("t3", 0x22)] {
+            f.dir.write(&format!("pack-{name}/Textures/a.dds"), &tiny_dds(fill));
+            ba2::pack(&f.dir.path().join(format!("pack-{name}")), None, Some(&f.dir.path().join(format!("lib/{name}.ba2")))).unwrap();
+        }
+        for (i, name) in ["t1", "t2"].iter().enumerate() {
+            f.state.mods.push(ModEntry { name: format!("{name}.ba2"), source: f.dir.path().join(format!("lib/{name}.ba2")), enabled: true, load_order: i + 1, group: None, deploy_name: None, archive_list: ArchiveList::Archive2 });
+        }
+        assert_eq!(status_of(&analyze_conflicts(&f.state.mods).unwrap(), "Contained assets: textures/a.dds"), ConflictStatus::Identical);
+        f.state.mods.push(ModEntry { name: "t3.ba2".into(), source: f.dir.path().join("lib/t3.ba2"), enabled: true, load_order: 3, group: None, deploy_name: None, archive_list: ArchiveList::Archive2 });
+        assert_eq!(status_of(&analyze_conflicts(&f.state.mods).unwrap(), "Contained assets: textures/a.dds"), ConflictStatus::Differs);
     }
 
     #[test]

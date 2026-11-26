@@ -29,6 +29,44 @@ pub fn list(path: &Path) -> Result<(String, Vec<String>)> {
     Ok((kind.into(), paths.into_iter().map(Option::unwrap).collect()))
 }
 
+/// What the conflict check needs to know about one entry of an archive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryInfo {
+    /// Unpacked size in bytes. For a texture this includes the DDS header that extraction adds.
+    pub size: u64,
+    pub texture: bool,
+    /// Hex SHA-256 of the unpacked bytes, only when asked for and the entry is small enough to read safely.
+    pub sha256: Option<String>,
+}
+
+/// Size (and optionally a SHA-256) of the entries named in `wanted`. Names in `wanted` and in the result are lowercase with
+/// forward slashes. Only the wanted entries are decompressed, and only when `hash` is set.
+pub fn entry_info(path: &Path, wanted: &HashSet<String>, hash: bool) -> Result<Vec<(String, EntryInfo)>> {
+    use sha2::{Digest, Sha256};
+    let bytes = read_archive(path)?;
+    let archive = Archive::read(&bytes).context("invalid or unsupported BA2 archive")?;
+    let mut found = Vec::new();
+    match archive.entries() {
+        Entries::General(entries) => for entry in entries {
+            let Some(name) = entry.path.as_deref() else { continue };
+            let key = name.replace('\\', "/").to_lowercase();
+            if !wanted.contains(&key) { continue; }
+            let size = u64::from(entry.unpacked_size);
+            let sha256 = if hash && size <= MAX_ENTRY_BYTES { archive.extract(entry).ok().map(|payload| format!("{:x}", Sha256::digest(&payload))) } else { None };
+            found.push((key, EntryInfo { size, texture: false, sha256 }));
+        },
+        Entries::Texture(entries) => for entry in entries {
+            let Some(name) = entry.path.as_deref() else { continue };
+            let key = name.replace('\\', "/").to_lowercase();
+            if !wanted.contains(&key) { continue; }
+            let size = entry.chunks.iter().map(|chunk| u64::from(chunk.unpacked_size)).sum::<u64>() + DDS_HEADER_BYTES;
+            let sha256 = if hash && size <= MAX_ENTRY_BYTES { archive.extract_texture(entry).ok().map(|payload| format!("{:x}", Sha256::digest(&payload))) } else { None };
+            found.push((key, EntryInfo { size, texture: true, sha256 }));
+        },
+    }
+    Ok(found)
+}
+
 pub fn extract(path: &Path, target: &Path) -> Result<(String, usize)> { extract_with_limits(path, target, &ExtractLimits::default()) }
 
 pub fn extract_with_limits(path: &Path, target: &Path, limits: &ExtractLimits) -> Result<(String, usize)> {

@@ -3,6 +3,54 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.8.0 (2026-11-26)
+
+### Added
+
+- Conflict classification. The Conflicts page now compares what each mod really
+  ships instead of only the path. Files are compared by size first and by
+  SHA-256 only when the sizes match, so a big texture pack with many real
+  differences does not get read in full. Each overlap is marked Differs,
+  Identical or Unknown. This works for loose files, for files inside BA2
+  archives, and for a loose file against the same file inside an archive.
+- A second view on the Conflicts page for identical copies. When two mods ship
+  the exact same file, load order does not matter, so those no longer count as
+  conflicts. The Differs view shows what needs a look, and the Identical view
+  shows the harmless ones. The TUI switches with `v`, the GUI has two tabs with
+  counts.
+- Make winner. When load order decides an overlap, you can pick one of the mods
+  that is not winning and move it below the others. In the TUI use `h` and `l`
+  to pick the mod and `w` (or Enter) to apply. In the GUI press Make winner next
+  to the mod. The change is saved, the page scans again, and a deploy is queued.
+  It only moves the one mod, and it does nothing if the mod already loads last.
+  Moving a mod can change who wins other overlaps it shares, and the page says so.
+- Overlaps that cannot be compared are shown as Unknown and stay on the Differs
+  view. The case today is a texture inside a BA2 against a loose `.dds`, which
+  the archive stores in chunks.
+
+### Changed
+
+- The Dashboard health check no longer warns when every overlap is identical. It
+  says how many are harmless. When there are real conflicts it reports how many
+  differ and how many more are identical.
+- Overlaps inside BA2 archives and between archives and loose files have no
+  winner to pick, because the game decides there. They show no Make winner.
+- The TUI and the GUI now share one type for the Conflicts page (tabs, selected
+  row, chosen mod, make winner), so they behave the same and cannot drift.
+
+### Fixed
+
+- Two mods shipping the same file were always reported as a conflict, even when
+  the files were byte for byte the same.
+
+### Tests
+
+- 19 new tests: size and hash classification, groups where only one copy
+  differs, archive contents, loose file against archive, texture archives,
+  unknown results, the make winner reorder and its edge cases, the shared
+  Conflicts page logic, the health message, and one test each for the TUI and
+  the GUI that run the whole flow including saving the state file.
+
 ## 0.7.1 (2026-11-26)
 
 ### Added

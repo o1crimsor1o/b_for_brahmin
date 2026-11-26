@@ -1,4 +1,4 @@
-.TH F76MANAGER-GUI 1 "2026-11-26" "f76manager-gui 0.7.1" "User Commands"
+.TH F76MANAGER-GUI 1 "2026-11-26" "f76manager-gui 0.8.0" "User Commands"
 .SH NAME
 f76manager-gui \- desktop Fallout 76 mod manager
 .SH SYNOPSIS
@@ -10,7 +10,7 @@ is the native desktop interface for the Linux Fallout 76 mod manager. It shares 
 .PP
 The GUI supports choosing a game install and Proton/Wine prefix, importing mod folders, toggling mods and reordering them (by dragging a row's handle, with up, down, top and end buttons on each row, and a button that moves all enabled mods to the top), assigning mods to groups, enabling or disabling a group, saving, updating, renaming, deleting and loading profiles (enabled mods, load order, and the tweak and Pip-Boy settings in the INI files), deploying loose files and numbered BA2 symlinks, editing INI files, showing the same health check as the TUI, changing the original F76Manager's performance, graphics, network and mod tweaks with presets, setting true RGB Pip-Boy, Quick-Boy and Power Armor colors with sliders, and choosing, importing and editing interface themes. Existing INI files are backed up before saving. On first startup, BA2s named in both Fallout76Custom.ini lists are matched against f76manager-mods, retaining their list and load order. New archives default to sResourceIndexFileList. Each BA2 row can be switched to sResourceArchive2List. Enabled archives receive compact sequential aliases such as f76i1.ba2 or f76a1.ba2. The GUI displays each source archive name, shows the current character count of the sResourceIndexFileList line, and updates both INI lists when BA2 order, enabled state, or list assignment changes. Source archives remain in the f76manager-mods directory. Removed mods move into f76-manager-trash.
 .PP
-The GUI also supports ZIP/7z/RAR import, BA2 inspection, extraction and creation, conflict analysis, and listing/restoring INI and deployment backups. Virtual symlink deployment is the default.
+The GUI also supports ZIP/7z/RAR import, BA2 inspection, extraction and creation, conflict analysis (identical copies are separated from real conflicts, and a Make winner button moves a mod below the others), and listing/restoring INI and deployment backups. Virtual symlink deployment is the default.
 .SH SHARED DATA
 The GUI reads and writes the same XDG application state and mod library as the TUI. An advisory lock permits only one interface to access manager state at a time.
 .SH SEE ALSO

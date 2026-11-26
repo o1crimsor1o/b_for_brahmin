@@ -3,7 +3,7 @@
 //! GUI buttons and GUI drag and drop all behave the same way.
 
 use crate::{ModEntry, State};
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 /// The ways to reorder from a button or a key. Frontends `match` on this without a wildcard arm, so a new action cannot be forgotten.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +96,29 @@ pub fn move_to(mods: &mut [ModEntry], from: usize, to: usize) -> Result<Outcome>
     relocate(mods, from, to);
     let (index, changed) = finish(mods, tracked, before);
     Ok(Outcome { message: if changed { format!("Moved {name} to load order {}", index + 1) } else { format!("{name} stays at load order {}", index + 1) }, index, changed })
+}
+
+/// Make `winner` load after every mod in `others` by moving only `winner`, to just below the lowest of them. This is the
+/// "make winner" action on the Conflicts page. Moving a mod changes every overlap it takes part in, not only this one.
+pub fn make_winner(mods: &mut [ModEntry], winner: &str, others: &[String]) -> Result<Outcome> {
+    anyhow::ensure!(!mods.is_empty(), "there are no mods to move");
+    sort_by_load_order(mods);
+    let from = mods.iter().position(|entry| entry.name == winner).with_context(|| format!("no mod named {winner}"))?;
+    let lowest = others.iter().filter_map(|name| mods.iter().position(|entry| &entry.name == name)).max();
+    let Some(lowest) = lowest else { anyhow::bail!("none of the other mods are in the list") };
+    let tracked = (mods[from].name.clone(), mods[from].source.clone());
+    let before = order_of(mods);
+    if from < lowest { relocate(mods, from, lowest); }
+    let (index, changed) = finish(mods, tracked, before);
+    let message = if changed { format!("Moved {winner} to load order {}; it now loads after {}", index + 1, others.join(", ")) } else { format!("{winner} already loads after {}", others.join(", ")) };
+    Ok(Outcome { message, index, changed })
+}
+
+/// [`make_winner`] on the state: it also queues a deployment when the order really changed. The caller saves the state.
+pub fn make_winner_in_state(state: &mut State, winner: &str, others: &[String]) -> Result<Outcome> {
+    let outcome = make_winner(&mut state.mods, winner, others)?;
+    if outcome.changed { state.deployment_pending = true; }
+    Ok(outcome)
 }
 
 /// Which slot a drop at `pointer_y` would insert into, given the vertical centers of the rows from top to bottom:
@@ -291,5 +314,52 @@ mod tests {
         }
         let labels = OrderAction::ALL.map(OrderAction::label);
         assert_eq!(labels.iter().collect::<std::collections::HashSet<_>>().len(), labels.len());
+    }
+
+    fn strings(names: &[&str]) -> Vec<String> { names.iter().map(|name| name.to_string()).collect() }
+
+    #[test]
+    fn make_winner_moves_one_mod_below_the_lowest_of_the_others() {
+        let mut mods = list("a+ b+ c+ d+");
+        let outcome = make_winner(&mut mods, "a", &strings(&["b", "c"])).unwrap();
+        assert_eq!(names(&mods), "b c a d", "only a moves, to just below c");
+        assert_eq!(orders(&mods), vec![1, 2, 3, 4]);
+        assert!(outcome.changed && outcome.index == 2, "{outcome:?}");
+        assert!(outcome.message.contains("loads after b, c"), "{}", outcome.message);
+    }
+
+    #[test]
+    fn make_winner_leaves_the_list_alone_when_the_mod_already_wins() {
+        let mut mods = list("a+ b+ c+");
+        let outcome = make_winner(&mut mods, "c", &strings(&["a", "b"])).unwrap();
+        assert_eq!(names(&mods), "a b c");
+        assert!(!outcome.changed);
+        assert!(outcome.message.contains("already loads after"));
+    }
+
+    #[test]
+    fn make_winner_does_not_move_a_mod_up() {
+        let mut mods = list("a+ b+ c+ d+");
+        make_winner(&mut mods, "d", &strings(&["a"])).unwrap();
+        assert_eq!(names(&mods), "a b c d", "d already loads after a");
+    }
+
+    #[test]
+    fn make_winner_rejects_names_that_are_not_in_the_list() {
+        let mut mods = list("a+ b+");
+        assert!(make_winner(&mut mods, "ghost", &strings(&["a"])).is_err());
+        assert!(make_winner(&mut mods, "a", &strings(&["ghost"])).is_err());
+        assert!(make_winner(&mut [], "a", &strings(&["b"])).is_err());
+        assert_eq!(names(&mods), "a b");
+    }
+
+    #[test]
+    fn make_winner_in_state_queues_a_deployment_only_when_the_order_changed() {
+        let mut state = State { mods: list("a+ b+"), ..State::default() };
+        make_winner_in_state(&mut state, "b", &strings(&["a"])).unwrap();
+        assert!(!state.deployment_pending, "b already wins");
+        make_winner_in_state(&mut state, "a", &strings(&["b"])).unwrap();
+        assert!(state.deployment_pending);
+        assert_eq!(names(&state.mods), "b a");
     }
 }

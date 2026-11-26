@@ -249,8 +249,16 @@ fn conflicts(state: &State, scan: Scan, out: &mut Vec<Finding>) {
     let large = state.mods.iter().filter(|entry| entry.enabled && entry.source.is_file()).any(|entry| fs::metadata(&entry.source).map(|metadata| metadata.len() > LARGE_BA2_BYTES).unwrap_or(false));
     if large { out.push(Finding::new(Level::Info, "Conflict scan", "Skipped BA2-contained path comparison for large archive(s); use the Conflicts page for a full scan").go(Feature::Conflicts)); return; }
     match deploy::analyze_conflicts(&state.mods) {
-        Ok(found) if found.is_empty() => out.push(Finding::new(Level::Ok, "Conflicts", "No overlapping enabled mod paths detected").go(Feature::Conflicts)),
-        Ok(found) => out.push(Finding::new(Level::Warn, "Conflicts", format!("{} overlapping path finding(s); inspect the Conflicts page", found.len())).go(Feature::Conflicts)),
+        Ok(found) => {
+            let (real, harmless) = deploy::conflict_counts(&found);
+            let finding = match (real, harmless) {
+                (0, 0) => Finding::new(Level::Ok, "Conflicts", "No overlapping enabled mod paths detected"),
+                (0, harmless) => Finding::new(Level::Ok, "Conflicts", format!("No conflicts; {harmless} overlapping path(s) hold identical copies, which is harmless")),
+                (real, 0) => Finding::new(Level::Warn, "Conflicts", format!("{real} overlapping path(s) with different contents; inspect the Conflicts page")),
+                (real, harmless) => Finding::new(Level::Warn, "Conflicts", format!("{real} overlapping path(s) with different contents ({harmless} more are identical and harmless); inspect the Conflicts page")),
+            };
+            out.push(finding.go(Feature::Conflicts));
+        }
         Err(error) => out.push(Finding::new(Level::Warn, "Conflict scan", format!("Could not complete: {error:#}")).go(Feature::Conflicts)),
     }
 }
@@ -547,6 +555,20 @@ mod tests {
         assert!(titled(&f.check(Scan::Cheap), "Conflicts").is_empty());
         f.state.mods[1].enabled = false;
         assert_eq!(one(&f.full(), "Conflicts").level, Level::Ok);
+    }
+
+    #[test]
+    fn identical_copies_do_not_warn_but_real_conflicts_say_how_many_are_harmless() {
+        let mut f = env();
+        f.loose("A", &[("Meshes/Rock.nif", "same")]);
+        f.loose("B", &[("meshes/rock.nif", "same")]);
+        let quiet = f.full();
+        assert_eq!(one(&quiet, "Conflicts").level, Level::Ok, "byte-identical overlaps are harmless");
+        assert!(one(&quiet, "Conflicts").detail.contains("identical") && one(&quiet, "Conflicts").detail.contains("harmless"), "{}", one(&quiet, "Conflicts").detail);
+        f.loose("C", &[("Meshes/Rock.nif", "different")]);
+        let loud = f.full();
+        assert_eq!(one(&loud, "Conflicts").level, Level::Warn);
+        assert!(one(&loud, "Conflicts").detail.contains("different contents"), "{}", one(&loud, "Conflicts").detail);
     }
 
     #[test]

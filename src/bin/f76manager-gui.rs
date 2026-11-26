@@ -3,8 +3,8 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, ModEntry, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
-use f76manager_tui::{archive::{self}, ba2, deploy::{self, BackupEntry, BackupKind, Conflict}, health};
-use f76manager_tui::{features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
+use f76manager_tui::{archive::{self}, ba2, deploy::{self, BackupEntry, BackupKind}, health};
+use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
     state: State, state_file: PathBuf, _state_lock: fs::File, page: Feature, notice: String,
@@ -14,7 +14,7 @@ struct GuiApp {
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_hex: String,
     themes: Vec<Theme>, theme_warnings: Vec<String>, edit_theme: Option<Theme>, theme_name: String, applied_theme: Option<Theme>,
     ba2_mod: Option<String>, ba2_entries: Vec<String>, pack_mod_index: usize,
-    conflict_rows: Vec<Conflict>, backup_entries: Vec<BackupEntry>, backup_index: usize,
+    conflicts: ConflictBrowser, backup_entries: Vec<BackupEntry>, backup_index: usize,
     pending_restore: Option<usize>,
     mod_sizes: HashMap<PathBuf, Option<u64>>,
 }
@@ -58,7 +58,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance,
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflict_rows: Vec::new(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, mod_sizes: HashMap::new() }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -186,8 +186,8 @@ impl GuiApp {
         Ok(())
     }
     fn refresh_conflicts(&mut self) -> anyhow::Result<()> {
-        self.conflict_rows = deploy::analyze_conflicts(&self.state.mods)?;
-        self.notice = format!("Found {} overlapping path(s)", self.conflict_rows.len());
+        self.conflicts.load(deploy::analyze_conflicts(&self.state.mods)?);
+        self.notice = self.conflicts.summary();
         Ok(())
     }
     fn deploy(&mut self) -> anyhow::Result<()> { let report = deploy::deploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health(health::Scan::Cheap); Ok(()) }
@@ -584,22 +584,49 @@ impl GuiApp {
             for name in &self.ba2_entries { ui.monospace(name); }
         });
     }
+    /// Make `winner` load after the other mods of the overlap at `path`, save, and scan again.
+    fn conflict_make_winner(&mut self, path: &str, winner: &str) {
+        match self.conflicts.promote(&mut self.state, path, winner) {
+            Ok(outcome) => {
+                self.save();
+                match deploy::analyze_conflicts(&self.state.mods) { Ok(found) => self.conflicts.load(found), Err(error) => { self.notice = format!("Conflict analysis failed: {error:#}"); return; } }
+                self.notice = if outcome.changed { format!("{}. Deploy on the Mods page to apply it.", outcome.message) } else { outcome.message };
+            }
+            Err(error) => self.notice = format!("Make winner: {error:#}"),
+        }
+    }
     fn conflicts(&mut self, ui: &mut egui::Ui) {
         ui.heading("Mod conflicts");
+        let (real, harmless) = self.conflicts.counts();
+        let mut promote: Option<(String, String)> = None;
         ui.horizontal(|ui| {
             if ui.button("Refresh analysis").clicked() { if let Err(error) = self.refresh_conflicts() { self.notice = format!("Conflict analysis failed: {error:#}"); } }
-            ui.label(format!("{} overlap(s)", self.conflict_rows.len()));
+            for (tab, count) in [(ConflictTab::Differs, real), (ConflictTab::Identical, harmless)] {
+                if ui.selectable_label(self.conflicts.tab == tab, format!("{} ({count})", tab.label())).clicked() { self.conflicts.set_tab(tab); }
+            }
         });
+        ui.small("The mod that loads last wins. Make winner moves that mod below the others, which affects every file they share. Identical copies never need it.");
         ui.separator();
+        let rows = self.conflicts.visible().into_iter().cloned().collect::<Vec<_>>();
         egui::ScrollArea::both().show(ui, |ui| {
             egui::Grid::new("gui_conflicts").striped(true).show(ui, |ui| {
-                ui.strong("Path"); ui.strong("Mods"); ui.strong("Resolution notes"); ui.end_row();
-                for conflict in &self.conflict_rows {
-                    ui.monospace(&conflict.path); ui.label(conflict.mods.join(" → ")); ui.label(&conflict.resolution); ui.end_row();
+                ui.strong("Status"); ui.strong("Path"); ui.strong("Mods, in load order"); ui.strong("Resolution notes"); ui.end_row();
+                for conflict in &rows {
+                    ui.label(conflict.status.label()); ui.monospace(&conflict.path);
+                    ui.horizontal(|ui| for name in &conflict.mods {
+                        if conflict.winner.as_deref() == Some(name.as_str()) { ui.strong(format!("{name} (wins)")); }
+                        else {
+                            ui.label(name);
+                            if conflict.winner.is_some() && ui.small_button("Make winner").on_hover_text(format!("Load {name} after the other mods here")).clicked() { promote = Some((conflict.path.clone(), name.clone())); }
+                        }
+                    });
+                    ui.label(&conflict.resolution); ui.end_row();
                 }
             });
         });
-        if self.conflict_rows.is_empty() { ui.label("No path overlaps found. Press Refresh analysis after changing mod state."); }
+        if let Some((path, winner)) = promote { self.conflict_make_winner(&path, &winner); }
+        if self.conflicts.all.is_empty() { ui.label("No path overlaps found. Press Refresh analysis after changing mod state."); }
+        else if rows.is_empty() { ui.label("Nothing in this view."); }
     }
     fn backups(&mut self, ui: &mut egui::Ui) {
         ui.heading("Backups");
@@ -1219,5 +1246,39 @@ mod gui_feature_tests {
         let conflicts = deploy::analyze_conflicts(&mods).unwrap();
         assert!(conflicts.iter().any(|item| item.mods.len() == 2 && item.mods[0] == "First" && item.mods[1] == "Second"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn make_winner_on_the_conflicts_page_reorders_saves_and_rescans() {
+        let sandbox = Sandbox::new("make-winner");
+        let mut app = sandbox.app(&[]);
+        for (name, files) in [("First", [("Meshes/rock.nif", "aaaa"), ("same.txt", "same")]), ("Second", [("meshes/rock.nif", "bbbb"), ("SAME.txt", "same")])] {
+            for (relative, body) in files { let target = sandbox.0.join("lib").join(name).join(relative); fs::create_dir_all(target.parent().unwrap()).unwrap(); fs::write(target, body).unwrap(); }
+            let load_order = app.state.mods.len() + 1;
+            app.state.mods.push(ModEntry { name: name.into(), source: sandbox.0.join("lib").join(name), enabled: true, load_order, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        }
+        app.refresh_conflicts().unwrap();
+        assert_eq!(app.conflicts.counts(), (2, 2), "the rock overlaps differ, the same.txt ones are identical: {:?}", app.conflicts.all);
+        assert!(app.notice.contains("2 conflict(s) with different contents"), "{}", app.notice);
+        assert_eq!(app.conflicts.visible().len(), 2, "the Differs tab hides the harmless ones");
+        let rock = app.conflicts.visible().into_iter().find(|c| c.path.starts_with("Data files")).unwrap().clone();
+        assert_eq!(rock.winner.as_deref(), Some("Second"));
+
+        let headless = Headless::new();
+        for _ in 0..2 { let _ = headless.ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Conflicts)); }); }
+
+        app.conflict_make_winner(&rock.path, "First");
+        assert_eq!(order(&app), "Second First");
+        assert!(app.state.deployment_pending && app.notice.contains("Deploy on the Mods page"), "{}", app.notice);
+        let after = app.conflicts.all.iter().find(|c| c.path.eq_ignore_ascii_case(&rock.path)).unwrap();
+        assert_eq!(after.winner.as_deref(), Some("First"), "the page was scanned again after the move");
+        let saved: State = serde_json::from_slice(&fs::read(sandbox.0.join("state/state.json")).unwrap()).unwrap();
+        assert_eq!(saved.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Second", "First"]);
+
+        app.conflicts.set_tab(ConflictTab::Identical);
+        let same = app.conflicts.current().unwrap().clone();
+        app.conflict_make_winner(&same.path, "First");
+        assert!(app.notice.contains("Make winner:"), "identical copies have no winner to pick: {}", app.notice);
+        assert_eq!(order(&app), "Second First");
     }
 }

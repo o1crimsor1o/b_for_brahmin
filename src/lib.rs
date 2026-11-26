@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io::{Read, Write}, path::{Component, Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 pub mod archive;
 pub mod ba2;
+pub mod conflicts;
 pub mod deploy;
 pub mod features;
 pub mod health;

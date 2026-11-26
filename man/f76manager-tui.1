@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.7.1" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.8.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -91,7 +91,7 @@ On the Mods page, inspect the selected BA2 archive.
 On the BA2 page, extract the open archive as a loose-file mod.
 .TP
 .B 6
-Refresh the conflict browser. It compares enabled mods for duplicate Data paths and overlapping contained asset paths. Later load order wins for manager-deployed paths. BA2 asset precedence follows the game's archive loading rules and may depend on archive names.
+Refresh the conflict browser. It compares enabled mods for duplicate Data paths and overlapping contained asset paths, and compares the real contents by size and then SHA-256. Overlaps whose copies are identical are harmless and sit on a separate view, which v switches to. Later load order wins for manager-deployed paths: j and k pick an overlap, h and l pick one of the mods that is not winning, and w (or Enter) makes that mod the winner by moving it below the others in the load order. This changes every overlap the mod takes part in, so deploy again afterwards. BA2 asset precedence follows the game's archive loading rules and may depend on archive names, so there is no winner to pick there. A texture inside a BA2 compared with a loose .dds is shown as Unknown.
 .TP
 .B 7
 Open backup management. The list includes INI backups and files saved during deploy/undeploy. Select with j/k; press r then y to restore. Existing game files must still match the manager's saved hash; restored files are added to deployment tracking. The overwritten file is saved as a rollback backup.
