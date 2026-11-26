@@ -3,6 +3,29 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.19.0 (2026-11-25)
+
+### Added
+
+- Config file merging. An `.ini`, `.json` or `.txt` file a mod ships is
+  merged instead of replaced when the game already has a file there that the
+  manager did not put there (before, deploy refused), or when several enabled
+  mods ship it (before, the last one won). The game's own file, or the first
+  mod's, is the base and each mod is layered on in load order: INI keys are
+  set, JSON objects merged key by key, and text files gain the lines they
+  lack. The game's own file is backed up and put back on undeploy or when the
+  mod is disabled. A merged file in step is not reported as needing a deploy,
+  and the Conflicts page shows these files as merged with no winner to pick.
+- Game INI snippets. `Fallout76Custom.ini` or `Fallout76Prefs.ini` at the top
+  of a mod sets its keys in the prefix's real INI files (with a backup)
+  instead of being copied into `Data`. Each key's previous value is kept, so
+  disabling the mod or undeploying puts it back; a key changed by hand since
+  is left alone. The archive-list keys cannot be set this way.
+- Files outside `Data`. Files next to a mod's `Data` folder, and a `Root`
+  folder in a mod without one, go to the game's install folder (readme-type
+  files are left out). They are tracked like every other deployed file and
+  never replace a file the manager did not put there.
+
 ## 0.18.0 (2026-11-25)
 
 ### Added

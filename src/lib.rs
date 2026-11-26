@@ -16,6 +16,7 @@ pub mod health;
 pub mod ini_docs;
 pub mod launch;
 pub mod library;
+pub mod merge;
 pub mod modlist;
 pub mod modorder;
 pub mod pipboy;
@@ -60,6 +61,9 @@ pub struct DeployedFile {
     #[serde(default)] pub source_path: Option<PathBuf>,
     #[serde(default)] pub source_size: Option<u64>,
     #[serde(default)] pub source_mtime_ns: Option<u128>,
+    /// A backup of the file that was in the game before the manager deployed this one (a config file it merged onto). It is put
+    /// back when the manager's file is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub original: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -95,6 +99,8 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub seven_zip: Option<PathBuf>,
     /// Sets of loose-file mods packed into one shared BA2 (see [`bundles`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub bundles: Vec<bundles::Bundle>,
+    /// Game INI keys set from mods' `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets, with their previous values (see [`merge`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub ini_merges: Vec<merge::IniMerge>,
 }
 fn default_virtual_mode() -> bool { true }
 impl State {
@@ -104,7 +110,7 @@ impl State {
     pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, bundles: Vec::new() } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, bundles: Vec::new(), ini_merges: Vec::new() } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }
@@ -436,7 +442,7 @@ mod tests {
         let path = dir.write("mod.ba2", b"abc");
         let (digest, canonical, size, mtime) = deployment_source_info(&path, &[]).unwrap();
         assert_eq!(size, 3);
-        let cached = DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: "cached-hash".into(), symlink_target: None, source_path: Some(canonical.clone()), source_size: Some(size), source_mtime_ns: mtime };
+        let cached = DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: "cached-hash".into(), symlink_target: None, source_path: Some(canonical.clone()), source_size: Some(size), source_mtime_ns: mtime, original: None };
         assert_eq!(deployment_source_info(&path, std::slice::from_ref(&cached)).unwrap().0, "cached-hash");
         fs::write(&path, b"abcdef").unwrap();
         let (fresh, _, new_size, _) = deployment_source_info(&path, &[cached]).unwrap();

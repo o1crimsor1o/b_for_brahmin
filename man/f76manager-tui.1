@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.18.0" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.19.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -45,6 +45,8 @@ Additional compatibility prefix locations to scan for Fallout 76 INI files.
 Editor used by the full-file INI action. Defaults to vi.
 .P
 While the Tweaks or Pip-Boy page is open, the INI files are checked about once a second. When another program changed them, the page reads them again and unsaved choices still apply on top. Saving never overwrites such an outside edit.
+.P
+Deploying merges configuration instead of overwriting it: an .ini, .json or .txt file that is already in the game or that several enabled mods ship is merged in load order, and the game's own copy is put back on undeploy. Fallout76Custom.ini and Fallout76Prefs.ini at the top of a mod set keys in the prefix's INI files, which are undone when the mod is disabled. Files next to a mod's Data folder, and a Root folder, go to the game's install folder.
 .SH INTERACTIVE KEYS
 .TP
 .B G

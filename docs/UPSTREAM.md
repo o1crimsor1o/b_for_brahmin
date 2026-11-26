@@ -32,6 +32,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Activity log | Activity page (`A` in the TUI): deploys, imports, saves, profile loads, launches and branch switches, with failures, from one shared log |
 | Settings page | Settings page (`o` in the TUI): game folder, prefix, 7-Zip program, deployment mode, file locations, emptying the Trash, pruning deployment backups, clearing the log, reset |
 | Bundles | Bundles page (`B` in the TUI, `n` on Mods adds a mod): members merged in load order into one shared BA2 plus a textures BA2, rebuildable, extra files, dissolve back to loose |
+| Config file merging | INI, JSON and TXT files are merged onto the game's own copy and onto each other in load order; `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets set keys in the prefix and are undone; files beside `Data` and in `Root/` go to the install folder |
 
 ## Differences on purpose
 
@@ -48,13 +49,12 @@ Ordered by how much they would help.
 
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
-| 1 | Config file merging | When a mod ships INI, TXT or JSON snippets, merges them into the existing file instead of overwriting, and handles loose files that belong outside `Data` | M |
-| 2 | Vanilla file backup | Lets a mod replace a vanilla file after backing it up with the Steam build id, and restores it later. We refuse instead | M |
-| 3 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
-| 4 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
-| 5 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 1 | Vanilla file backup | Lets a mod replace a vanilla file after backing it up with the Steam build id, and restores it later. We refuse instead | M |
+| 2 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
+| 3 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 4 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. Config file merging and vanilla file backup (items 1 and 2).
+1. Vanilla file backup (item 1).
 2. The BA2 text editor, then previews and translations.

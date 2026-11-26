@@ -135,7 +135,7 @@ fn deployment(state: &State, out: &mut Vec<Finding>) {
     let (mut missing, mut modified) = (0usize, 0usize);
     for deployed in &state.deployed_files {
         if validate_relative(&deployed.path).is_err() { modified += 1; continue; }
-        match fs::symlink_metadata(data_dir.join(&deployed.path)) {
+        match fs::symlink_metadata(deploy::target_of(&data_dir, &deployed.path)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => missing += 1,
             Err(_) => modified += 1,
             Ok(_) if deploy::verify_deployed(&data_dir, deployed).is_err() => modified += 1,

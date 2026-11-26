@@ -3,11 +3,12 @@
 //! identically and the whole flow can be tested against a temporary directory.
 
 use crate::{
+    ini_docs::{IniDocs, IniTarget}, merge,
     archive::validate_archive_path, atomic_write, backup_ini, ba2, clear_managed_archive_list, custom_ini_path, deployment_source_info, fold_path, hash_file, sync_managed_archive_list,
     validate_relative, ArchiveList, DeployedFile, ModEntry, State,
 };
 use anyhow::{Context, Result};
-use std::{collections::{BTreeMap, HashMap, HashSet}, fs, io, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::{BTreeMap, HashMap, HashSet}, fs, io, path::{Component, Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
 fn nanos() -> Result<u128> { Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()) }
 
@@ -22,6 +23,44 @@ impl State {
 }
 
 fn backups_root(state_file: &Path) -> Result<PathBuf> { Ok(state_file.parent().context("the state file has no folder")?.join("Backups")) }
+
+/// First component of a deployed path that goes to the game's install folder (next to `Fallout76.exe`) instead of `Data`.
+pub const GAME_ROOT: &str = "@game";
+
+/// The folder a deployed path is relative to (`Data`, or the install folder for `@game/…`) and the rest of the path.
+fn split_root(data: &Path, relative: &Path) -> (PathBuf, PathBuf) {
+    let mut parts = relative.components();
+    match parts.next() {
+        Some(Component::Normal(first)) if first == GAME_ROOT => (data.parent().map(Path::to_path_buf).unwrap_or_else(|| data.to_path_buf()), parts.as_path().to_path_buf()),
+        _ => (data.to_path_buf(), relative.to_path_buf()),
+    }
+}
+/// Where a deployed path is on disk.
+pub fn target_of(data: &Path, relative: &Path) -> PathBuf { let (base, rest) = split_root(data, relative); base.join(rest) }
+/// [`ensure_safe_parent`] for a deployed path, under `Data` or the install folder. An install-folder path may not reach into `Data`.
+fn ensure_safe(data: &Path, relative: &Path) -> Result<()> {
+    validate_relative(relative)?;
+    let (base, rest) = split_root(data, relative);
+    if base != data { anyhow::ensure!(rest.components().next().is_some_and(|first| !first.as_os_str().eq_ignore_ascii_case("Data")), "a file for the install folder cannot go into Data: {}", relative.display()); }
+    ensure_safe_parent(&base, &rest)
+}
+
+/// Write `contents` to `target` through a temporary file and a rename.
+fn write_file(target: &Path, contents: &[u8]) -> Result<()> {
+    let parent = target.parent().context("target has no parent")?;
+    let temporary = parent.join(format!(".f76manager-install-{}", nanos()?));
+    fs::write(&temporary, contents)?;
+    if let Err(error) = fs::rename(&temporary, target) { let _ = fs::remove_file(&temporary); return Err(error.into()); }
+    Ok(())
+}
+
+/// The merged contents of a config file: the original game file (if the manager merged onto one) with each mod's copy on top.
+fn merged_content(format: merge::Format, base: Option<&Path>, layers: &[(String, PathBuf)]) -> Result<Vec<u8>> {
+    let base = base.map(fs::read).transpose().context("reading the original game file")?;
+    let layers = layers.iter().map(|(owner, path)| Ok((owner.clone(), fs::read(path).with_context(|| format!("reading {}", path.display()))?))).collect::<Result<Vec<_>>>()?;
+    merge::merge(format, base.as_deref(), &layers)
+}
+fn sha256_hex(bytes: &[u8]) -> String { use sha2::{Digest, Sha256}; format!("{:x}", Sha256::digest(bytes)) }
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Safety checks on the game folder
@@ -50,8 +89,8 @@ pub fn ensure_safe_parent(root: &Path, relative: &Path) -> Result<()> {
 
 /// Check that a file the manager deployed is still exactly what it deployed (same symlink target, or same contents).
 pub fn verify_deployed(root: &Path, owned: &DeployedFile) -> Result<()> {
-    ensure_safe_parent(root, &owned.path)?;
-    let target = root.join(&owned.path);
+    ensure_safe(root, &owned.path)?;
+    let target = target_of(root, &owned.path);
     let metadata = fs::symlink_metadata(&target)?;
     if metadata.file_type().is_symlink() {
         let expected = owned.symlink_target.as_ref().context("unexpected symlink replaced a manager-owned regular file")?;
@@ -106,22 +145,53 @@ fn check_fault() -> Result<()> {
 // Planning
 // ---------------------------------------------------------------------------------------------------------------------------
 
-/// One file that should exist in `Data` after a deploy: where it goes, where it comes from, and which mod supplies it.
-struct Wanted { relative: PathBuf, source: PathBuf, owner: String }
+/// One file that should exist after a deploy: where it goes (under `Data`, or the install folder for `@game/…`), where it comes from
+/// and which mod supplies it, and every enabled mod's copy in load order (more than one only for a config file several mods ship,
+/// which is merged rather than replaced).
+struct Wanted { relative: PathBuf, source: PathBuf, owner: String, layers: Vec<(String, PathBuf)> }
 
-/// Decide what `Data` should contain: enabled mods in load order, later mods winning, BA2 files under their `f76i<N>`/`f76a<N>` aliases.
-/// Returns the files keyed by case-folded path (sorted, so installs are deterministic) and a note for each overwritten file.
-fn plan(mods: &[ModEntry]) -> Result<(BTreeMap<String, Wanted>, Vec<String>)> {
+/// What a deploy should do: the files keyed by case-folded path (sorted, so installs are deterministic), a note for each file more
+/// than one mod ships, and the game INI snippets of enabled mods in load order.
+struct Plan { wanted: BTreeMap<String, Wanted>, conflicts: Vec<String>, snippets: Vec<(String, IniTarget, PathBuf)> }
+
+/// Files next to a mod's `Data` folder that are documentation, not game files.
+const DOCUMENT_EXTENSIONS: [&str; 10] = ["txt", "md", "pdf", "url", "html", "htm", "png", "jpg", "jpeg", "rtf"];
+
+fn top_level_snippets(dir: &Path) -> Vec<(IniTarget, PathBuf)> {
+    fs::read_dir(dir).into_iter().flatten().flatten().filter(|entry| entry.path().is_file())
+        .filter_map(|entry| merge::game_ini_target(&entry.file_name().to_string_lossy()).map(|target| (target, entry.path()))).collect()
+}
+fn is_snippet_name(relative: &Path) -> bool { relative.components().count() == 1 && merge::game_ini_target(&relative.to_string_lossy()).is_some() }
+
+/// Decide what the game folder should contain: enabled mods in load order, later mods winning (config files merged instead), BA2
+/// files under their `f76i<N>`/`f76a<N>` aliases. A loose mod's `Data` folder (or the mod itself when it has none) goes to `Data`; the
+/// other files next to its `Data` folder, and a `Root` folder, go to the install folder. `Fallout76Custom.ini` and
+/// `Fallout76Prefs.ini` at the top are game INI snippets, not files.
+fn plan(mods: &[ModEntry]) -> Result<Plan> {
     let mut wanted: BTreeMap<String, Wanted> = BTreeMap::new();
     let mut conflicts = Vec::new();
+    let mut snippets = Vec::new();
     let (mut index_count, mut archive2_count) = (0usize, 0usize);
     let mut enabled = mods.iter().filter(|entry| entry.enabled).collect::<Vec<_>>();
     enabled.sort_by_key(|entry| entry.load_order);
     for entry in enabled {
-        let mut add = |relative: PathBuf, source: PathBuf| {
+        let mut add = |relative: PathBuf, source: PathBuf| -> Result<()> {
+            validate_relative(&relative)?;
             let key = fold_path(&relative);
-            if let Some(previous) = wanted.get(&key) { conflicts.push(format!("{}: {} -> {}", relative.display(), previous.owner, entry.name)); }
-            wanted.insert(key, Wanted { relative, source, owner: entry.name.clone() });
+            let layer = (entry.name.clone(), source.clone());
+            match wanted.get_mut(&key) {
+                Some(previous) if merge::format_of(&relative).is_some() => {
+                    conflicts.push(format!("{}: merged {} with {}", relative.display(), previous.owner, entry.name));
+                    previous.layers.push(layer);
+                    (previous.relative, previous.source, previous.owner) = (relative, source, entry.name.clone());
+                }
+                Some(previous) => {
+                    conflicts.push(format!("{}: {} -> {}", relative.display(), previous.owner, entry.name));
+                    *previous = Wanted { relative, source, owner: entry.name.clone(), layers: vec![layer] };
+                }
+                None => { wanted.insert(key, Wanted { relative, source, owner: entry.name.clone(), layers: vec![layer] }); }
+            }
+            Ok(())
         };
         if entry.source.is_file() {
             anyhow::ensure!(entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "only BA2 files can be deployed as archive mods: {}", entry.source.display());
@@ -129,21 +199,54 @@ fn plan(mods: &[ModEntry]) -> Result<(BTreeMap<String, Wanted>, Vec<String>)> {
                 ArchiveList::Index => { index_count += 1; PathBuf::from(format!("f76i{index_count}.ba2")) }
                 ArchiveList::Archive2 => { archive2_count += 1; PathBuf::from(format!("f76a{archive2_count}.ba2")) }
             };
-            validate_relative(&relative)?;
-            add(relative, entry.source.clone());
+            add(relative, entry.source.clone())?;
             continue;
         }
-        let root = if entry.source.join("Data").is_dir() { entry.source.join("Data") } else { entry.source.clone() };
-        for file in walkdir::WalkDir::new(&root).follow_links(false) {
-            let file = file?;
-            anyhow::ensure!(!file.file_type().is_symlink(), "mod '{}' contains a symlink; refusing to deploy it", entry.name);
-            if !file.file_type().is_file() { continue; }
-            let relative = file.path().strip_prefix(&root)?.to_path_buf();
-            validate_relative(&relative)?;
-            add(relative, file.path().to_path_buf());
+        let has_data = entry.source.join("Data").is_dir();
+        let root = if has_data { entry.source.join("Data") } else { entry.source.clone() };
+        let mut found = top_level_snippets(&entry.source);
+        if has_data { found.extend(top_level_snippets(&root)); }
+        snippets.extend(found.into_iter().map(|(target, path)| (entry.name.clone(), target, path)));
+        let walk = |dir: &Path, add: &mut dyn FnMut(PathBuf, PathBuf) -> Result<()>, map: &dyn Fn(&Path) -> Option<PathBuf>| -> Result<()> {
+            for file in walkdir::WalkDir::new(dir).follow_links(false) {
+                let file = file?;
+                anyhow::ensure!(!file.file_type().is_symlink(), "mod '{}' contains a symlink; refusing to deploy it", entry.name);
+                if !file.file_type().is_file() { continue; }
+                if let Some(relative) = map(file.path().strip_prefix(dir)?) { add(relative, file.path().to_path_buf())?; }
+            }
+            Ok(())
+        };
+        let to_game = |relative: &Path| PathBuf::from(GAME_ROOT).join(relative);
+        let is_root_folder = |relative: &Path| relative.components().next().is_some_and(|first| first.as_os_str().eq_ignore_ascii_case("Root"));
+        walk(&root, &mut add, &|relative| (!is_snippet_name(relative) && (has_data || !is_root_folder(relative))).then(|| relative.to_path_buf()))?;
+        if has_data {
+            walk(&entry.source, &mut add, &|relative| {
+                let first = relative.components().next()?.as_os_str().to_string_lossy().into_owned();
+                if first.eq_ignore_ascii_case("Data") || is_snippet_name(relative) { return None; }
+                let top_document = relative.components().count() == 1 && relative.extension().is_some_and(|ext| DOCUMENT_EXTENSIONS.iter().any(|doc| ext.eq_ignore_ascii_case(doc)));
+                if top_document { return None; }
+                Some(if is_root_folder(relative) { to_game(relative.strip_prefix(relative.components().next()?.as_os_str()).ok()?) } else { to_game(relative) })
+            })?;
+        } else if let Some(root_folder) = fs::read_dir(&entry.source)?.flatten().find(|item| item.file_name().eq_ignore_ascii_case("Root") && item.path().is_dir()) {
+            walk(&root_folder.path(), &mut add, &|relative| Some(to_game(relative)))?;
         }
     }
-    Ok((wanted, conflicts))
+    Ok(Plan { wanted, conflicts, snippets })
+}
+
+/// Set the game INI keys from the enabled mods' snippets in the prefix's INI files, after undoing the previous deploy's (see
+/// [`merge::apply_game_ini`]). Notes about keys left alone are added to `notes`.
+fn sync_game_ini(state: &mut State, state_file: &Path, snippets: &[(String, IniTarget, PathBuf)], notes: &mut Vec<String>) -> Result<()> {
+    if snippets.is_empty() && state.ini_merges.is_empty() { return Ok(()); }
+    let who = snippets.first().map_or("a mod", |(owner, _, _)| owner.as_str());
+    let prefix = state.prefix.clone().with_context(|| format!("{who} ships game INI settings (Fallout76Custom.ini or Fallout76Prefs.ini), but no Proton/Wine prefix is set"))?;
+    let texts = snippets.iter().map(|(owner, target, path)| Ok(merge::Snippet { owner: owner.clone(), target: *target, text: fs::read_to_string(path).with_context(|| format!("{owner}: {} is not UTF-8 text", path.display()))? })).collect::<Result<Vec<_>>>()?;
+    let mut docs = IniDocs::load(&prefix);
+    let (records, more) = merge::apply_game_ini(&mut docs, &state.ini_merges, &texts);
+    if docs.is_dirty() { docs.save(&backups_root(state_file)?)?; }
+    state.ini_merges = records;
+    notes.extend(more);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -151,11 +254,16 @@ fn plan(mods: &[ModEntry]) -> Result<(BTreeMap<String, Wanted>, Vec<String>)> {
 // ---------------------------------------------------------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub struct DeployReport { pub files: usize, pub data: PathBuf, pub conflicts: Vec<String> }
+pub struct DeployReport { pub files: usize, pub data: PathBuf, pub conflicts: Vec<String>, pub ini_settings: usize, pub notes: Vec<String> }
 impl DeployReport {
     pub fn summary(&self) -> String {
-        if self.conflicts.is_empty() { return format!("Deployed {} files into {}", self.files, self.data.display()); }
-        format!("Deployed {} files; {} conflicts resolved by load order (later mod wins): {}", self.files, self.conflicts.len(), self.conflicts.iter().take(3).cloned().collect::<Vec<_>>().join("; "))
+        let (merged, conflicts): (Vec<&String>, Vec<&String>) = self.conflicts.iter().partition(|note| note.contains(": merged "));
+        let mut text = if conflicts.is_empty() { format!("Deployed {} files into {}", self.files, self.data.display()) }
+            else { format!("Deployed {} files; {} conflicts resolved by load order (later mod wins): {}", self.files, conflicts.len(), conflicts.iter().take(3).map(|note| note.as_str()).collect::<Vec<_>>().join("; ")) };
+        if !merged.is_empty() { text += &format!("; {} config file(s) merged from several mods", merged.len()); }
+        if self.ini_settings > 0 { text += &format!("; {} game INI setting(s) from mods", self.ini_settings); }
+        for note in &self.notes { text += &format!("; {note}"); }
+        text
     }
 }
 
@@ -168,62 +276,88 @@ pub fn deploy(state: &mut State, state_file: &Path) -> Result<DeployReport> {
 fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport> {
     let data = state.data_dir()?;
     anyhow::ensure!(data.is_dir(), "game Data directory does not exist: {}", data.display());
-    let (wanted, conflicts) = plan(&state.mods)?;
+    let Plan { wanted, conflicts, snippets } = plan(&state.mods)?;
     let previous: HashMap<String, DeployedFile> = state.deployed_files.iter().map(|file| (fold_path(&file.path), file.clone())).collect();
-    // Never overwrite files this manager did not deploy, or files that changed since the last deployment.
+    // Never overwrite files this manager did not deploy, or files that changed since the last deployment. The one exception is a
+    // config file, which is merged onto instead (after a backup that is put back when the manager's file goes).
+    let mut unmanaged_configs: Vec<String> = Vec::new();
     for (key, item) in &wanted {
-        ensure_safe_parent(&data, &item.relative)?;
-        let target = data.join(&item.relative);
+        ensure_safe(&data, &item.relative)?;
+        let target = target_of(&data, &item.relative);
         match fs::symlink_metadata(&target) {
-            Ok(_) => {
-                let owned = previous.get(key).with_context(|| format!("{} already exists in the game and is not managed by F76 Manager", target.display()))?;
-                verify_deployed(&data, owned).with_context(|| format!("managed file was modified outside the manager: {}; refusing to replace it", target.display()))?;
-            }
+            Ok(metadata) => match previous.get(key) {
+                Some(owned) => verify_deployed(&data, owned).with_context(|| format!("managed file was modified outside the manager: {}; refusing to replace it", target.display()))?,
+                None if merge::format_of(&item.relative).is_some() && metadata.is_file() => unmanaged_configs.push(key.clone()),
+                None => anyhow::bail!("{} already exists in the game and is not managed by F76 Manager", target.display()),
+            },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
     }
     for owned in previous.values() {
-        validate_relative(&owned.path)?;
-        ensure_safe_parent(&data, &owned.path)?;
-        let target = data.join(&owned.path);
+        ensure_safe(&data, &owned.path)?;
+        let target = target_of(&data, &owned.path);
         match fs::symlink_metadata(&target) {
             Ok(_) => verify_deployed(&data, owned).with_context(|| format!("managed file was modified outside the manager: {}; refusing to replace or remove it", target.display()))?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
     }
-    let backup_dir = backups_root(state_file)?.join(format!("deploy-{}", nanos()?));
+    let stamp = nanos()?;
+    let backup_dir = backups_root(state_file)?.join(format!("deploy-{stamp}"));
+    let originals_dir = backups_root(state_file)?.join(format!("originals-{stamp}"));
+    let mut taken: HashMap<String, PathBuf> = HashMap::new();
     let mut next = Vec::new();
     let mut touched: Vec<PathBuf> = Vec::new();
     let operation = (|| -> Result<()> {
         for owned in &state.deployed_files {
-            let target = data.join(&owned.path);
+            let target = target_of(&data, &owned.path);
             if fs::symlink_metadata(&target).is_ok() && owned.symlink_target.is_none() {
                 let backup = backup_dir.join(&owned.path);
                 if let Some(parent) = backup.parent() { fs::create_dir_all(parent)?; }
                 fs::copy(&target, &backup)?;
             }
         }
-        for item in wanted.values() {
+        for key in &unmanaged_configs {
+            let relative = &wanted[key].relative;
+            let backup = originals_dir.join(relative);
+            if let Some(parent) = backup.parent() { fs::create_dir_all(parent)?; }
+            fs::copy(target_of(&data, relative), &backup)?;
+            taken.insert(key.clone(), backup);
+        }
+        for (key, item) in &wanted {
             #[cfg(test)] check_fault()?;
-            let target = data.join(&item.relative);
+            let target = target_of(&data, &item.relative);
             if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
             if !touched.contains(&item.relative) { touched.push(item.relative.clone()); }
-            let (sha256, source_path, source_size, source_mtime_ns) = deployment_source_info(&item.source, &state.deployed_files)?;
-            let symlink_target = install_source(&item.source, &target, state.virtual_mode)?;
-            next.push(DeployedFile { path: item.relative.clone(), sha256, symlink_target, source_path: Some(source_path), source_size: Some(source_size), source_mtime_ns });
+            let original = taken.get(key).cloned().or_else(|| previous.get(key).and_then(|owned| owned.original.clone()));
+            match merge::format_of(&item.relative).filter(|_| item.layers.len() > 1 || original.is_some()) {
+                Some(format) => {
+                    let contents = merged_content(format, original.as_deref(), &item.layers)?;
+                    write_file(&target, &contents)?;
+                    next.push(DeployedFile { path: item.relative.clone(), sha256: sha256_hex(&contents), symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original });
+                }
+                None => {
+                    let (sha256, source_path, source_size, source_mtime_ns) = deployment_source_info(&item.source, &state.deployed_files)?;
+                    let symlink_target = install_source(&item.source, &target, state.virtual_mode)?;
+                    next.push(DeployedFile { path: item.relative.clone(), sha256, symlink_target, source_path: Some(source_path), source_size: Some(source_size), source_mtime_ns, original: None });
+                }
+            }
         }
         for owned in &state.deployed_files {
-            // Remove what is no longer wanted. A path that differs only in letter case from its replacement is stale too, unless the
-            // filesystem ignores case and both names are one file (then removing it would delete the file just installed).
+            // Remove what is no longer wanted, putting back the game's own file where the manager had merged onto one. A path that
+            // differs only in letter case from its replacement is stale too, unless the filesystem ignores case and both names are
+            // one file (then removing it would delete the file just installed).
             let replacement = wanted.get(&fold_path(&owned.path)).map(|item| &item.relative);
-            let stale = match replacement { None => true, Some(path) => path != &owned.path && !same_file(&data.join(path), &data.join(&owned.path)) };
+            let stale = match replacement { None => true, Some(path) => path != &owned.path && !same_file(&target_of(&data, path), &target_of(&data, &owned.path)) };
             if stale {
-                let target = data.join(&owned.path);
+                let target = target_of(&data, &owned.path);
                 if fs::symlink_metadata(&target).is_ok() {
                     if !touched.contains(&owned.path) { touched.push(owned.path.clone()); }
-                    fs::remove_file(target)?;
+                    match owned.original.as_deref().filter(|original| original.is_file() && replacement.is_none()) {
+                        Some(original) => write_file(&target, &fs::read(original)?)?,
+                        None => fs::remove_file(target)?,
+                    }
                 }
             }
         }
@@ -231,20 +365,23 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
     })();
     if let Err(error) = operation {
         for relative in &touched {
-            let target = data.join(relative);
+            let target = target_of(&data, relative);
             let backup = backup_dir.join(relative);
             let prior = state.deployed_files.iter().find(|owned| owned.path == *relative);
             if let Some(source) = prior.and_then(|owned| owned.symlink_target.as_deref()) { let _ = fs::remove_file(&target); let _ = create_symlink(source, &target); }
             else if backup.is_file() { let _ = fs::remove_file(&target); let _ = fs::copy(&backup, &target); }
+            else if let Some(original) = taken.get(&fold_path(relative)) { let _ = fs::remove_file(&target); let _ = fs::copy(original, &target); }
             else { let _ = fs::remove_file(&target); }
         }
         return Err(error);
     }
     state.deployed_files = next;
+    let mut notes = Vec::new();
+    if let Err(error) = sync_game_ini(state, state_file, &snippets, &mut notes) { state.deployment_pending = true; state.save_to(state_file)?; return Err(error); }
     if let Err(error) = sync_managed_archive_list(state, state_file) { state.deployment_pending = true; state.save_to(state_file)?; return Err(error); }
     state.deployment_pending = false;
     state.save_to(state_file)?;
-    Ok(DeployReport { files: state.deployed_files.len(), data, conflicts })
+    Ok(DeployReport { files: state.deployed_files.len(), data, conflicts, ini_settings: state.ini_merges.len(), notes })
 }
 
 #[derive(Debug)]
@@ -262,9 +399,8 @@ fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployRep
     let data = state.data_dir()?;
     // Validate the complete set before removing anything.
     for owned in &state.deployed_files {
-        validate_relative(&owned.path)?;
-        ensure_safe_parent(&data, &owned.path)?;
-        let target = data.join(&owned.path);
+        ensure_safe(&data, &owned.path)?;
+        let target = target_of(&data, &owned.path);
         match fs::symlink_metadata(&target) {
             Ok(_) => verify_deployed(&data, owned).with_context(|| format!("managed file was modified outside the manager: {}; refusing to remove it", target.display()))?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -273,14 +409,19 @@ fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployRep
     }
     let backup_dir = backups_root(state_file)?.join(format!("undeploy-{}", nanos()?));
     for owned in &state.deployed_files {
-        let target = data.join(&owned.path);
+        let target = target_of(&data, &owned.path);
         if fs::symlink_metadata(&target).is_err() { continue; }
         let backup = backup_dir.join(&owned.path);
         if let Some(parent) = backup.parent() { fs::create_dir_all(parent)?; }
         if owned.symlink_target.is_none() { fs::copy(&target, &backup)?; }
-        fs::remove_file(target)?;
+        match owned.original.as_deref().filter(|original| original.is_file()) {
+            Some(original) => write_file(&target, &fs::read(original)?)?,
+            None => fs::remove_file(target)?,
+        }
     }
     state.deployed_files.clear();
+    let mut notes = Vec::new();
+    if let Err(error) = sync_game_ini(state, state_file, &[], &mut notes) { state.save_to(state_file)?; return Err(error); }
     state.deployment_pending = false;
     if let Err(error) = clear_managed_archive_list(state, state_file) { state.save_to(state_file)?; return Err(error); }
     state.save_to(state_file)?;
@@ -310,18 +451,26 @@ fn source_changed(source: &Path, owned: &DeployedFile) -> bool {
 /// source changed, its spelling changed, or it was deployed in the other mode (symlink versus copy). Fails the way a deploy would when a
 /// mod cannot be planned (a missing source, a symlink inside a mod).
 pub fn preview(state: &State) -> Result<Preview> {
-    let (wanted, _) = plan(&state.mods)?;
+    let Plan { wanted, snippets, .. } = plan(&state.mods)?;
     let previous: HashMap<String, &DeployedFile> = state.deployed_files.iter().map(|file| (fold_path(&file.path), file)).collect();
     let mut result = Preview::default();
     for (key, item) in &wanted {
         match previous.get(key) {
             None => result.add.push(item.relative.clone()),
             Some(owned) => {
-                if owned.symlink_target.is_some() != state.virtual_mode || owned.path != item.relative || source_changed(&item.source, owned) { result.update.push(item.relative.clone()); }
+                let merged = merge::format_of(&item.relative).filter(|_| item.layers.len() > 1 || owned.original.is_some());
+                let changed = match merged {
+                    Some(format) => owned.symlink_target.is_some() || owned.path != item.relative || merged_content(format, owned.original.as_deref(), &item.layers).map_or(true, |contents| sha256_hex(&contents) != owned.sha256),
+                    None => owned.symlink_target.is_some() != state.virtual_mode || owned.path != item.relative || owned.original.is_some() || source_changed(&item.source, owned),
+                };
+                if changed { result.update.push(item.relative.clone()); }
             }
         }
     }
     for owned in &state.deployed_files { if !wanted.contains_key(&fold_path(&owned.path)) { result.remove.push(owned.path.clone()); } }
+    let texts: Vec<merge::Snippet> = snippets.iter().filter_map(|(owner, target, path)| fs::read_to_string(path).ok().map(|text| merge::Snippet { owner: owner.clone(), target: *target, text })).collect();
+    let recorded: Vec<(String, String, String, String)> = state.ini_merges.iter().map(|merge| (merge.file.clone(), merge.section.clone(), merge.key.clone(), merge.value.clone())).collect();
+    if merge::wanted_settings(&texts) != recorded { result.update.push(PathBuf::from("game INI settings from mods")); }
     result.add.sort(); result.remove.sort(); result.update.sort();
     Ok(result)
 }
@@ -405,10 +554,9 @@ fn restore_backup_unlogged(state: &mut State, state_file: &Path, selected: &Back
         }
         BackupKind::Deployment => {
             let relative = selected.relative.as_ref().context("deployment backup has no relative path")?;
-            validate_relative(relative)?;
             let data = state.data_dir()?;
-            ensure_safe_parent(&data, relative)?;
-            let target = data.join(relative);
+            ensure_safe(&data, relative)?;
+            let target = target_of(&data, relative);
             let digest = hash_file(&backup)?;
             let rollback = backup_root.join(format!("restore-{}", nanos()?)).join(relative);
             let current = state.deployed_files.iter().find(|file| fold_path(&file.path) == fold_path(relative)).cloned();
@@ -424,7 +572,7 @@ fn restore_backup_unlogged(state: &mut State, state_file: &Path, selected: &Back
             fs::copy(&backup, &temporary)?;
             if let Err(error) = fs::rename(&temporary, &target) { let _ = fs::remove_file(&temporary); return Err(error.into()); }
             let previous = state.deployed_files.clone();
-            let restored = DeployedFile { path: relative.clone(), sha256: digest, symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None };
+            let restored = DeployedFile { path: relative.clone(), sha256: digest, symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original: None };
             match state.deployed_files.iter_mut().find(|file| fold_path(&file.path) == fold_path(relative)) { Some(managed) => *managed = restored, None => state.deployed_files.push(restored) }
             if let Err(error) = state.save_to(state_file) {
                 state.deployed_files = previous;
@@ -604,11 +752,13 @@ pub fn analyze_conflicts(mods: &[ModEntry]) -> Result<Vec<Conflict>> {
             let all_ba2 = owners.iter().all(|owner| owner.is_ba2);
             let last = owners.last().map(|owner| owner.name.clone()).unwrap_or_else(|| "unknown".into());
             let by_load_order = scope == "Data files" || !any_ba2;
+            let merged = scope == "Data files" && !any_ba2 && merge::format_of(Path::new(&path)).is_some();
             let resolution = if status.is_harmless() { "Identical copies; load order does not matter".to_string() }
+                else if merged { "Merged on deploy: each mod's settings are layered on in load order".to_string() }
                 else if by_load_order { format!("Winner: {last} (later load order during deployment)") }
                 else if all_ba2 { "Game precedence depends on BA2 loading rules and archive names".to_string() }
                 else { "Loose-file versus BA2 precedence depends on game loading rules".to_string() };
-            let winner = (by_load_order && !status.is_harmless()).then(|| last.clone());
+            let winner = (by_load_order && !merged && !status.is_harmless()).then(|| last.clone());
             found.push(Conflict { path: format!("{scope}: {path}"), mods: owners.into_iter().map(|owner| owner.name).collect(), resolution, status, winner });
         }
     }
@@ -669,6 +819,116 @@ mod tests {
         fn files(&self) -> Vec<String> { files_under(&self.data()) }
         fn enable(&mut self, name: &str, on: bool) { self.state.mods.iter_mut().find(|m| m.name == name).unwrap().enabled = on; }
     }
+    // ---- config merging, game INI snippets and the install folder
+
+    #[test]
+    fn a_config_file_already_in_the_game_is_merged_onto_and_put_back_on_undeploy() {
+        let mut f = fixture();
+        f.dir.write("game/Data/Interface/Chat.ini", b"[Chat]\r\nfontSize=12\r\nkeep=yes\r\n");
+        f.add_loose("BigChat", &[("Interface/Chat.ini", "[Chat]\nfontSize=18\n")]);
+        f.deploy().unwrap();
+        assert_eq!(f.read("Interface/Chat.ini"), "[Chat]\r\nfontSize=18\r\nkeep=yes\r\n");
+        let owned = &f.state.deployed_files[0];
+        assert!(owned.symlink_target.is_none() && owned.original.as_ref().is_some_and(|path| path.is_file()), "a merged file is a real file with the original kept");
+        assert!(preview(&f.state).unwrap().is_empty(), "a merged file that is in step is not reported as needing a deploy");
+        f.deploy().unwrap();
+        assert_eq!(f.read("Interface/Chat.ini"), "[Chat]\r\nfontSize=18\r\nkeep=yes\r\n", "deploying again merges onto the original, not onto the merge");
+        undeploy(&mut f.state, &f.state_file).unwrap();
+        assert_eq!(f.read("Interface/Chat.ini"), "[Chat]\r\nfontSize=12\r\nkeep=yes\r\n", "the game's own file is back");
+    }
+
+    #[test]
+    fn several_mods_shipping_one_config_file_are_merged_and_disabling_one_rebuilds_it() {
+        let mut f = fixture();
+        f.add_loose("A", &[("Interface/list.json", r#"{"items":{"a":1}}"#)]);
+        f.add_loose("B", &[("Interface/LIST.json", r#"{"items":{"b":2}}"#)]);
+        let report = f.deploy().unwrap();
+        assert!(report.summary().contains("1 config file(s) merged from several mods"), "{}", report.summary());
+        let merged: serde_json::Value = serde_json::from_str(&f.read("Interface/LIST.json")).unwrap();
+        assert_eq!(merged, serde_json::json!({"items": {"a": 1, "b": 2}}));
+        f.enable("B", false);
+        assert!(!preview(&f.state).unwrap().is_empty());
+        f.deploy().unwrap();
+        assert_eq!(f.files(), ["Interface/list.json"]);
+        assert!(fs::symlink_metadata(f.data().join("Interface/list.json")).unwrap().file_type().is_symlink(), "one mod again: a plain managed link");
+    }
+
+    #[test]
+    fn a_file_that_is_not_config_is_still_never_overwritten_and_a_failed_merge_puts_the_original_back() {
+        let mut f = fixture();
+        f.dir.write("game/Data/Meshes/vanilla.nif", b"vanilla");
+        f.add_loose("Rocks", &[("Meshes/vanilla.nif", "mod")]);
+        assert!(f.deploy().unwrap_err().to_string().contains("not managed by F76 Manager"));
+        assert_eq!(f.read("Meshes/vanilla.nif"), "vanilla");
+        let mut f = fixture();
+        f.dir.write("game/Data/Interface/a.json", b"{\"keep\":true}");
+        f.add_loose("Broken", &[("Interface/a.json", "{not json")]);
+        assert!(f.deploy().unwrap_err().to_string().contains("Broken is not valid JSON"));
+        assert_eq!(f.read("Interface/a.json"), "{\"keep\":true}");
+        assert!(f.state.deployed_files.is_empty());
+    }
+
+    #[test]
+    fn game_ini_snippets_set_keys_in_the_prefix_and_are_undone() {
+        let mut f = fixture();
+        let custom = "prefix/Documents/My Games/Fallout 76/Fallout76Custom.ini";
+        f.dir.write(custom, b"[Display]\r\nfGamma=1.0\r\n");
+        f.state.prefix = Some(f.dir.path().join("prefix"));
+        f.add_loose("Bright", &[("Fallout76Custom.ini", "[Display]\nfGamma=1.4\n"), ("Data/Meshes/a.nif", "a")]);
+        let report = f.deploy().unwrap();
+        assert!(report.summary().contains("1 game INI setting(s) from mods"), "{}", report.summary());
+        assert_eq!(f.files(), ["Meshes/a.nif"], "the snippet is not copied into Data");
+        let ini_path = f.dir.path().join(custom);
+        let ini = || fs::read_to_string(&ini_path).unwrap();
+        assert!(ini().contains("fGamma=1.4"));
+        assert!(preview(&f.state).unwrap().is_empty());
+        f.enable("Bright", false);
+        assert!(preview(&f.state).unwrap().update.iter().any(|path| path == Path::new("game INI settings from mods")));
+        f.deploy().unwrap();
+        assert!(ini().contains("fGamma=1.0") && f.state.ini_merges.is_empty());
+        f.enable("Bright", true);
+        f.deploy().unwrap();
+        undeploy(&mut f.state, &f.state_file).unwrap();
+        assert!(ini().contains("fGamma=1.0"), "undeploy undoes the settings too");
+    }
+
+    #[test]
+    fn a_snippet_needs_a_prefix() {
+        let mut f = fixture();
+        f.add_loose("Bright", &[("Fallout76Prefs.ini", "[Display]\nfGamma=1.4\n")]);
+        assert!(f.deploy().unwrap_err().to_string().contains("no Proton/Wine prefix is set"));
+    }
+
+    #[test]
+    fn files_next_to_data_and_in_a_root_folder_go_to_the_install_folder_but_readmes_do_not() {
+        let mut f = fixture();
+        f.add_loose("Shader", &[("dxgi.dll", "dll"), ("readme.txt", "docs"), ("reshade-shaders/a.fx", "fx"), ("Data/Meshes/a.nif", "a")]);
+        f.add_loose("Plugin", &[("Root/plugin.dll", "p"), ("Interface/x.swf", "x")]);
+        f.deploy().unwrap();
+        let game = f.dir.path().join("game");
+        assert_eq!(files_under(&game), ["Data/Interface/x.swf", "Data/Meshes/a.nif", "dxgi.dll", "plugin.dll", "reshade-shaders/a.fx"]);
+        assert!(f.state.deployed_files.iter().any(|owned| owned.path == Path::new("@game/dxgi.dll")));
+        f.dir.write("game/dinput8.dll", b"someone else's");
+        f.add_loose("Clash", &[("Root/dinput8.dll", "mine")]);
+        assert!(f.deploy().unwrap_err().to_string().contains("not managed by F76 Manager"), "an install-folder file the manager did not put there is never replaced");
+        f.enable("Clash", false);
+        let findings = crate::health::check(&f.state, &f.state_file, crate::health::Scan::Cheap);
+        assert!(findings.iter().any(|finding| finding.title == "Deployment" && finding.detail.contains("present and unchanged")), "install-folder files are checked where they are");
+        undeploy(&mut f.state, &f.state_file).unwrap();
+        assert_eq!(files_under(&game), ["dinput8.dll"]);
+    }
+
+    #[test]
+    fn config_files_several_mods_ship_are_shown_as_merged_with_no_winner_to_pick() {
+        let mut f = fixture();
+        f.add_loose("A", &[("Interface/a.ini", "[S]\nk=1\n"), ("Meshes/m.nif", "1")]);
+        f.add_loose("B", &[("Interface/a.ini", "[S]\nk=2\n"), ("Meshes/m.nif", "2")]);
+        let conflicts = analyze_conflicts(&f.state.mods).unwrap();
+        let config = conflicts.iter().find(|c| c.path == "Data files: Interface/a.ini").unwrap();
+        assert_eq!((config.winner.as_deref(), config.resolution.as_str()), (None, "Merged on deploy: each mod's settings are layered on in load order"));
+        assert_eq!(conflicts.iter().find(|c| c.path == "Data files: Meshes/m.nif").unwrap().winner.as_deref(), Some("B"));
+    }
+
     fn files_under(root: &Path) -> Vec<String> {
         let mut found = walkdir::WalkDir::new(root).follow_links(false).into_iter().flatten()
             .filter(|e| e.file_type().is_file() || e.file_type().is_symlink()).map(|e| e.path().strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/")).collect::<Vec<_>>();
@@ -1152,13 +1412,13 @@ mod tests {
     #[test]
     fn different_size_or_same_size_different_bytes_is_a_real_conflict() {
         let mut f = fixture();
-        f.add_loose("A", &[("big.txt", "longer text"), ("swap.txt", "aaaa"), ("same.txt", "same")]);
-        f.add_loose("B", &[("big.txt", "short"), ("swap.txt", "bbbb"), ("same.txt", "same")]);
+        f.add_loose("A", &[("big.nif", "longer text"), ("swap.nif", "aaaa"), ("same.nif", "same")]);
+        f.add_loose("B", &[("big.nif", "short"), ("swap.nif", "bbbb"), ("same.nif", "same")]);
         let conflicts = analyze_conflicts(&f.state.mods).unwrap();
-        assert_eq!(status_of(&conflicts, "Data files: big.txt"), ConflictStatus::Differs, "sizes differ");
-        assert_eq!(status_of(&conflicts, "Data files: swap.txt"), ConflictStatus::Differs, "same size, different hash");
-        assert_eq!(status_of(&conflicts, "Data files: same.txt"), ConflictStatus::Identical);
-        let swap = conflicts.iter().find(|c| c.path == "Data files: swap.txt").unwrap();
+        assert_eq!(status_of(&conflicts, "Data files: big.nif"), ConflictStatus::Differs, "sizes differ");
+        assert_eq!(status_of(&conflicts, "Data files: swap.nif"), ConflictStatus::Differs, "same size, different hash");
+        assert_eq!(status_of(&conflicts, "Data files: same.nif"), ConflictStatus::Identical);
+        let swap = conflicts.iter().find(|c| c.path == "Data files: swap.nif").unwrap();
         assert_eq!(swap.winner.as_deref(), Some("B"));
         assert_eq!(swap.others_than("A").unwrap(), vec!["B"]);
         assert_eq!(swap.others_than("Nobody"), None);
@@ -1168,12 +1428,12 @@ mod tests {
     #[test]
     fn all_copies_must_match_for_a_group_to_be_identical() {
         let mut f = fixture();
-        f.add_loose("A", &[("x.txt", "1111")]);
-        f.add_loose("B", &[("x.txt", "1111")]);
-        f.add_loose("C", &[("x.txt", "2222")]);
+        f.add_loose("A", &[("x.nif", "1111")]);
+        f.add_loose("B", &[("x.nif", "1111")]);
+        f.add_loose("C", &[("x.nif", "2222")]);
         let conflicts = analyze_conflicts(&f.state.mods).unwrap();
-        assert_eq!(status_of(&conflicts, "Data files: x.txt"), ConflictStatus::Differs);
-        assert_eq!(conflicts.iter().find(|c| c.path == "Data files: x.txt").unwrap().winner.as_deref(), Some("C"));
+        assert_eq!(status_of(&conflicts, "Data files: x.nif"), ConflictStatus::Differs);
+        assert_eq!(conflicts.iter().find(|c| c.path == "Data files: x.nif").unwrap().winner.as_deref(), Some("C"));
     }
 
     #[test]
@@ -1299,7 +1559,7 @@ mod tests {
         let source = dir.write("Mods/mesh.nif", b"mod asset");
         let target = data.join("mesh.nif");
         let link_target = install_source(&source, &target, true).unwrap().unwrap();
-        let record = DeployedFile { path: PathBuf::from("mesh.nif"), sha256: hash_file(&source).unwrap(), symlink_target: Some(link_target), source_path: None, source_size: None, source_mtime_ns: None };
+        let record = DeployedFile { path: PathBuf::from("mesh.nif"), sha256: hash_file(&source).unwrap(), symlink_target: Some(link_target), source_path: None, source_size: None, source_mtime_ns: None, original: None };
         assert!(fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
         assert!(verify_deployed(&data, &record).is_ok());
         let other = dir.write("Mods/other.nif", b"different");
@@ -1316,7 +1576,7 @@ mod tests {
         let source = dir.write("Mods/shared.ba2", b"archive bytes");
         let target = data.join("short.ba2");
         let old_link = install_source(&source, &target, true).unwrap().unwrap();
-        let previous = DeployedFile { path: PathBuf::from("short.ba2"), sha256: hash_file(&source).unwrap(), symlink_target: Some(old_link), source_path: None, source_size: None, source_mtime_ns: None };
+        let previous = DeployedFile { path: PathBuf::from("short.ba2"), sha256: hash_file(&source).unwrap(), symlink_target: Some(old_link), source_path: None, source_size: None, source_mtime_ns: None, original: None };
         verify_deployed(&data, &previous).unwrap();
         assert!(install_source(&source, &target, false).unwrap().is_none());
         let copied = DeployedFile { symlink_target: None, ..previous };
