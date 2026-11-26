@@ -64,6 +64,8 @@ pub struct DeployedFile {
     /// A backup of the file that was in the game before the manager deployed this one (a config file it merged onto). It is put
     /// back when the manager's file is removed.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub original: Option<PathBuf>,
+    /// For a game file a mod replaced: the Steam build id when it was backed up. The backup is not put back after a game update.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub original_build: Option<String>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -101,16 +103,20 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub bundles: Vec<bundles::Bundle>,
     /// Game INI keys set from mods' `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets, with their previous values (see [`merge`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub ini_merges: Vec<merge::IniMerge>,
+    /// Mods allowed to replace files the game shipped (after a backup), by name. Every other mod is refused, as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub replace_game_files: Vec<String>,
 }
 fn default_virtual_mode() -> bool { true }
 impl State {
+    /// True when the mod may replace files the game shipped.
+    pub fn may_replace_game_files(&self, mod_name: &str) -> bool { self.replace_game_files.iter().any(|name| name.eq_ignore_ascii_case(mod_name)) }
     /// True when a BA2 symlink or copy is currently deployed, which is when a change of enabled mods needs a re-deploy to take effect.
     pub fn has_deployed_ba2(&self) -> bool { self.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) }
     /// The selected theme id; state files written before shared themes carry only the old `theme` value, which maps to a built-in id.
     pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, bundles: Vec::new(), ini_merges: Vec::new() } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new() } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }
@@ -442,7 +448,7 @@ mod tests {
         let path = dir.write("mod.ba2", b"abc");
         let (digest, canonical, size, mtime) = deployment_source_info(&path, &[]).unwrap();
         assert_eq!(size, 3);
-        let cached = DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: "cached-hash".into(), symlink_target: None, source_path: Some(canonical.clone()), source_size: Some(size), source_mtime_ns: mtime, original: None };
+        let cached = DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: "cached-hash".into(), symlink_target: None, source_path: Some(canonical.clone()), source_size: Some(size), source_mtime_ns: mtime, original: None, original_build: None };
         assert_eq!(deployment_source_info(&path, std::slice::from_ref(&cached)).unwrap().0, "cached-hash");
         fs::write(&path, b"abcdef").unwrap();
         let (fresh, _, new_size, _) = deployment_source_info(&path, &[cached]).unwrap();

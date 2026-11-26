@@ -473,7 +473,7 @@ mod tests {
         state.mods[1].enabled = true;
         assert!(!load_profile(&mut state, "P", true, Path::new("/x")).unwrap().redeploy, "nothing deployed yet");
         state.mods[1].enabled = true;
-        state.deployed_files.push(crate::DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: String::new(), symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original: None });
+        state.deployed_files.push(crate::DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: String::new(), symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original: None, original_build: None });
         assert!(load_profile(&mut state, "P", true, Path::new("/x")).unwrap().redeploy);
         assert!(!load_profile(&mut state, "P", true, Path::new("/x")).unwrap().redeploy, "already matching, so no change");
     }
@@ -511,7 +511,7 @@ mod tests {
         assert!(perform(&mut state, Action::SaveNew("base"), &backups).is_err());
         set_tweaks(&dir, &[("godrays", Value::Bool(true))]);
         state.mods[1].enabled = true;
-        state.deployed_files.push(crate::DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: String::new(), symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original: None });
+        state.deployed_files.push(crate::DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: String::new(), symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original: None, original_build: None });
         let loaded = perform(&mut state, Action::Load { name: "base", mods_only: false }, &backups).unwrap();
         assert!(loaded.redeploy && loaded.ini_changed, "mods changed with BA2s deployed, and godrays was written back");
         assert!(loaded.message.contains("Loaded profile 'Base'") && loaded.message.contains("1 tweak(s)"), "{}", loaded.message);

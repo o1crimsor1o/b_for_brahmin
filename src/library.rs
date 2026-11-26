@@ -237,6 +237,21 @@ fn pack_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Resu
     Ok(Added { names, message: format!("Built {}: {general_count} general file(s), {texture_count} texture(s)", wanted.join(" and ")) })
 }
 
+/// Allow or forbid a mod to replace files the game shipped. Allowed, a deploy backs the game's file up (tagged with the Steam build
+/// id) before putting the mod's in its place, and puts it back when the mod's file goes.
+pub fn set_replace_game_files(state: &mut State, state_file: &Path, index: usize, allow: bool) -> Result<String> {
+    let result = set_replace_game_files_unlogged(state, state_file, index, allow);
+    crate::activity::logged(state_file, "Replace game files", result, |message| message.clone())
+}
+fn set_replace_game_files_unlogged(state: &mut State, state_file: &Path, index: usize, allow: bool) -> Result<String> {
+    let name = state.mods.get(index).context("no mod is selected")?.name.clone();
+    let before = state.replace_game_files.clone();
+    state.replace_game_files.retain(|each| !each.eq_ignore_ascii_case(&name));
+    if allow { state.replace_game_files.push(name.clone()); }
+    if let Err(error) = state.save_to(state_file) { state.replace_game_files = before; return Err(error); }
+    Ok(if allow { format!("{name} may now replace game files; the game's own files are backed up first and put back when you undeploy") } else { format!("{name} may no longer replace game files; files it already replaced are put back on the next deploy") })
+}
+
 /// What [`add_files`] did, and a line for the status bar.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FilesAdded { pub added: usize, pub replaced: usize, pub message: String }

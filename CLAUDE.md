@@ -47,7 +47,7 @@ The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_D
 **BA2 deployment:** enabled archives are symlinked as short sequential aliases (`f76i1.ba2`… for `sResourceIndexFileList`, `f76a1.ba2`… for `sResourceArchive2List`) in enabled load order. Deploy rewrites both INI lists. Source filenames are kept in the library and the UI.
 
 **Safety rules that code must keep:**
-- Deploy refuses to overwrite unmanaged files or files changed outside the manager (it tracks hashes in `DeployedFile`).
+- Deploy refuses to overwrite files changed outside the manager (it tracks hashes in `DeployedFile`) and files it did not put there, except config files (merged) and game files of mods in `State::replace_game_files`. Both are backed up into `DeployedFile::original` first (game files tagged with the Steam build id in `original_build`) and put back when the manager's file goes, except a game file after a game update.
 - INI files are backed up before every write, and only keys that changed are written.
 - Removed mods go to the `f76-manager-trash` folder, not deleted.
 - A non-UTF-8 INI is never overwritten.

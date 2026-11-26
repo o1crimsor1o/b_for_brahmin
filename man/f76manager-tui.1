@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.19.0" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.20.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -136,6 +136,9 @@ to move the selected disabled mod into f76-manager-trash. The manager safely upd
 .TP
 .B X, O
 On Mods, X exports the mod list (names, load order, enabled state, groups and INI lists) to a JSON file, and O applies one. Listed mods that are in the library get the list's order and settings, mods the list does not name are disabled, and missing ones are reported. No mod files are exported.
+.TP
+.B w
+On Mods, allow or forbid the selected mod to replace files the game shipped. When allowed, deploying backs the game's file up with the Steam build id first and puts it back on undeploy or when the mod is disabled, except after a game update.
 .TP
 .B f
 On Mods, add a file or every file in a folder to the selected loose-file mod. Type the path, optionally followed by |folder to put the files in a folder inside the mod (for example ~/rock.nif|Meshes/Rocks). Existing files are replaced, matching their spelling when only the letter case differs; if any file cannot be added, the mod is put back as it was.

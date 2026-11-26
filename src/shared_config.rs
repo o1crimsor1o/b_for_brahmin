@@ -233,9 +233,12 @@ fn steam_libraries(home: &Path, var: EnvLookup) -> Vec<PathBuf> {
 }
 
 /// The `installdir` named in a Steam app manifest (`appmanifest_<id>.acf`), if it names one.
-pub(crate) fn manifest_install_dir(manifest: &Path) -> Option<String> {
+pub(crate) fn manifest_install_dir(manifest: &Path) -> Option<String> { manifest_field(manifest, "installdir") }
+
+/// A top-level `"key" "value"` field of a Steam app manifest, such as `installdir` or `buildid`.
+pub(crate) fn manifest_field(manifest: &Path, field: &str) -> Option<String> {
     let text = fs::read_to_string(manifest).ok()?;
-    text.lines().find_map(|line| match vdf_quoted_fields(line).as_slice() { [key, value] if key.eq_ignore_ascii_case("installdir") => Some(value.clone()), _ => None })
+    text.lines().find_map(|line| match vdf_quoted_fields(line).as_slice() { [key, value] if key.eq_ignore_ascii_case(field) => Some(value.clone()), _ => None })
 }
 
 /// Where Steam installed app `app_id`, found through its app manifest, with its Proton prefix when that exists. The prefix lives in

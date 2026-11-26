@@ -473,13 +473,14 @@ impl GuiApp {
         ui.label(format!("Fallout76Custom.ini • sResourceIndexFileList line: {index_list_chars} characters (including key)"));
         let mut remove_index = None;
         let mut add_request: Option<(usize, Vec<PathBuf>)> = None;
+        let mut replace_request: Option<(usize, bool)> = None;
         let drag_color = color32(self.active_theme().primary);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let mut changed = false;
             let mut deployment_changed = false;
             let mut handles: Vec<egui::Pos2> = Vec::new();
             let grid = egui::Grid::new("mods_grid").striped(true).show(ui, |ui| {
-                ui.strong(""); ui.strong("On"); ui.strong("Load order"); ui.strong("Mod / original archive"); ui.strong("Size"); ui.strong("Group"); ui.strong("INI list"); ui.strong("Data alias"); ui.strong("Source"); ui.strong("Add files"); ui.strong("Remove"); ui.end_row();
+                ui.strong(""); ui.strong("On"); ui.strong("Load order"); ui.strong("Mod / original archive"); ui.strong("Size"); ui.strong("Group"); ui.strong("INI list"); ui.strong("Data alias"); ui.strong("Source"); ui.strong("Add files"); ui.strong("Game files"); ui.strong("Remove"); ui.end_row();
                 for index in 0..self.state.mods.len() {
                     let handle = ui.add(egui::Label::new(RichText::new("≡").monospace().strong()).selectable(false).sense(egui::Sense::drag()))
                         .on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag to change the load order");
@@ -523,6 +524,8 @@ impl GuiApp {
                             if ui.small_button("Folder…").on_hover_text("Copy a folder's files into this mod, keeping its layout, into the folder typed above").clicked() { if let Some(folder) = rfd::FileDialog::new().pick_folder() { add_request = Some((index, vec![folder])); } }
                         });
                     } else { ui.label("—"); }
+                    let mut may_replace = self.state.may_replace_game_files(&self.state.mods[index].name);
+                    if ui.checkbox(&mut may_replace, "may replace").on_hover_text("Let this mod replace files the game shipped. The game's file is backed up first (with the Steam build id) and put back when you undeploy or disable the mod").changed() { replace_request = Some((index, may_replace)); }
                     if !self.state.mods[index].enabled && ui.small_button("Move to trash").clicked() { remove_index = Some(index); }
                     else if self.state.mods[index].enabled { ui.label("disable first"); }
                     ui.end_row();
@@ -569,6 +572,7 @@ impl GuiApp {
             }
         }
         if let Some((index, sources)) = add_request { self.add_files(index, sources); }
+        if let Some((index, allow)) = replace_request { self.notice = library::set_replace_game_files(&mut self.state, &self.state_file, index, allow).unwrap_or_else(|error| format!("{error:#}")); }
         if let Some(index) = remove_index { if let Err(error) = self.remove_mod(index) { self.notice = format!("Could not move mod to trash: {error:#}"); } }
         ui.label("BA2 source names stay intact in f76manager-mods. Choose the INI list per archive; enabled archives deploy as short ordered symlinks and retain their order within each list.");
         if self.state.deployment_pending { ui.colored_label(self.warn_color(), "Deployment changes are queued. Reorder as many mods as needed, then apply once above."); }

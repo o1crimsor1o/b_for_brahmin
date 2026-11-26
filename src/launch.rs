@@ -40,6 +40,13 @@ pub fn detect_branch(root: &Path) -> Result<Branch> {
     Ok(Branch::Live)
 }
 
+/// The Steam build id of the install at `root` (the folder holding `Fallout76.exe`), from its app manifest. `None` outside Steam.
+pub fn build_id(root: &Path) -> Option<String> {
+    let branch = detect_branch(root).ok()?;
+    let steamapps = root.parent()?.parent()?;
+    crate::shared_config::manifest_field(&steamapps.join(format!("appmanifest_{}.acf", branch.app_id())), "buildid")
+}
+
 /// The first executable called `name` in a `PATH`-style list of folders.
 pub fn find_program(name: &str, path_var: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path_var).map(|dir| dir.join(name)).find(|candidate| crate::archive::is_executable(candidate))
@@ -134,6 +141,14 @@ mod tests {
         assert_eq!(detect_branch(&dir.path().join(LIVE)).unwrap(), Branch::Live);
         let error = detect_branch(&dir.path().join("Games/fallout76/drive_c/Fallout76")).unwrap_err().to_string();
         assert!(error.contains("not inside a Steam library"), "{error}");
+    }
+
+    #[test]
+    fn the_build_id_comes_from_the_branchs_manifest() {
+        let dir = TempDir::new("launch-build");
+        dir.write("steamapps/appmanifest_1151340.acf", b"\"AppState\"\n{\n\t\"installdir\"\t\t\"Fallout76\"\n\t\"buildid\"\t\t\"26647506\"\n}\n");
+        assert_eq!(build_id(&dir.path().join(LIVE)).as_deref(), Some("26647506"));
+        assert_eq!(build_id(&dir.path().join("Games/Fallout76")), None, "no build id outside Steam");
     }
 
     #[test]

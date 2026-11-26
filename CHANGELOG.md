@@ -3,6 +3,20 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.20.0 (2026-11-25)
+
+### Added
+
+- Vanilla file backup. A mod can be allowed to replace files the game
+  shipped: `w` on the TUI Mods page, or the may replace checkbox on a GUI mod
+  row. Deploying then backs the game's file up first, tagged with the Steam
+  build id, and puts it back when the mod is disabled or you undeploy.
+  Without the permission, deploy still refuses, and now says how to allow it.
+- After a game update the old backup is not put back, because it would
+  downgrade the file; the status line says to verify the game files in
+  Steam. If the update put the game's own file back over the mod's, the next
+  deploy takes the new file as the original instead of refusing.
+
 ## 0.19.0 (2026-11-25)
 
 ### Added

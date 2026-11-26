@@ -33,11 +33,12 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Settings page | Settings page (`o` in the TUI): game folder, prefix, 7-Zip program, deployment mode, file locations, emptying the Trash, pruning deployment backups, clearing the log, reset |
 | Bundles | Bundles page (`B` in the TUI, `n` on Mods adds a mod): members merged in load order into one shared BA2 plus a textures BA2, rebuildable, extra files, dissolve back to loose |
 | Config file merging | INI, JSON and TXT files are merged onto the game's own copy and onto each other in load order; `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets set keys in the prefix and are undone; files beside `Data` and in `Root/` go to the install folder |
+| Vanilla file backup | Opt-in per mod (`w` in the TUI, a checkbox in the GUI): the game's file is backed up with the Steam build id and put back, except after a game update |
 
 ## Differences on purpose
 
-- Virtual mode uses symlinks and never overwrites a file the manager did not put there. The original moves files in and out and
-  can replace vanilla files after backing them up.
+- Virtual mode uses symlinks into `Data` (the original moves files in and out). A file the manager did not put there is only
+  replaced when it is a config file (merged, with a backup) or the mod was allowed to replace game files (backed up with the build id).
 - Live and PTS: the original swaps INI snapshots because on Windows both branches read one `Documents` folder. Under Proton each
   Steam app has its own prefix and INI files, so instead the manager keeps a separate install, prefix and deployment record per
   branch and swaps those.
@@ -49,12 +50,11 @@ Ordered by how much they would help.
 
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
-| 1 | Vanilla file backup | Lets a mod replace a vanilla file after backing it up with the Steam build id, and restores it later. We refuse instead | M |
-| 2 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
-| 3 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
-| 4 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 1 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
+| 2 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 3 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. Vanilla file backup (item 1).
-2. The BA2 text editor, then previews and translations.
+1. The BA2 text editor (item 1).
+2. Previews, then translations.

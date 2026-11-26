@@ -108,6 +108,13 @@ impl App {
         Ok(())
     }
     fn selected_bundle(&self) -> Option<&bundles::Bundle> { self.state.bundles.get(self.selected.min(self.state.bundles.len().saturating_sub(1))) }
+    /// `w` on Mods: allow or forbid the selected mod to replace files the game shipped (after a backup).
+    fn toggle_replace_game_files(&mut self) -> Result<()> {
+        let index = self.selected.min(self.state.mods.len().saturating_sub(1));
+        let allow = !self.state.may_replace_game_files(&self.state.mods.get(index).context("no mod is selected")?.name);
+        self.notice = library::set_replace_game_files(&mut self.state, &self.state_file, index, allow)?;
+        Ok(())
+    }
     /// `n` on Mods: put the selected mod in the typed bundle, or take it out of its bundle when the name is cleared.
     fn bundle_assign(&mut self, name: &str) -> Result<()> {
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
@@ -821,7 +828,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -883,6 +890,7 @@ fn run(app: &mut App) -> Result<()> {
                         app.notice = match &current { Some(bundle) => format!("{} is in the bundle {bundle}. Clear the name and press Enter to take it out, Esc cancels", entry.name), None => format!("Bundle to put {} in (a new name creates it), then Enter. Esc cancels", entry.name) };
                         app.input_mode = InputMode::BundleName; app.input = Some(current.unwrap_or_default());
                     },
+                    KeyCode::Char('w') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let result = app.toggle_replace_game_files(); report(app, "Could not change it", result); },
                     KeyCode::Char('X') if app.page == Feature::Mods => { app.input_mode = InputMode::ExportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Where to save the mod list (JSON), then Enter (Esc cancels)".into(); },
                     KeyCode::Char('O') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Mod list to apply: sets enabled mods, load order and groups, and disables mods it does not list. Enter applies, Esc cancels".into(); },
                     KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = "Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels".into(); },
@@ -953,7 +961,8 @@ fn draw(f: &mut Frame, app: &App) {
                     format!("  [{} • {}]", if m.archive_list == ArchiveList::Index { "Index" } else { "Archive2" }, ba2_alias_for(&app.state.mods, index).unwrap_or_else(|| "disabled".into()))
                 } else { String::new() };
                 let size = cached_mod_size(app, &m.source).map(library::format_size).unwrap_or_else(|| "size unavailable".into());
-                let bundle = bundles::bundle_of(&app.state, &m.name).map(|bundle| format!("  {{bundle: {}}}", bundle.name)).unwrap_or_default();
+                let bundle = bundles::bundle_of(&app.state, &m.name).map(|bundle| format!("  {{bundle: {}}}", bundle.name)).unwrap_or_default()
+                    + if app.state.may_replace_game_files(&m.name) { "  !replaces game files" } else { "" };
                 ListItem::new(format!("{:>3}  {}  {}  [{size}]{}{archive}{bundle}", m.load_order, if m.enabled { "[x]" } else { "[ ]" }, m.name, m.group.as_ref().map(|group| format!("  <{group}>")).unwrap_or_default()))
             }).collect() };
             let mode = if app.state.virtual_mode { "symlink" } else { "copy" };
@@ -961,7 +970,7 @@ fn draw(f: &mut Frame, app: &App) {
             let pending = if app.state.deployment_pending { " • APPLY PENDING (d)" } else { "" };
             let order = order_help();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars"))
-                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • n bundle • X/O export/import list • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • n bundle • w may replace game files • X/O export/import list • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::Profiles => {
@@ -1844,6 +1853,24 @@ mod tui_feature_tests {
         app.bundle_dissolve("Scenery").unwrap();
         assert!(app.state.bundles.is_empty() && app.state.mods[0].enabled);
         assert_eq!(feature_for_key('B'), Some(Feature::Bundles));
+    }
+
+    #[test]
+    fn w_allows_a_mod_to_replace_game_files_and_the_list_says_so() {
+        let dir = Scratch::new("tui-vanilla");
+        let mut app = app_with_game(&dir);
+        dir.write("game/Data/Meshes/vanilla.nif", "vanilla");
+        add_folder_mod(&mut app, &dir, "Better", &[("Meshes/vanilla.nif", "better")]);
+        assert!(app.deploy().is_err());
+        app.selected = 0;
+        app.toggle_replace_game_files().unwrap();
+        assert!(app.notice.starts_with("Better may now replace game files"), "{}", app.notice);
+        app.open_feature(Feature::Mods);
+        assert!(rendered(&app).contains("!replaces game files"));
+        app.deploy().unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("game/Data/Meshes/vanilla.nif")).unwrap(), "better");
+        app.toggle_replace_game_files().unwrap();
+        assert!(!app.state.may_replace_game_files("Better"));
     }
 
     #[test]
