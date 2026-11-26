@@ -157,6 +157,98 @@ pub fn pack_mod(state: &mut State, state_file: &Path, index: usize) -> Result<Ad
     Ok(Added { names, message: format!("Built {}: {general_count} general file(s), {texture_count} texture(s)", wanted.join(" and ")) })
 }
 
+/// What [`add_files`] did, and a line for the status bar.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FilesAdded { pub added: usize, pub replaced: usize, pub message: String }
+
+/// Every regular file under `source` (or `source` itself when it is a file) with the path it gets under `into`. Symlinks are refused.
+fn files_to_add(source: &Path, into: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
+    if source.is_file() { return Ok(vec![(source.to_path_buf(), into.join(source.file_name().context("the file has no name")?))]); }
+    anyhow::ensure!(source.is_dir(), "nothing to add at {}", source.display());
+    let mut files = Vec::new();
+    for item in walkdir::WalkDir::new(source).follow_links(false) {
+        let item = item?;
+        let relative = item.path().strip_prefix(source)?;
+        anyhow::ensure!(!item.file_type().is_symlink(), "the folder contains a symlink ({}); copy the real file in instead", relative.display());
+        if item.file_type().is_file() { files.push((item.path().to_path_buf(), into.join(relative))); }
+    }
+    anyhow::ensure!(!files.is_empty(), "{} has no files to add", source.display());
+    Ok(files)
+}
+
+/// Copy files, and every file in the given folders, into the loose-file mod at `index`, under the mod-relative folder `into` (empty for the
+/// mod's top level). A file that already exists is replaced, matching its existing spelling when only the letter case differs, so
+/// the mod never ends up with two names for one game path. Either every file goes in or, on any failure, the mod is put back exactly
+/// as it was.
+pub fn add_files(state: &mut State, state_file: &Path, index: usize, sources: &[PathBuf], into: &Path) -> Result<FilesAdded> {
+    let entry = state.mods.get(index).context("no mod is selected")?.clone();
+    anyhow::ensure!(entry.source.is_dir(), "{} is a BA2 archive; files can only be added to a loose-file mod", entry.name);
+    if !into.as_os_str().is_empty() { crate::validate_relative(into).context("the target folder must be a plain path inside the mod")?; }
+    let library = mods_dir(state_file);
+    let root = entry.source.canonicalize().context("the mod's folder is missing from the library")?;
+    anyhow::ensure!(root.starts_with(library.canonicalize().context("the mod library is missing")?), "refusing to change a mod outside the manager library");
+    anyhow::ensure!(!sources.is_empty(), "choose files or a folder to add");
+    // Existing files by case-folded path, so a new file replaces the one the game would see instead of adding a second spelling.
+    let mut existing = std::collections::HashMap::new();
+    for item in walkdir::WalkDir::new(&root).follow_links(false) {
+        let item = item?;
+        if item.file_type().is_file() { let relative = item.path().strip_prefix(&root)?.to_path_buf(); existing.insert(fold_path(&relative), relative); }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut plan = Vec::new();
+    let mut wanted = Vec::new();
+    for source in sources {
+        let source = source.canonicalize().with_context(|| format!("not found: {}", source.display()))?;
+        anyhow::ensure!(!source.starts_with(&root), "the files to add are already inside {}", entry.name);
+        wanted.extend(files_to_add(&source, into)?);
+    }
+    for (from, relative) in wanted {
+        let relative = existing.get(&fold_path(&relative)).cloned().unwrap_or(relative);
+        anyhow::ensure!(seen.insert(fold_path(&relative)), "two of the files to add differ only by letter case: {}", relative.display());
+        plan.push((from, relative));
+    }
+    // Queue the deploy first: if this save fails nothing has changed, and if a later step fails a queued deploy is harmless.
+    if entry.enabled && !state.deployment_pending { state.deployment_pending = true; state.save_to(state_file)?; }
+    let staging = Staging::new(&library, "add-files")?;
+    let (new_dir, old_dir) = (staging.0.join("new"), staging.0.join("old"));
+    for (from, relative) in &plan {
+        let staged = new_dir.join(relative);
+        if let Some(parent) = staged.parent() { fs::create_dir_all(parent)?; }
+        fs::copy(from, &staged).with_context(|| format!("copying {}", from.display()))?;
+    }
+    // Swap the files in one by one, remembering each step so a failure can be undone in reverse.
+    let mut placed: Vec<(PathBuf, bool)> = Vec::new();
+    let mut created_dirs: Vec<PathBuf> = Vec::new();
+    let swap = (|| -> Result<()> {
+        for (_, relative) in &plan {
+            let target = root.join(relative);
+            if let Some(parent) = target.parent() {
+                let mut missing: Vec<PathBuf> = parent.ancestors().take_while(|dir| !dir.exists()).map(Path::to_path_buf).collect();
+                fs::create_dir_all(parent)?;
+                missing.reverse(); created_dirs.extend(missing);
+            }
+            let replaced = fs::symlink_metadata(&target).is_ok();
+            if replaced { let old = old_dir.join(relative); if let Some(parent) = old.parent() { fs::create_dir_all(parent)?; } fs::rename(&target, &old)?; }
+            placed.push((relative.clone(), replaced));
+            fs::rename(new_dir.join(relative), &target)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = swap {
+        for (relative, replaced) in placed.iter().rev() {
+            let target = root.join(relative);
+            if fs::symlink_metadata(&target).is_ok() && new_dir.join(relative).symlink_metadata().is_err() { let _ = fs::remove_file(&target); }
+            if *replaced { let _ = fs::rename(old_dir.join(relative), &target); }
+        }
+        for dir in created_dirs.iter().rev() { let _ = fs::remove_dir(dir); }
+        return Err(error.context(format!("nothing was changed in {}", entry.name)));
+    }
+    let replaced = placed.iter().filter(|(_, replaced)| *replaced).count();
+    let added = placed.len() - replaced;
+    let message = format!("Added {added} and replaced {replaced} file(s) in {}{}", entry.name, if entry.enabled { ". Deploy to apply them." } else { "" });
+    Ok(FilesAdded { added, replaced, message })
+}
+
 /// Move the disabled mod at `index` into the Trash (`<name>-<timestamp>` under [`trash_dir`]) and take it out of the load order.
 /// When anything is deployed, a deploy runs first so the mod's files leave the game folder, and again afterwards when BA2s are
 /// deployed, because their numbered aliases follow the load order.
@@ -279,6 +371,69 @@ mod tests {
         let fake = dir.write("in/fake.ba2", b"not an archive");
         assert!(import_ba2(&mut state, &state_file, &fake).is_err());
         assert!(state.mods.is_empty() && !mods_dir(&state_file).join("fake.ba2").exists());
+    }
+
+    fn loose_mod(dir: &TempDir, state: &mut State, state_file: &Path, name: &str, files: &[(&str, &str)]) {
+        for (relative, contents) in files { dir.write(&format!("in/{name}/{relative}"), contents.as_bytes()); }
+        import_folder(state, state_file, &dir.path().join(format!("in/{name}"))).unwrap();
+    }
+    fn read(state_file: &Path, relative: &str) -> String { fs::read_to_string(mods_dir(state_file).join(relative)).unwrap() }
+
+    #[test]
+    fn adding_a_folder_merges_it_into_the_mod_and_replaces_files_by_their_game_path() {
+        let (dir, mut state, state_file) = setup("lib-add");
+        loose_mod(&dir, &mut state, &state_file, "Rocks", &[("Meshes/rock.nif", "old"), ("readme.txt", "keep")]);
+        state.deployment_pending = false;
+        dir.write("extra/meshes/ROCK.nif", b"new");
+        dir.write("extra/Textures/rock.dds", b"tex");
+        let result = add_files(&mut state, &state_file, 0, &[dir.path().join("extra")], Path::new("")).unwrap();
+        assert_eq!((result.added, result.replaced), (1, 1));
+        assert_eq!(read(&state_file, "Rocks/Meshes/rock.nif"), "new", "the existing spelling is kept, so there is still one rock.nif");
+        assert!(!mods_dir(&state_file).join("Rocks/meshes").exists());
+        assert_eq!(read(&state_file, "Rocks/Textures/rock.dds"), "tex");
+        assert_eq!(read(&state_file, "Rocks/readme.txt"), "keep");
+        assert!(state.deployment_pending && saved(&state_file).deployment_pending, "an enabled mod that changed needs a deploy");
+        assert!(leftovers(&state_file).is_empty());
+    }
+
+    #[test]
+    fn a_single_file_goes_into_the_named_folder_inside_the_mod() {
+        let (dir, mut state, state_file) = setup("lib-add-file");
+        loose_mod(&dir, &mut state, &state_file, "Rocks", &[("a.txt", "a")]);
+        let file = dir.write("loose/pebble.nif", b"p");
+        let result = add_files(&mut state, &state_file, 0, std::slice::from_ref(&file), Path::new("Meshes/Small")).unwrap();
+        assert_eq!(result.added, 1);
+        assert_eq!(read(&state_file, "Rocks/Meshes/Small/pebble.nif"), "p");
+        let twin = dir.write("other/PEBBLE.nif", b"q");
+        assert!(add_files(&mut state, &state_file, 0, &[file.clone(), twin], Path::new("x")).unwrap_err().to_string().contains("letter case"));
+        assert!(!mods_dir(&state_file).join("Rocks/x").exists(), "a refused add changes nothing");
+        for bad in ["../escape", "/abs"] { assert!(add_files(&mut state, &state_file, 0, std::slice::from_ref(&file), Path::new(bad)).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn a_failure_part_way_puts_every_file_back() {
+        let (dir, mut state, state_file) = setup("lib-add-rollback");
+        loose_mod(&dir, &mut state, &state_file, "Rocks", &[("Meshes/a.nif", "old a"), ("Meshes/b.nif", "old b")]);
+        dir.write("extra/Meshes/a.nif", b"new a");
+        dir.write("extra/Meshes/b.nif/inner.txt", b"a folder where the mod has a file");
+        assert!(add_files(&mut state, &state_file, 0, &[dir.path().join("extra")], Path::new("")).unwrap_err().to_string().contains("nothing was changed"));
+        assert_eq!(read(&state_file, "Rocks/Meshes/a.nif"), "old a");
+        assert_eq!(read(&state_file, "Rocks/Meshes/b.nif"), "old b");
+        assert!(leftovers(&state_file).is_empty());
+    }
+
+    #[test]
+    fn files_cannot_be_added_to_a_ba2_or_from_inside_the_mod_or_with_links() {
+        let (dir, mut state, state_file) = setup("lib-add-refuse");
+        let archive = dir.write("in/Pack.ba2", b"x");
+        state.mods.push(ModEntry { name: "Pack.ba2".into(), source: archive.clone(), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        assert!(add_files(&mut state, &state_file, 0, std::slice::from_ref(&archive), Path::new("")).unwrap_err().to_string().contains("loose-file mod"));
+        loose_mod(&dir, &mut state, &state_file, "Rocks", &[("a.txt", "a")]);
+        assert!(add_files(&mut state, &state_file, 1, &[mods_dir(&state_file).join("Rocks/a.txt")], Path::new("")).unwrap_err().to_string().contains("already inside"));
+        dir.write("linked/real.txt", b"x");
+        std::os::unix::fs::symlink(dir.path().join("linked/real.txt"), dir.path().join("linked/link.txt")).unwrap();
+        assert!(add_files(&mut state, &state_file, 1, &[dir.path().join("linked")], Path::new("")).unwrap_err().to_string().contains("symlink"));
+        assert!(!mods_dir(&state_file).join("Rocks/real.txt").exists());
     }
 
     #[test]

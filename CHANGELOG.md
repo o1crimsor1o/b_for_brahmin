@@ -3,6 +3,19 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.10.0 (2026-11-25)
+
+### Added
+
+- Add files to a mod. `f` on the TUI Mods page, and Files… and Folder…
+  buttons on each loose-file mod row in the GUI, copy a file, several files or
+  a folder's files into an existing mod. They can go into a folder inside the
+  mod (`path|Meshes/Rocks` in the TUI, the text field above the list in the
+  GUI). An existing file is replaced, using its existing spelling when only
+  the letter case differs, so the mod never holds two names for one game
+  path. Everything is staged first, and if any file fails the mod is put back
+  exactly as it was. Adding to an enabled mod queues a deploy.
+
 ## 0.9.1 (2026-11-25)
 
 ### Fixed

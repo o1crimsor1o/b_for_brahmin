@@ -33,7 +33,7 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
         warn: paint(theme.warning, theme.surface), ok: paint(theme.success, theme.surface), error: paint(theme.danger, theme.surface),
     }
 }
-#[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+#[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, AddFiles, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
 struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_channel: Channel,
@@ -97,6 +97,17 @@ impl App {
     }
     fn import_folder(&mut self, source: &Path) -> Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
+    /// `path` or `path|folder inside the mod`: add a file or a folder's files to the selected mod.
+    fn add_files_from_input(&mut self, input: &str) -> Result<()> {
+        let (path, into) = input.split_once('|').unwrap_or((input, ""));
+        anyhow::ensure!(!path.trim().is_empty(), "type the path of a file or folder to add");
+        let index = self.selected.min(self.state.mods.len().saturating_sub(1));
+        let result = library::add_files(&mut self.state, &self.state_file, index, &[PathBuf::from(path.trim())], Path::new(into.trim().trim_matches('/')))?;
+        self.mod_sizes.borrow_mut().clear();
+        self.notice = result.message;
+        self.refresh_health_quietly();
+        Ok(())
+    }
     fn import_ba2(&mut self, path: &Path) -> Result<()> { let added = library::import_ba2(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
     /// After the library added mods: select the first new one and say what happened.
     fn after_add(&mut self, added: library::Added) {
@@ -658,6 +669,7 @@ fn run(app: &mut App) -> Result<()> {
                                 InputMode::ImportFolder => app.import_folder(Path::new(&value)),
                                 InputMode::ImportArchive => app.import_archive(Path::new(&value)),
                                 InputMode::ImportBa2 => app.import_ba2(Path::new(&value)),
+                                InputMode::AddFiles => app.add_files_from_input(&value),
                                 InputMode::EditIni => app.edit_ini(&value),
                                 InputMode::SetModGroup => app.set_selected_mod_group(&value),
                                 InputMode::CreateGroup => app.create_group(&value),
@@ -692,7 +704,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -748,6 +760,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('v') if app.page == Feature::Mods => { if let Err(e) = app.open_selected_ba2() { app.notice = format!("Could not open BA2: {e:#}"); } },
                     KeyCode::Char('p') if app.page == Feature::Mods => { if let Err(e) = app.pack_selected_mod() { app.notice = format!("BA2 build failed: {e:#}"); } },
                     KeyCode::Char('L') if app.page == Feature::Mods && !app.state.mods.is_empty() => { if let Err(e) = app.toggle_selected_archive_list() { app.notice = format!("Could not switch archive list: {e:#}"); } },
+                    KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = "Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels".into(); },
                     KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = "Enter group name (blank removes group), then Enter".into(); },
                     KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = format!("Deployment mode: {} (applies next time you deploy)", if app.state.virtual_mode { "virtual symlinks" } else { "copy files" }); },
                     KeyCode::Char('x') if app.page == Feature::Archives => { if let Err(e) = app.extract_open_ba2() { app.notice = format!("BA2 extraction failed: {e:#}"); } },
@@ -818,7 +831,7 @@ fn draw(f: &mut Frame, app: &App) {
             let pending = if app.state.deployment_pending { " • APPLY PENDING (d)" } else { "" };
             let order = order_help();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars"))
-                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::Profiles => {
@@ -876,7 +889,7 @@ fn draw(f: &mut Frame, app: &App) {
         Feature::Pipboy => draw_pipboy(f, app, theme, chunks[1]),
         Feature::Themes => draw_themes(f, app, theme, chunks[1]),
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
     f.render_widget(Paragraph::new(footer).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme)), chunks[2]);
 }
 /// Color for a health finding. No wildcard arm: a new [`health::Level`] must be given a color here.
@@ -1536,6 +1549,19 @@ mod tui_feature_tests {
         app.undeploy().unwrap();
         assert!(app.notice.starts_with("Undeployed manager-owned files"), "{}", app.notice);
         assert!(!dir.path().join("game/Data/Meshes/rock.nif").exists());
+    }
+
+    #[test]
+    fn f_adds_a_file_into_a_folder_of_the_selected_mod() {
+        let dir = Scratch::new("tui-add-files");
+        let mut app = app_with_game(&dir);
+        dir.write("in/Rocks/a.txt", "a");
+        app.import_folder(&dir.path().join("in/Rocks")).unwrap();
+        dir.write("loose/pebble.nif", "p");
+        app.add_files_from_input(&format!("{}|Meshes/Small/", dir.path().join("loose/pebble.nif").display())).unwrap();
+        assert!(app.notice.starts_with("Added 1 and replaced 0 file(s) in Rocks"), "{}", app.notice);
+        assert!(dir.path().join("state/f76manager-mods/Rocks/Meshes/Small/pebble.nif").is_file());
+        assert!(app.add_files_from_input("  ").is_err());
     }
 
     #[test]

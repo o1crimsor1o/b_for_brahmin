@@ -17,6 +17,8 @@ struct GuiApp {
     conflicts: ConflictBrowser, backup_entries: Vec<BackupEntry>, backup_index: usize,
     pending_restore: Option<usize>,
     mod_sizes: HashMap<PathBuf, Option<u64>>,
+    /// Folder inside a mod that Add files puts files into; empty means the mod's top level.
+    add_into: String,
 }
 
 impl GuiApp {
@@ -58,7 +60,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance,
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), mod_sizes: HashMap::new() }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -92,6 +94,14 @@ impl GuiApp {
     }
     fn import_folder(&mut self, source: &Path) -> anyhow::Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> anyhow::Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); self.page = Feature::Mods; Ok(()) }
+    /// Add files or a folder's files to the mod at `index`, into the folder typed in the Mods toolbar.
+    fn add_files(&mut self, index: usize, sources: Vec<PathBuf>) {
+        let into = PathBuf::from(self.add_into.trim().trim_matches('/'));
+        match library::add_files(&mut self.state, &self.state_file, index, &sources, &into) {
+            Ok(result) => { self.mod_sizes.clear(); self.notice = result.message; self.refresh_health(health::Scan::Cheap); }
+            Err(error) => self.notice = format!("Could not add files: {error:#}"),
+        }
+    }
     fn import_ba2(&mut self, path: &Path) -> anyhow::Result<()> { let added = library::import_ba2(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
     /// After the library added mods: say what happened and bring the health check up to date.
     fn after_add(&mut self, added: library::Added) { self.notice = added.message; self.refresh_health(health::Scan::Cheap); }
@@ -367,19 +377,24 @@ impl GuiApp {
             }
             ui.label(if self.state.virtual_mode { "Virtual mode: symlinks" } else { "Mode: copy files" });
         });
+        ui.horizontal(|ui| {
+            ui.label("Add files into folder inside the mod:");
+            ui.add(egui::TextEdit::singleline(&mut self.add_into).hint_text("top level, or e.g. Meshes/Rocks").desired_width(220.0));
+        });
         ui.small(format!("Library: {}", self.mods_dir().display()));
         ui.small("Drag the ≡ handle to reorder. The top loads first (lowest priority); the bottom loads last and wins conflicts.");
         ui.separator();
         let index_list_chars = self.state.prefix.as_deref().and_then(|prefix| fs::read_to_string(custom_ini_path(prefix)).ok()).map(|contents| index_file_list_line_chars(&contents)).unwrap_or(0);
         ui.label(format!("Fallout76Custom.ini • sResourceIndexFileList line: {index_list_chars} characters (including key)"));
         let mut remove_index = None;
+        let mut add_request: Option<(usize, Vec<PathBuf>)> = None;
         let drag_color = color32(self.active_theme().primary);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let mut changed = false;
             let mut deployment_changed = false;
             let mut handles: Vec<egui::Pos2> = Vec::new();
             let grid = egui::Grid::new("mods_grid").striped(true).show(ui, |ui| {
-                ui.strong(""); ui.strong("On"); ui.strong("Load order"); ui.strong("Mod / original archive"); ui.strong("Size"); ui.strong("Group"); ui.strong("INI list"); ui.strong("Data alias"); ui.strong("Source"); ui.strong("Remove"); ui.end_row();
+                ui.strong(""); ui.strong("On"); ui.strong("Load order"); ui.strong("Mod / original archive"); ui.strong("Size"); ui.strong("Group"); ui.strong("INI list"); ui.strong("Data alias"); ui.strong("Source"); ui.strong("Add files"); ui.strong("Remove"); ui.end_row();
                 for index in 0..self.state.mods.len() {
                     let handle = ui.add(egui::Label::new(RichText::new("≡").monospace().strong()).selectable(false).sense(egui::Sense::drag()))
                         .on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag to change the load order");
@@ -414,6 +429,12 @@ impl GuiApp {
                     } else { ui.label("—"); }
                     ui.label(ba2_alias_for(&self.state.mods, index).unwrap_or_else(|| "—".into()));
                     ui.label(self.state.mods[index].source.display().to_string());
+                    if self.state.mods[index].source.is_dir() {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Files…").on_hover_text("Copy files into this mod, into the folder typed above").clicked() { if let Some(files) = rfd::FileDialog::new().pick_files() { add_request = Some((index, files)); } }
+                            if ui.small_button("Folder…").on_hover_text("Copy a folder's files into this mod, keeping its layout, into the folder typed above").clicked() { if let Some(folder) = rfd::FileDialog::new().pick_folder() { add_request = Some((index, vec![folder])); } }
+                        });
+                    } else { ui.label("—"); }
                     if !self.state.mods[index].enabled && ui.small_button("Move to trash").clicked() { remove_index = Some(index); }
                     else if self.state.mods[index].enabled { ui.label("disable first"); }
                     ui.end_row();
@@ -459,6 +480,7 @@ impl GuiApp {
                 Err(error) => self.notice = format!("{error:#}"),
             }
         }
+        if let Some((index, sources)) = add_request { self.add_files(index, sources); }
         if let Some(index) = remove_index { if let Err(error) = self.remove_mod(index) { self.notice = format!("Could not move mod to trash: {error:#}"); } }
         ui.label("BA2 source names stay intact in f76manager-mods. Choose the INI list per archive; enabled archives deploy as short ordered symlinks and retain their order within each list.");
         if self.state.deployment_pending { ui.colored_label(self.warn_color(), "Deployment changes are queued. Reorder as many mods as needed, then apply once above."); }
@@ -1034,6 +1056,22 @@ mod gui_feature_tests {
         assert_eq!(app.drag_mod, Some(from), "the drag began on that row");
         headless.frame(app, vec![press(end, false)]);
         headless.frame(app, vec![]);
+    }
+
+    #[test]
+    fn add_files_puts_files_into_the_typed_folder_and_reports_errors_in_the_notice() {
+        let sandbox = Sandbox::new("add-files");
+        let mut app = sandbox.app(&[]);
+        fs::create_dir_all(sandbox.0.join("in/Rocks")).unwrap();
+        fs::write(sandbox.0.join("in/Rocks/a.txt"), "a").unwrap();
+        app.import_folder(&sandbox.0.join("in/Rocks")).unwrap();
+        fs::write(sandbox.0.join("pebble.nif"), "p").unwrap();
+        app.add_into = "/Meshes/Small/".into();
+        app.add_files(0, vec![sandbox.0.join("pebble.nif")]);
+        assert!(app.notice.starts_with("Added 1 and replaced 0"), "{}", app.notice);
+        assert!(sandbox.0.join("state/f76manager-mods/Rocks/Meshes/Small/pebble.nif").is_file());
+        app.add_files(0, vec![]);
+        assert!(app.notice.starts_with("Could not add files"), "{}", app.notice);
     }
 
     #[test]

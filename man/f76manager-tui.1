@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.9.1" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.10.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -117,6 +117,9 @@ On the Mods page, press
 and then
 .B y
 to move the selected disabled mod into f76-manager-trash. The manager safely updates any currently deployed BA2 aliases first.
+.TP
+.B f
+On Mods, add a file or every file in a folder to the selected loose-file mod. Type the path, optionally followed by |folder to put the files in a folder inside the mod (for example ~/rock.nif|Meshes/Rocks). Existing files are replaced, matching their spelling when only the letter case differs; if any file cannot be added, the mod is put back as it was.
 .TP
 .B d
 On the Mods page, deploy enabled mods into the configured game
