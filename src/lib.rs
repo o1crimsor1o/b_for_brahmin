@@ -9,6 +9,7 @@ pub mod archive;
 pub mod branches;
 pub mod bundles;
 pub mod ba2;
+pub mod ba2edit;
 pub mod conflicts;
 pub mod deploy;
 pub mod features;

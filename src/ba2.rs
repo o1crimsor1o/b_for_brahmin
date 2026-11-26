@@ -29,6 +29,17 @@ pub fn list(path: &Path) -> Result<(String, Vec<String>)> {
     Ok((kind.into(), paths.into_iter().map(Option::unwrap).collect()))
 }
 
+/// Read one entry of a general (GNRL) archive. `name` is matched without letter case and with either slash.
+pub fn read_entry(path: &Path, name: &str) -> Result<Vec<u8>> {
+    let bytes = read_archive(path)?;
+    let archive = Archive::read(&bytes).context("invalid or unsupported BA2 archive")?;
+    let wanted = name.replace('\\', "/").to_lowercase();
+    let Entries::General(entries) = archive.entries() else { anyhow::bail!("{} is a texture archive; it has no text files", path.display()) };
+    let entry = entries.iter().find(|entry| entry.path.as_deref().is_some_and(|stored| stored.replace('\\', "/").to_lowercase() == wanted)).with_context(|| format!("{name} is not in {}", path.display()))?;
+    anyhow::ensure!(u64::from(entry.unpacked_size) <= MAX_ENTRY_BYTES, "{name} is too big to read");
+    archive.extract(entry).with_context(|| format!("extracting {name}"))
+}
+
 /// What the conflict check needs to know about one entry of an archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryInfo {
