@@ -30,7 +30,7 @@ impl Setting {
             Self::Prefix => "Where the INI files live (Documents/My Games/Fallout 76). Cannot change while files are deployed",
             Self::Redetect => "Find the game folder and prefix again through Steam and the other launchers",
             Self::DeployMode => "Symlinks into Data, or copies. Applies on the next deploy",
-            Self::Language => "Names of pages, tweaks and options, from the original app's translations. Automatic follows LANG; the rest of the text is English",
+            Self::Language => "The interface language. Automatic follows LANG",
             Self::SevenZip => "Used to import .7z and .rar archives. Blank finds 7zz, 7z or 7za on PATH",
             Self::EmptyTrash => "Permanently delete the mods you moved to the Trash",
             Self::PruneBackups => "Keep the 10 newest backups made by deploys, undeploys and restores; INI backups are not touched",

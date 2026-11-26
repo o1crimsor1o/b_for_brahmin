@@ -3,6 +3,24 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.27.0 (2026-11-26)
+
+### Added
+
+- The TUI and the GUI are translated into all eleven languages: pages,
+  buttons, column headings, hints, prompts, the `?` key help and the status
+  messages the interfaces write. These translations were written for this
+  port (the tweak texts still come from the original F76Manager) and have
+  not been reviewed by native speakers yet. Messages that come from the
+  shared library, such as health check findings, Settings hints and the
+  results of deploys and imports, are still English.
+- `tr!("...")` marks interface text; `locales/ui/<code>.json` holds the
+  translations, and a test fails when any text lacks a translation in any
+  language or a translation drops a placeholder. `tools/ui-texts.py`,
+  `tools/merge-ui-translations.py` and `tools/wrap-ui-strings.py` help
+  maintain them. Another test checks that every character of the
+  translations exists in the GUI's fonts.
+
 ## 0.26.1 (2026-11-26)
 
 ### Fixed

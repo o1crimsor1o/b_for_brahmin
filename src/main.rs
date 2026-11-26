@@ -3,6 +3,7 @@ use clap::Parser;
 use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen}};
 use directories::ProjectDirs;
 use fs2::FileExt;
+use f76manager_tui::tr;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
 use f76manager_tui::{activity, anim, i18n, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
@@ -48,11 +49,11 @@ struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, 
     ba2_anim: Option<(anim::Animation, mesh::Camera, std::time::Instant, Option<f32>)>, preview_view: preview::View, audio: preview::AudioPlayer, playing: Option<String> }
 fn main() -> Result<()> {
     let args = Args::parse();
-    let dirs = ProjectDirs::from("org", "F76Manager", "F76Manager").context("cannot determine data directory")?;
+    let dirs = ProjectDirs::from("org", "F76Manager", "F76Manager").context(tr!("cannot determine data directory"))?;
     fs::create_dir_all(dirs.data_dir())?;
     let state_file = dirs.data_dir().join("state.json");
     let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
-    lock_file.try_lock_exclusive().context("F76 Manager is already open; close the other GUI/TUI instance before starting this one")?;
+    lock_file.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
     let mut state: State = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let migrated_library = migrate_legacy_library(&mut state, dirs.data_dir())?;
     if !state.virtual_mode_configured { state.virtual_mode = true; state.virtual_mode_configured = true; }
@@ -66,10 +67,10 @@ fn main() -> Result<()> {
     i18n::apply(&state);
     let mut app = App::new(state, state_file);
     app.refresh_health();
-    if bootstrap.removed > 0 { app.notice = format!("Removed {} missing mod(s) from the library index; press d to clean up deployment", bootstrap.removed); }
-    else if bootstrap.imported > 0 || bootstrap.discovered > 0 { app.notice = format!("Loaded {} INI-listed BA2(s) and discovered {} additional library mod(s)", bootstrap.imported, bootstrap.discovered); }
-    else if !bootstrap.missing.is_empty() { app.notice = format!("Some INI-listed BA2s are missing from f76manager-mods: {}", bootstrap.missing.join(", ")); }
-    else if app.state.mods.is_empty() { app.notice = format!("No mods registered. Expected library: {}", app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()); }
+    if bootstrap.removed > 0 { app.notice = tr!("Removed {removed} missing mod(s) from the library index; press d to clean up deployment", removed = bootstrap.removed); }
+    else if bootstrap.imported > 0 || bootstrap.discovered > 0 { app.notice = tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = bootstrap.imported, discovered = bootstrap.discovered); }
+    else if !bootstrap.missing.is_empty() { app.notice = tr!("Some INI-listed BA2s are missing from f76manager-mods: {missing}", missing = bootstrap.missing.join(", ")); }
+    else if app.state.mods.is_empty() { app.notice = tr!("No mods registered. Expected library: {new}", new = app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()); }
     app.save()?;
     if let Some(old_library) = migrated_library {
         if !app.state.deployed_files.is_empty() { app.deploy()?; }
@@ -95,7 +96,7 @@ fn migrate_legacy_library(state: &mut State, data_dir: &Path) -> Result<Option<P
 impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
-        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: "F76 Manager - Linux TUI, press ? for keys".into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
+        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("F76 Manager - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
@@ -108,7 +109,7 @@ impl App {
     fn import_archive(&mut self, path: &Path) -> Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
     /// Switch between the Live and PTS installs (see [`branches`]). INI editors re-read the other prefix's files.
     fn switch_branch(&mut self) -> Result<()> {
-        let to = branches::other(branches::active(&self.state).context("switching branches needs a Steam install of Fallout 76 as the game folder")?);
+        let to = branches::other(branches::active(&self.state).context(tr!("switching branches needs a Steam install of Fallout 76 as the game folder"))?);
         self.notice = branches::switch_here(&mut self.state, &self.state_file, to)?;
         self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_path = None; self.ini_content.clear();
         self.refresh_health_quietly();
@@ -118,30 +119,30 @@ impl App {
     /// `w` on Mods: allow or forbid the selected mod to replace files the game shipped (after a backup).
     fn toggle_replace_game_files(&mut self) -> Result<()> {
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
-        let allow = !self.state.may_replace_game_files(&self.state.mods.get(index).context("no mod is selected")?.name);
+        let allow = !self.state.may_replace_game_files(&self.state.mods.get(index).context(tr!("no mod is selected"))?.name);
         self.notice = library::set_replace_game_files(&mut self.state, &self.state_file, index, allow)?;
         Ok(())
     }
     /// `n` on Mods: put the selected mod in the typed bundle, or take it out of its bundle when the name is cleared.
     fn bundle_assign(&mut self, name: &str) -> Result<()> {
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
-        let mod_name = self.state.mods.get(index).context("no mod is selected")?.name.clone();
+        let mod_name = self.state.mods.get(index).context(tr!("no mod is selected"))?.name.clone();
         let result = if name.trim().is_empty() { bundles::remove_member(&mut self.state, &self.state_file, &mod_name) } else { bundles::add_member(&mut self.state, &self.state_file, name, index) };
         self.notice = result?;
         self.refresh_health_quietly();
         Ok(())
     }
     fn bundle_build(&mut self) -> Result<()> {
-        let name = self.selected_bundle().context("there are no bundles yet; press n on the Mods page to put a mod in one")?.name.clone();
+        let name = self.selected_bundle().context(tr!("there are no bundles yet; press n on the Mods page to put a mod in one"))?.name.clone();
         self.notice = bundles::build(&mut self.state, &self.state_file, &name)?;
         self.mod_sizes.borrow_mut().clear();
         self.refresh_health_quietly();
         Ok(())
     }
     fn bundle_add_files(&mut self, input: &str) -> Result<()> {
-        let name = self.selected_bundle().context("no bundle is selected")?.name.clone();
+        let name = self.selected_bundle().context(tr!("no bundle is selected"))?.name.clone();
         let (path, into) = input.split_once('|').unwrap_or((input, ""));
-        anyhow::ensure!(!path.trim().is_empty(), "type the path of a file or folder to add");
+        anyhow::ensure!(!path.trim().is_empty(), "{}", tr!("type the path of a file or folder to add"));
         self.notice = bundles::add_files(&mut self.state, &self.state_file, &name, &[PathBuf::from(path.trim())], Path::new(into.trim().trim_matches('/')))?;
         self.refresh_health_quietly();
         Ok(())
@@ -162,14 +163,14 @@ impl App {
             self.input_mode = InputMode::SettingPath;
             let current = match setting { Setting::GameDir => self.state.game_dir.clone(), Setting::Prefix => self.state.prefix.clone(), _ => self.state.seven_zip.clone() };
             self.input = Some(current.map(|path| path.display().to_string()).unwrap_or_default());
-            self.notice = format!("{}: {}. Enter saves, Esc cancels", setting.label(), setting.hint());
+            self.notice = tr!("{setting}: {hint}. Enter saves, Esc cancels", setting = setting.label(), hint = setting.hint());
         } else if setting.needs_confirmation() {
             self.pending_setting = Some(setting);
-            self.notice = format!("{}? {}. Press y to confirm or n to cancel", setting.label(), setting.hint());
+            self.notice = tr!("{setting}? {hint}. Press y to confirm or n to cancel", setting = setting.label(), hint = setting.hint());
         } else { let result = self.setting_run(setting); report(self, setting.label(), result); }
     }
     fn setting_path(&mut self, value: &str) -> Result<()> {
-        let setting = self.editing_setting.take().context("no setting is being edited")?;
+        let setting = self.editing_setting.take().context(tr!("no setting is being edited"))?;
         let path = (!value.trim().is_empty()).then(|| PathBuf::from(value.trim()));
         let result = settings::set_path(&mut self.state, &self.state_file, setting, path);
         self.after_setting(result)
@@ -188,7 +189,7 @@ impl App {
     fn load_activity(&mut self) {
         self.activity = activity::recent(&self.state_file, 500);
         self.selected = 0;
-        self.notice = format!("{} entr{} in the activity log", self.activity.len(), if self.activity.len() == 1 { "y" } else { "ies" });
+        self.notice = tr!("{count} entries in the activity log", count = self.activity.len());
     }
     fn export_list(&mut self, path: &Path) -> Result<()> { self.notice = modlist::export_to(&self.state, path)?; Ok(()) }
     fn import_list(&mut self, path: &Path) -> Result<()> {
@@ -200,7 +201,7 @@ impl App {
     /// `path` or `path|folder inside the mod`: add a file or a folder's files to the selected mod.
     fn add_files_from_input(&mut self, input: &str) -> Result<()> {
         let (path, into) = input.split_once('|').unwrap_or((input, ""));
-        anyhow::ensure!(!path.trim().is_empty(), "type the path of a file or folder to add");
+        anyhow::ensure!(!path.trim().is_empty(), "{}", tr!("type the path of a file or folder to add"));
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
         let result = library::add_files(&mut self.state, &self.state_file, index, &[PathBuf::from(path.trim())], Path::new(into.trim().trim_matches('/')))?;
         self.mod_sizes.borrow_mut().clear();
@@ -226,7 +227,7 @@ impl App {
         let outcome = self.conflicts.promote_selected(&mut self.state)?;
         self.save()?;
         self.conflicts.load(deploy::analyze_conflicts(&self.state.mods)?);
-        self.notice = if outcome.changed { format!("{}. Press d on the Mods page to deploy.", outcome.message) } else { outcome.message };
+        self.notice = if outcome.changed { tr!("{message}. Press d on the Mods page to deploy.", message = outcome.message) } else { outcome.message };
         Ok(())
     }
     /// Enter on a health finding: go to the page where it is fixed, or show its detail when there is no such page.
@@ -236,7 +237,7 @@ impl App {
     }
     fn refresh_health(&mut self) {
         self.run_health(health::Scan::Full);
-        self.notice = format!("Health refreshed: {}", health::summary(&self.health));
+        self.notice = tr!("Health refreshed: {health}", health = health::summary(&self.health));
     }
     /// After an action, bring the findings up to date without re-reading every archive.
     fn refresh_health_quietly(&mut self) { self.run_health(health::Scan::Cheap); }
@@ -245,8 +246,8 @@ impl App {
         self.health_selected = self.health_selected.min(self.health.len().saturating_sub(1));
     }
     fn open_selected_ba2(&mut self) -> Result<()> {
-        let entry = self.state.mods.get(self.selected).context("no mod is selected")?;
-        anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "select an imported BA2 file first");
+        let entry = self.state.mods.get(self.selected).context(tr!("no mod is selected"))?;
+        anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "{}", tr!("select an imported BA2 file first"));
         let path = entry.source.clone();
         let (kind, entries) = ba2::list(&path)?;
         self.ba2_path = Some(path.clone());
@@ -255,11 +256,11 @@ impl App {
         self.ba2_selected = 0;
         self.ba2_preview = None; self.ba2_mesh = None; self.ba2_anim = None;
         self.page = Feature::Archives;
-        self.notice = format!("{} entries in {}", self.ba2_entries.len(), path.display());
+        self.notice = tr!("{ba2_entries} entries in {path}", ba2_entries = self.ba2_entries.len(), path = path.display());
         Ok(())
     }
     fn extract_open_ba2(&mut self) -> Result<()> {
-        let archive = self.ba2_path.clone().context("open a BA2 archive first")?;
+        let archive = self.ba2_path.clone().context(tr!("open a BA2 archive first"))?;
         let added = library::extract_ba2(&mut self.state, &self.state_file, &archive)?;
         self.after_add(added);
         self.page = Feature::Mods;
@@ -267,28 +268,28 @@ impl App {
     }
     /// `p` on the BA2 page: show the selected texture beside the list, or play the selected sound.
     fn preview_selected_ba2_entry(&mut self) -> Result<()> {
-        let archive = self.ba2_path.clone().context("open a BA2 archive first")?;
-        let name = self.ba2_entries.get(self.ba2_selected).context("the archive has no entries")?.clone();
+        let archive = self.ba2_path.clone().context(tr!("open a BA2 archive first"))?;
+        let name = self.ba2_entries.get(self.ba2_selected).context(tr!("the archive has no entries"))?.clone();
         match preview::kind_of(&name) {
             preview::Kind::Texture => {
                 let image = preview::texture(&archive, &name)?;
-                self.notice = format!("{name}: {}{}", image.description, if self.truecolor { "" } else { " (no 24-bit color in this terminal, so colors are approximate)" });
+                self.notice = format!("{name}: {}{}", image.description, if self.truecolor { "" } else { tr!(" (no 24-bit color in this terminal, so colors are approximate)") });
                 self.ba2_preview = Some(image); self.ba2_mesh = None; self.ba2_anim = None;
             }
             preview::Kind::Audio => {
-                let temp = self.state_file.parent().context("state directory missing")?.to_path_buf();
-                self.notice = format!("{}; s stops it", self.audio.play(&archive, &name, &temp)?);
+                let temp = self.state_file.parent().context(tr!("state directory missing"))?.to_path_buf();
+                self.notice = tr!("{message}; s stops it", message = self.audio.play(&archive, &name, &temp)?);
                 self.playing = Some(name);
             }
             preview::Kind::Mesh => {
                 let mesh = mesh::from_archive(&archive, &name)?;
-                self.notice = format!("{name}: {}. H/L turn, J/K tilt, +/- zoom, z resets the view", mesh.description);
+                self.notice = tr!("{name}: {description}. H/L turn, J/K tilt, +/- zoom, z resets the view", name, description = mesh.description);
                 self.ba2_mesh = Some((mesh, mesh::Camera::default())); self.ba2_preview = None; self.ba2_anim = None;
             }
             preview::Kind::Animation => {
                 let data = self.state.game_dir.as_ref().map(|game| game.join("Data"));
                 let animation = anim::from_archive(&archive, &name, data.as_deref())?;
-                self.notice = format!("{name}: {}. Space pauses; H/L turn, J/K tilt, +/- zoom, z resets the view", animation.description);
+                self.notice = tr!("{name}: {description}. Space pauses; H/L turn, J/K tilt, +/- zoom, z resets the view", name, description = animation.description);
                 self.ba2_anim = Some((animation, mesh::Camera::default(), std::time::Instant::now(), None)); self.ba2_preview = None; self.ba2_mesh = None;
             }
             preview::Kind::None => anyhow::bail!("{name} has no preview; p shows .dds textures and .nif meshes, and plays .hkx animations and .wav, .xwm and .fuz sounds"),
@@ -305,12 +306,12 @@ impl App {
         let Some((_, _, started, paused)) = &mut self.ba2_anim else { return };
         match paused.take() { Some(at) => *started = std::time::Instant::now() - Duration::from_secs_f32(at), None => *paused = Some(started.elapsed().as_secs_f32()) }
     }
-    fn stop_audio(&mut self) { self.audio.stop(); self.notice = match self.playing.take() { Some(name) => format!("Stopped {name}"), None => "Nothing is playing".into() }; }
+    fn stop_audio(&mut self) { self.audio.stop(); self.notice = match self.playing.take() { Some(name) => tr!("Stopped {name}", name), None => tr!("Nothing is playing").into() }; }
     /// The library mod of the open archive and the selected entry, when that entry is a text file the editor opens.
     fn selected_ba2_text_entry(&self) -> Result<(usize, String)> {
-        let archive = self.ba2_path.as_ref().context("open a BA2 archive first")?;
-        let index = self.state.mods.iter().position(|entry| &entry.source == archive).context("the open archive is no longer in the library")?;
-        let name = self.ba2_entries.get(self.ba2_selected).context("the archive has no entries")?.clone();
+        let archive = self.ba2_path.as_ref().context(tr!("open a BA2 archive first"))?;
+        let index = self.state.mods.iter().position(|entry| &entry.source == archive).context(tr!("the open archive is no longer in the library"))?;
+        let name = self.ba2_entries.get(self.ba2_selected).context(tr!("the archive has no entries"))?.clone();
         anyhow::ensure!(ba2edit::is_text_entry(&name), "{name} is not a text file; e edits .ini, .json, .xml, .txt and similar entries");
         Ok((index, name))
     }
@@ -327,28 +328,28 @@ impl App {
     }
     fn pack_selected_mod(&mut self) -> Result<()> { let added = library::pack_mod(&mut self.state, &self.state_file, self.selected)?; self.after_add(added); Ok(()) }
     fn open_ini(&mut self, filename: &str) -> Result<()> {
-        let dir = ini_dir(self).context("Proton Documents folder was not found; configure --prefix")?;
+        let dir = ini_dir(self).context(tr!("Proton Documents folder was not found; configure --prefix"))?;
         let path = dir.join(filename);
         self.ini_content = if path.is_file() { fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))? } else { String::new() };
         self.ini_path = Some(path.clone());
         self.backup_selected = 0;
-        self.notice = if self.ini_content.is_empty() && !path.exists() { format!("{} does not exist yet; editing will create it", path.display()) } else { format!("Opened {}", path.display()) };
+        self.notice = if self.ini_content.is_empty() && !path.exists() { tr!("{path} does not exist yet; editing will create it", path = path.display()) } else { tr!("Opened {path}", path = path.display()) };
         Ok(())
     }
 
 
 
     fn edit_ini(&mut self, input: &str) -> Result<()> {
-        let path = self.ini_path.clone().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
+        let path = self.ini_path.clone().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
         let mut fields = input.splitn(3, '|');
         let section = fields.next().unwrap_or_default().trim();
         let key = fields.next().unwrap_or_default().trim();
-        let value = fields.next().context("enter Section|Key|Value")?;
-        anyhow::ensure!(!section.is_empty() && !key.is_empty(), "section and key cannot be empty");
-        anyhow::ensure!(!section.chars().any(|c| "[]\r\n".contains(c)) && !key.chars().any(|c| "=\r\n".contains(c)) && !value.chars().any(|c| "\r\n".contains(c)), "section, key, and value must each be on one line");
+        let value = fields.next().context(tr!("enter Section|Key|Value"))?;
+        anyhow::ensure!(!section.is_empty() && !key.is_empty(), "{}", tr!("section and key cannot be empty"));
+        anyhow::ensure!(!section.chars().any(|c| "[]\r\n".contains(c)) && !key.chars().any(|c| "=\r\n".contains(c)) && !value.chars().any(|c| "\r\n".contains(c)), "{}", tr!("section, key, and value must each be on one line"));
         let original = if path.is_file() { fs::read_to_string(&path)? } else { String::new() };
         let updated = set_ini_value(&original, section, key, value);
-        self.save_ini_contents(&updated, &format!("Updated [{section}] {key}"))
+        self.save_ini_contents(&updated, &tr!("Updated [{section}] {key}", section, key))
     }
 
     fn save_ini_contents(&mut self, contents: &str, description: &str) -> Result<()> {
@@ -356,14 +357,14 @@ impl App {
         activity::logged(&self.state_file, "Edit INI", result.map(|()| self.notice.clone()), |notice| notice.clone()).map(|_| ())
     }
     fn save_ini_contents_unlogged(&mut self, contents: &str, description: &str) -> Result<()> {
-        let path = self.ini_path.clone().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
-        anyhow::ensure!(!contents.contains('\0'), "INI content cannot contain NUL bytes");
-        let backup_dir = self.state_file.parent().context("state directory missing")?.join("Backups");
+        let path = self.ini_path.clone().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
+        anyhow::ensure!(!contents.contains('\0'), "{}", tr!("INI content cannot contain NUL bytes"));
+        let backup_dir = self.state_file.parent().context(tr!("state directory missing"))?.join("Backups");
         let backup = backup_ini(&path, &backup_dir)?;
         let normalized = contents.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
         atomic_write(&path, normalized.as_bytes())?;
         self.ini_content = contents.to_string();
-        self.notice = match &backup { Some(backup) => format!("{description}; backup: {}", backup.display()), None => description.to_string() };
+        self.notice = match &backup { Some(backup) => tr!("{description}; backup: {backup}", description, backup = backup.display()), None => description.to_string() };
         Ok(())
     }
 
@@ -372,8 +373,8 @@ impl App {
     fn open_feature(&mut self, feature: Feature) {
         self.page = feature;
         match feature {
-            Feature::Conflicts => { if let Err(e) = self.refresh_conflicts() { self.notice = format!("Conflict analysis failed: {e:#}"); } }
-            Feature::Backups => { if let Err(e) = self.load_backups() { self.notice = format!("Could not list backups: {e:#}"); } }
+            Feature::Conflicts => { if let Err(e) = self.refresh_conflicts() { self.notice = tr!("Conflict analysis failed: {e}", e = format!("{e:#}")); } }
+            Feature::Backups => { if let Err(e) = self.load_backups() { self.notice = tr!("Could not list backups: {e}", e = format!("{e:#}")); } }
             Feature::Activity => self.load_activity(),
             Feature::Bundles => self.selected = self.selected.min(self.state.bundles.len().saturating_sub(1)),
             Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.selected = self.selected.min(Setting::ALL.len() - 1); }
@@ -395,14 +396,14 @@ impl App {
     fn launch_game(&mut self, run: impl FnOnce(&Path, &[String]) -> Result<()>) {
         let result = launch::launch(&mut self.state, &self.state_file, run);
         self.refresh_health_quietly();
-        self.notice = match result { Ok(report) => report.summary(), Err(error) => format!("Launch failed: {error:#}") };
+        self.notice = match result { Ok(report) => report.summary(), Err(error) => tr!("Launch failed: {error}", error = format!("{error:#}")) };
     }
     fn undeploy(&mut self) -> Result<()> { let report = deploy::undeploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health_quietly(); Ok(()) }
     fn load_backups(&mut self) -> Result<()> {
         self.backups = deploy::list_backups(&self.state_file, self.state.prefix.as_deref())?;
         self.backup_selected = 0;
         self.page = Feature::Backups;
-        self.notice = format!("Found {} INI and deployment backup(s)", self.backups.len());
+        self.notice = tr!("Found {backups} INI and deployment backup(s)", backups = self.backups.len());
         Ok(())
     }
     fn restore_backup(&mut self, selected: &BackupEntry) -> Result<()> {
@@ -425,9 +426,9 @@ impl App {
     }
     fn tweak_items(&self) -> Vec<&'static tweaks::Tweak> { tweaks::in_category(self.tweak_category).collect() }
     fn selected_tweak(&self) -> Option<&'static tweaks::Tweak> { self.tweak_items().get(self.selected).copied() }
-    fn tweak_session(&mut self) -> Result<&mut TweakSession> { self.tweaks.as_mut().context("set the Proton/Wine prefix first (--prefix, or choose one on the Dashboard)") }
+    fn tweak_session(&mut self) -> Result<&mut TweakSession> { self.tweaks.as_mut().context(tr!("set the Proton/Wine prefix first (--prefix, or choose one on the Dashboard)")) }
     fn tweak_adjust(&mut self, direction: i32, big: bool) -> Result<()> {
-        let tweak = self.selected_tweak().context("nothing selected")?;
+        let tweak = self.selected_tweak().context(tr!("nothing selected"))?;
         let session = self.tweak_session()?;
         let next = tweak.step_value(&session.value(tweak.id), direction, big);
         session.set(tweak.id, next)
@@ -439,7 +440,7 @@ impl App {
     }
     fn tweak_apply_preset(&mut self, id: &str) -> Result<()> {
         let count = self.tweak_session()?.apply_preset(id)?;
-        self.notice = format!("Staged {count} change(s) from the preset. Press s to save them.");
+        self.notice = tr!("Staged {count} change(s) from the preset. Press s to save them.", count);
         Ok(())
     }
     fn tweak_next_preset(&mut self) -> Result<()> {
@@ -459,22 +460,22 @@ impl App {
         if self.ini_checked.elapsed() < f76manager_tui::ini_docs::WATCH_INTERVAL { return; }
         self.ini_checked = std::time::Instant::now();
         let notice = match self.page {
-            Feature::Tweaks => self.tweaks.as_mut().and_then(|session| session.sync_with_disk().notice("tweaks", "press d")),
-            Feature::Pipboy => self.pipboy.as_mut().and_then(|session| session.sync_with_disk().notice("Pip-Boy colors", "press d")),
+            Feature::Tweaks => self.tweaks.as_mut().and_then(|session| session.sync_with_disk().notice("tweaks", tr!("press d"))),
+            Feature::Pipboy => self.pipboy.as_mut().and_then(|session| session.sync_with_disk().notice(tr!("Pip-Boy colors"), "press d")),
             _ => None,
         };
         if let Some(notice) = notice { self.notice = notice; }
     }
     fn tweak_reload(&mut self) -> Result<()> {
-        let prefix = self.state.prefix.clone().context("set the Proton/Wine prefix first")?;
+        let prefix = self.state.prefix.clone().context(tr!("set the Proton/Wine prefix first"))?;
         self.tweak_session()?.reload(&prefix);
-        self.notice = "Reloaded the INI files".into();
+        self.notice = tr!("Reloaded the INI files").into();
         Ok(())
     }
     fn tweak_register(&mut self, list: ArchiveList) -> Result<()> {
         let mods = self.state.mods.clone();
         let added = tweaks::register_ba2_aliases(self.tweak_session()?.docs_mut(), &mods, list)?;
-        self.notice = format!("Registered {added} new alias(es) in {}. Press s to save.", archive_list_key(list));
+        self.notice = tr!("Registered {added} new alias(es) in {list}. Press s to save.", added, list = archive_list_key(list));
         Ok(())
     }
 
@@ -489,7 +490,7 @@ impl App {
             self.pipboy_prefix = prefix;
         }
     }
-    fn pipboy_session(&mut self) -> Result<&mut PipboySession> { self.pipboy.as_mut().context("set the Proton/Wine prefix first (--prefix, or choose one on the Dashboard)") }
+    fn pipboy_session(&mut self) -> Result<&mut PipboySession> { self.pipboy.as_mut().context(tr!("set the Proton/Wine prefix first (--prefix, or choose one on the Dashboard)")) }
     fn pipboy_adjust(&mut self, delta: i16) -> Result<()> {
         let (target, channel) = (self.pipboy_target, self.pipboy_channel);
         let session = self.pipboy_session()?;
@@ -505,7 +506,7 @@ impl App {
         let color = Rgb::parse_hex(text)?;
         let target = self.pipboy_target;
         self.pipboy_session()?.set_color(target, color);
-        self.notice = format!("{} set to {}. Press s to save.", target.name(), color.to_hex());
+        self.notice = tr!("{name} set to {color}. Press s to save.", name = target.name(), color = color.to_hex());
         Ok(())
     }
     fn pipboy_next_preset(&mut self) -> Result<()> {
@@ -515,7 +516,7 @@ impl App {
         let position = pipboy::PRESETS.iter().position(|(_, color)| *color == current).map_or(0, |index| index + 1) % pipboy::PRESETS.len();
         let (name, color) = pipboy::PRESETS[position];
         session.set_color(target, color);
-        self.notice = format!("{} preset: {}", target.name(), pipboy::preset_name(name));
+        self.notice = tr!("{name} preset: {name2}", name = target.name(), name2 = pipboy::preset_name(name));
         Ok(())
     }
     fn pipboy_save(&mut self) -> Result<()> {
@@ -530,12 +531,12 @@ impl App {
     fn selected_profile_name(&self) -> Option<String> { self.state.profiles.get(self.selected.min(self.state.profiles.len().saturating_sub(1))).map(|profile| profile.name.clone()) }
     /// What pressing a profile key does. No wildcard arm: a new [`ActionKind`] must be given behavior here.
     fn profile_key(&mut self, kind: ActionKind) {
-        if kind.needs_existing_profile() && self.state.profiles.is_empty() { self.notice = "There are no profiles yet. Press s to save the current setup as one".into(); return; }
+        if kind.needs_existing_profile() && self.state.profiles.is_empty() { self.notice = tr!("There are no profiles yet. Press s to save the current setup as one").into(); return; }
         let result = match kind {
-            ActionKind::SaveNew => { self.input_mode = InputMode::SaveProfile; self.input = Some(String::new()); self.notice = "Name for the new profile (blank for the next free number), then Enter (Esc cancels)".into(); Ok(()) }
+            ActionKind::SaveNew => { self.input_mode = InputMode::SaveProfile; self.input = Some(String::new()); self.notice = tr!("Name for the new profile (blank for the next free number), then Enter (Esc cancels)").into(); Ok(()) }
             ActionKind::Update => self.profile_update(),
-            ActionKind::Rename => { self.input_mode = InputMode::RenameProfile; self.input = self.selected_profile_name(); self.notice = "New name for the selected profile, then Enter".into(); Ok(()) }
-            ActionKind::Delete => { if let Some(name) = self.selected_profile_name() { self.notice = format!("Delete profile '{name}'? Press y to confirm or n to cancel"); self.pending_delete_profile = Some(name); } Ok(()) }
+            ActionKind::Rename => { self.input_mode = InputMode::RenameProfile; self.input = self.selected_profile_name(); self.notice = tr!("New name for the selected profile, then Enter").into(); Ok(()) }
+            ActionKind::Delete => { if let Some(name) = self.selected_profile_name() { self.notice = tr!("Delete profile '{name}'? Press y to confirm or n to cancel", name); self.pending_delete_profile = Some(name); } Ok(()) }
             ActionKind::Load => self.profile_load(false),
             ActionKind::LoadModsOnly => self.profile_load(true),
         };
@@ -548,7 +549,7 @@ impl App {
         self.save()?;
         if done.ini_changed { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; } // the INI changed under any open editor
         self.notice = done.message;
-        if done.redeploy { if let Err(error) = self.deploy() { self.notice = format!("{}. Deployment update failed: {error:#}", self.notice); } }
+        if done.redeploy { if let Err(error) = self.deploy() { self.notice = tr!("{notice}. Deployment update failed: {error}", error = format!("{error:#}"), notice = self.notice); } }
         self.refresh_health_quietly();
         Ok(())
     }
@@ -557,10 +558,10 @@ impl App {
         if let Some(index) = self.state.profiles.iter().position(|profile| profile.name.eq_ignore_ascii_case(name.trim())).or(self.state.profiles.len().checked_sub(1)) { self.selected = index; }
         Ok(())
     }
-    fn profile_update(&mut self) -> Result<()> { let name = self.selected_profile_name().context("no profile selected")?; self.profile_do(Action::Update(&name)) }
-    fn profile_rename(&mut self, new_name: &str) -> Result<()> { let name = self.selected_profile_name().context("no profile selected")?; self.profile_do(Action::Rename(&name, new_name)) }
+    fn profile_update(&mut self) -> Result<()> { let name = self.selected_profile_name().context(tr!("no profile selected"))?; self.profile_do(Action::Update(&name)) }
+    fn profile_rename(&mut self, new_name: &str) -> Result<()> { let name = self.selected_profile_name().context(tr!("no profile selected"))?; self.profile_do(Action::Rename(&name, new_name)) }
     fn profile_delete(&mut self, name: &str) -> Result<()> { self.profile_do(Action::Delete(name))?; self.selected = self.selected.min(self.state.profiles.len().saturating_sub(1)); Ok(()) }
-    fn profile_load(&mut self, mods_only: bool) -> Result<()> { let name = self.selected_profile_name().context("no profile selected")?; self.profile_do(Action::Load { name: &name, mods_only }) }
+    fn profile_load(&mut self, mods_only: bool) -> Result<()> { let name = self.selected_profile_name().context(tr!("no profile selected"))?; self.profile_do(Action::Load { name: &name, mods_only }) }
 
     // ---- themes
 
@@ -570,10 +571,10 @@ impl App {
     }
     fn selected_theme(&self) -> Option<&Theme> { self.themes.get(self.selected) }
     fn theme_apply_selected(&mut self) -> Result<()> {
-        let chosen = self.selected_theme().context("no theme selected")?.clone();
+        let chosen = self.selected_theme().context(tr!("no theme selected"))?.clone();
         self.state.theme_id = chosen.id.clone();
         self.save()?;
-        self.notice = format!("Theme: {}", chosen.name);
+        self.notice = tr!("Theme: {name}", name = chosen.name);
         Ok(())
     }
     fn theme_import(&mut self, path: &Path) -> Result<()> {
@@ -582,26 +583,26 @@ impl App {
         theme::save_user_theme(&dir, &imported)?;
         self.reload_themes();
         self.selected = self.themes.iter().position(|each| each.id == imported.id).unwrap_or(0);
-        self.notice = format!("Imported theme {}. Press Enter to use it.", imported.name);
+        self.notice = tr!("Imported theme {name}. Press Enter to use it.", name = imported.name);
         Ok(())
     }
     fn theme_copy(&mut self, name: &str) -> Result<()> {
         let dir = theme::themes_dir(&self.state_file);
-        let source = self.selected_theme().context("no theme selected")?.clone();
-        let name = if name.trim().is_empty() { format!("{} copy", source.name) } else { name.trim().to_string() };
+        let source = self.selected_theme().context(tr!("no theme selected"))?.clone();
+        let name = if name.trim().is_empty() { tr!("{name} copy", name = source.name) } else { name.trim().to_string() };
         let copy = Theme { id: theme::unique_id(&dir, &name), name, ..source };
         theme::save_user_theme(&dir, &copy)?;
         self.reload_themes();
         self.selected = self.themes.iter().position(|each| each.id == copy.id).unwrap_or(0);
-        self.notice = format!("Created {}. Press e to change its colors, Enter to use it.", copy.name);
+        self.notice = tr!("Created {name}. Press e to change its colors, Enter to use it.", name = copy.name);
         Ok(())
     }
     /// `role=#hex`, for example `primary=#ff8800`. Only your own themes can be edited; built-in ones are copied first.
     fn theme_edit(&mut self, spec: &str) -> Result<()> {
-        let mut chosen = self.selected_theme().context("no theme selected")?.clone();
-        anyhow::ensure!(!theme::is_builtin(&chosen.id), "built-in themes cannot be changed. Press c to make a copy first");
-        let (key, value) = spec.split_once('=').context("use role=#hex, for example primary=#ff8800")?;
-        let role = Role::from_key(key).with_context(|| format!("unknown color '{}'. Roles: {}", key.trim(), Role::ALL.map(|role| role.key()).join(", ")))?;
+        let mut chosen = self.selected_theme().context(tr!("no theme selected"))?.clone();
+        anyhow::ensure!(!theme::is_builtin(&chosen.id), "{}", tr!("built-in themes cannot be changed. Press c to make a copy first"));
+        let (key, value) = spec.split_once('=').context(tr!("use role=#hex, for example primary=#ff8800"))?;
+        let role = Role::from_key(key).with_context(|| tr!("unknown color '{key}'. Roles: {roles}", key = key.trim(), roles = Role::ALL.map(|role| role.key()).join(", ")))?;
         chosen.set_color(role, theme::Color::parse(value)?);
         theme::save_user_theme(&theme::themes_dir(&self.state_file), &chosen)?;
         let id = chosen.id.clone();
@@ -615,24 +616,24 @@ impl App {
         if self.state.theme_id == id { self.state.theme_id = theme::DEFAULT_THEME_ID.into(); self.save()?; }
         self.reload_themes();
         self.selected = self.selected.min(self.themes.len().saturating_sub(1));
-        self.notice = "Deleted theme".into();
+        self.notice = tr!("Deleted theme").into();
         Ok(())
     }
     fn toggle_selected_archive_list(&mut self) -> Result<()> {
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
-        anyhow::ensure!(self.state.mods.get(index).is_some_and(|entry| entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))), "select a BA2 mod first");
+        anyhow::ensure!(self.state.mods.get(index).is_some_and(|entry| entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))), tr!("select a BA2 mod first"));
         let entry = &mut self.state.mods[index];
         entry.archive_list = match entry.archive_list { ArchiveList::Index => ArchiveList::Archive2, ArchiveList::Archive2 => ArchiveList::Index };
         self.state.deployment_pending = true;
         self.save()?;
-        self.notice = format!("{} now uses {}; press d to apply", self.state.mods[index].name, archive_list_key(self.state.mods[index].archive_list));
+        self.notice = tr!("{name} now uses {archive_list}; press d to apply", name = self.state.mods[index].name, archive_list = archive_list_key(self.state.mods[index].archive_list));
         Ok(())
     }
 
     fn set_selected_mod_group(&mut self, value: &str) -> Result<()> {
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
         let group = value.trim();
-        anyhow::ensure!(group.len() <= 64 && !group.chars().any(char::is_control), "group names must be at most 64 characters and contain no control characters");
+        anyhow::ensure!(group.len() <= 64 && !group.chars().any(char::is_control), tr!("group names must be at most 64 characters and contain no control characters"));
         if group.is_empty() { self.state.mods[index].group = None; }
         else {
             if let Some(existing) = self.state.groups.iter().find(|known| known.eq_ignore_ascii_case(group)).cloned() {
@@ -643,19 +644,19 @@ impl App {
             }
         }
         self.save()?;
-        self.notice = if group.is_empty() { format!("Removed {} from its group", self.state.mods[index].name) } else { format!("Assigned {} to group {group}", self.state.mods[index].name) };
+        self.notice = if group.is_empty() { tr!("Removed {name} from its group", name = self.state.mods[index].name) } else { tr!("Assigned {name} to group {group}", group, name = self.state.mods[index].name) };
         Ok(())
     }
 
     fn create_group(&mut self, value: &str) -> Result<()> {
         let name = value.trim();
-        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), "group name must be 1–64 characters without control characters");
-        anyhow::ensure!(!self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "a group with that name already exists");
+        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), tr!("group name must be 1–64 characters without control characters"));
+        anyhow::ensure!(!self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "{}", tr!("a group with that name already exists"));
         self.state.groups.push(name.to_string());
         self.state.groups.sort_by_key(|group| group.to_lowercase());
         self.selected = self.state.groups.iter().position(|group| group == name).unwrap_or(0);
         self.save()?;
-        self.notice = format!("Created group {name}; use g on the Mods page to assign mods");
+        self.notice = tr!("Created group {name}; use g on the Mods page to assign mods", name);
         Ok(())
     }
 
@@ -663,25 +664,25 @@ impl App {
         let index = self.selected.min(self.state.groups.len().saturating_sub(1));
         let old = self.state.groups[index].clone();
         let name = value.trim();
-        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), "group name must be 1–64 characters without control characters");
-        anyhow::ensure!(old.eq_ignore_ascii_case(name) || !self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "a group with that name already exists");
+        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), tr!("group name must be 1–64 characters without control characters"));
+        anyhow::ensure!(old.eq_ignore_ascii_case(name) || !self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "{}", tr!("a group with that name already exists"));
         self.state.groups[index] = name.to_string();
         for entry in &mut self.state.mods { if entry.group.as_deref().is_some_and(|group| group.eq_ignore_ascii_case(&old)) { entry.group = Some(name.to_string()); } }
         self.save()?;
-        self.notice = format!("Renamed group {old} to {name}");
+        self.notice = tr!("Renamed group {old} to {name}", old, name);
         Ok(())
     }
 
     fn toggle_selected_group(&mut self) -> Result<()> {
         let Some(group) = self.state.groups.get(self.selected.min(self.state.groups.len().saturating_sub(1))).cloned() else { return Ok(()); };
         let members = self.state.mods.iter_mut().filter(|entry| entry.group.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&group))).collect::<Vec<_>>();
-        anyhow::ensure!(!members.is_empty(), "this group has no assigned mods yet");
+        anyhow::ensure!(!members.is_empty(), "{}", tr!("this group has no assigned mods yet"));
         let enable = members.iter().any(|entry| !entry.enabled);
         let changed = members.len();
         for entry in members { entry.enabled = enable; }
         self.save()?;
         if self.state.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) { self.deploy()?; }
-        self.notice = format!("{} {changed} mod(s) in {group}", if enable { "Enabled" } else { "Disabled" });
+        self.notice = if enable { tr!("Enabled {changed} mod(s) in {group}", changed, group) } else { tr!("Disabled {changed} mod(s) in {group}", changed, group) };
         Ok(())
     }
 
@@ -694,16 +695,16 @@ impl App {
         }
         self.selected = self.selected.min(self.state.groups.len().saturating_sub(1));
         self.save()?;
-        self.notice = format!("Deleted group {group}; unassigned {unassigned} mod(s)");
+        self.notice = tr!("Deleted group {group}; unassigned {unassigned} mod(s)", group, unassigned);
         Ok(())
     }
 
     /// Reorder the mod list (one step, to the top or bottom, or all enabled mods to the top). The selection follows the mod.
     fn order_mod(&mut self, action: OrderAction) -> Result<()> {
-        if self.state.mods.is_empty() { self.notice = "There are no mods to move".into(); return Ok(()); }
+        if self.state.mods.is_empty() { self.notice = tr!("There are no mods to move").into(); return Ok(()); }
         let outcome = modorder::apply_to_state(&mut self.state, action, self.selected)?;
         self.selected = outcome.index;
-        if outcome.changed { self.save()?; self.notice = format!("{}; press d once to apply", outcome.message); } else { self.notice = outcome.message; }
+        if outcome.changed { self.save()?; self.notice = tr!("{message}; press d once to apply", message = outcome.message); } else { self.notice = outcome.message; }
         Ok(())
     }
     fn remove_mod(&mut self, index: usize) -> Result<()> {
@@ -758,16 +759,16 @@ fn ini_dir(app: &App) -> Option<PathBuf> {
 fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal: &mut Terminal<B>, text: &str, extension: &str) -> Result<String> {
     let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
     let mut parts = editor.split_whitespace();
-    let executable = parts.next().context("VISUAL/EDITOR is empty")?;
+    let executable = parts.next().context(tr!("VISUAL/EDITOR is empty"))?;
     let args = parts.collect::<Vec<_>>();
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let temp = app.state_file.parent().context("state directory missing")?.join(format!(".f76manager-edit-{nonce}.{extension}"));
-    fs::create_dir_all(temp.parent().context("state directory missing")?)?;
+    let temp = app.state_file.parent().context(tr!("state directory missing"))?.join(format!(".f76manager-edit-{nonce}.{extension}"));
+    fs::create_dir_all(temp.parent().context(tr!("state directory missing"))?)?;
     fs::write(&temp, text)?;
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
-    let editor_result = Command::new(executable).args(args).arg(&temp).status().context("launching configured editor");
+    let editor_result = Command::new(executable).args(args).arg(&temp).status().context(tr!("launching configured editor"));
     let restore_result = (|| -> Result<()> {
         enable_raw_mode()?;
         execute!(terminal.backend_mut(), EnterAlternateScreen)?;
@@ -780,13 +781,13 @@ fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal
     if !status.success() { let _ = fs::remove_file(&temp); anyhow::bail!("editor exited with status {status}"); }
     let edited = fs::read_to_string(&temp);
     let _ = fs::remove_file(&temp);
-    edited.context("editor removed its temporary file")
+    edited.context(tr!("editor removed its temporary file"))
 }
 fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
-    let _ = app.ini_path.as_ref().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
+    let _ = app.ini_path.as_ref().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
     let contents = edit_externally(app, terminal, &app.ini_content.clone(), "ini")?;
-    if contents != app.ini_content { app.save_ini_contents(&contents, "Saved full-file INI edit") }
-    else { app.notice = "INI file unchanged".into(); Ok(()) }
+    if contents != app.ini_content { app.save_ini_contents(&contents, tr!("Saved full-file INI edit")) }
+    else { app.notice = tr!("INI file unchanged").into(); Ok(()) }
 }
 /// `e` on the BA2 page: open the selected text entry in the external editor and repack the archive with the result.
 fn edit_ba2_entry_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
@@ -794,7 +795,7 @@ fn edit_ba2_entry_external<B: ratatui::backend::Backend + io::Write>(app: &mut A
     let text = ba2edit::read_text(&app.state.mods[index].source, &name)?;
     let extension = Path::new(&name.replace('\\', "/")).extension().map(|ext| ext.to_string_lossy().to_lowercase()).unwrap_or_else(|| "txt".into());
     let edited = edit_externally(app, terminal, &text, &extension)?;
-    if edited == text { app.notice = format!("{name} unchanged"); return Ok(()); }
+    if edited == text { app.notice = tr!("{name} unchanged", name); return Ok(()); }
     app.save_ba2_text(index, &name, &edited)
 }
 fn run(app: &mut App) -> Result<()> {
@@ -812,24 +813,24 @@ fn run(app: &mut App) -> Result<()> {
                 if key.kind != KeyEventKind::Press { continue; }
                 if let Some(index) = app.pending_remove.take() {
                     match key.code {
-                        KeyCode::Char('y') => if let Err(e) = app.remove_mod(index) { app.notice = format!("Remove failed: {e:#}"); },
-                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Remove cancelled".into(),
+                        KeyCode::Char('y') => if let Err(e) = app.remove_mod(index) { app.notice = tr!("Remove failed: {e}", e = format!("{e:#}")); },
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = tr!("Remove cancelled").into(),
                         _ => app.pending_remove = Some(index),
                     }
                     continue;
                 }
                 if let Some(name) = app.pending_delete_profile.take() {
                     match key.code {
-                        KeyCode::Char('y') => { let result = app.profile_delete(&name); report(app, "Could not delete profile", result); }
-                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Delete cancelled".into(),
+                        KeyCode::Char('y') => { let result = app.profile_delete(&name); report(app, tr!("Could not delete profile"), result); }
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = tr!("Delete cancelled").into(),
                         _ => app.pending_delete_profile = Some(name),
                     }
                     continue;
                 }
                 if let Some(name) = app.pending_dissolve.take() {
                     match key.code {
-                        KeyCode::Char('y') => { let result = app.bundle_dissolve(&name); report(app, "Could not dissolve the bundle", result); }
-                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Cancelled".into(),
+                        KeyCode::Char('y') => { let result = app.bundle_dissolve(&name); report(app, tr!("Could not dissolve the bundle"), result); }
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = tr!("Cancelled").into(),
                         _ => app.pending_dissolve = Some(name),
                     }
                     continue;
@@ -837,23 +838,23 @@ fn run(app: &mut App) -> Result<()> {
                 if let Some(setting) = app.pending_setting.take() {
                     match key.code {
                         KeyCode::Char('y') => { let result = app.setting_run(setting); report(app, setting.label(), result); }
-                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Cancelled".into(),
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = tr!("Cancelled").into(),
                         _ => app.pending_setting = Some(setting),
                     }
                     continue;
                 }
                 if let Some(id) = app.pending_delete_theme.take() {
                     match key.code {
-                        KeyCode::Char('y') => { let result = app.theme_delete(&id); report(app, "Could not delete theme", result); }
-                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Delete cancelled".into(),
+                        KeyCode::Char('y') => { let result = app.theme_delete(&id); report(app, tr!("Could not delete theme"), result); }
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = tr!("Delete cancelled").into(),
                         _ => app.pending_delete_theme = Some(id),
                     }
                     continue;
                 }
                 if let Some(backup) = app.pending_restore.take() {
                     match key.code {
-                        KeyCode::Char('y') => if let Err(e) = app.restore_backup(&backup) { app.notice = format!("Restore failed: {e:#}"); },
-                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Restore cancelled".into(),
+                        KeyCode::Char('y') => if let Err(e) = app.restore_backup(&backup) { app.notice = tr!("Restore failed: {e}", e = format!("{e:#}")); },
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = tr!("Restore cancelled").into(),
                         _ => app.pending_restore = Some(backup),
                     }
                     continue;
@@ -884,7 +885,7 @@ fn run(app: &mut App) -> Result<()> {
                                 InputMode::SaveProfile => app.profile_save_new(&value),
                                 InputMode::RenameProfile => app.profile_rename(&value),
                             };
-                            if let Err(e) = result { app.notice = format!("Action failed: {e:#}"); }
+                            if let Err(e) = result { app.notice = tr!("Action failed: {e}", e = format!("{e:#}")); }
                         }
                         KeyCode::Backspace => { app.input.as_mut().unwrap().pop(); }
                         KeyCode::Char(c) => app.input.as_mut().unwrap().push(c),
@@ -903,19 +904,19 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Enter if app.page == Feature::Settings => app.setting_choose(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => app.selected = (app.selected + 1).min(app.state.bundles.len() - 1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Bundles => app.selected = app.selected.saturating_sub(1),
-                    KeyCode::Char('p') | KeyCode::Enter if app.page == Feature::Bundles => { let result = app.bundle_build(); report(app, "Could not build the bundle", result); },
-                    KeyCode::Char('f') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => { app.input_mode = InputMode::BundleFiles; app.input = Some(String::new()); app.notice = "File or folder to add to the bundle, optionally |folder inside it (e.g. ~/rock.nif|Meshes/Rocks). Enter adds, Esc cancels".into(); },
-                    KeyCode::Char('D') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => { let name = app.selected_bundle().map(|bundle| bundle.name.clone()).unwrap_or_default(); app.notice = format!("Dissolve {name}? Its archives go to the Trash and its members are enabled again. Press y to confirm or n to cancel"); app.pending_dissolve = Some(name); },
-                    KeyCode::Char('b') if app.page == Feature::Dashboard => { let result = app.switch_branch(); report(app, "Could not switch branch", result); },
+                    KeyCode::Char('p') | KeyCode::Enter if app.page == Feature::Bundles => { let result = app.bundle_build(); report(app, tr!("Could not build the bundle"), result); },
+                    KeyCode::Char('f') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => { app.input_mode = InputMode::BundleFiles; app.input = Some(String::new()); app.notice = tr!("File or folder to add to the bundle, optionally |folder inside it (e.g. ~/rock.nif|Meshes/Rocks). Enter adds, Esc cancels").into(); },
+                    KeyCode::Char('D') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => { let name = app.selected_bundle().map(|bundle| bundle.name.clone()).unwrap_or_default(); app.notice = tr!("Dissolve {name}? Its archives go to the Trash and its members are enabled again. Press y to confirm or n to cancel", name); app.pending_dissolve = Some(name); },
+                    KeyCode::Char('b') if app.page == Feature::Dashboard => { let result = app.switch_branch(); report(app, tr!("Could not switch branch"), result); },
                     KeyCode::Char('R') if app.page == Feature::Mods => {
                         match bootstrap_ini_mods(&mut app.state, app.state_file.parent().unwrap_or(Path::new("."))) {
-                    Ok(result) => { let total = app.state.mods.len(); app.save()?; app.notice = if result.removed > 0 { format!("Removed {} missing mod(s); {total} remain. Press d to clean up deployment", result.removed) } else if result.imported + result.discovered > 0 { format!("Found {} new mod(s); {total} total", result.imported + result.discovered) } else if total > 0 { format!("Library scan complete; {total} mod(s) registered") } else { format!("No mods found. Expected library: {}", app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()) }; }
-                            Err(error) => app.notice = format!("Library scan failed: {error:#}"),
+                    Ok(result) => { let total = app.state.mods.len(); app.save()?; app.notice = if result.removed > 0 { tr!("Removed {removed} missing mod(s); {total} remain. Press d to clean up deployment", total, removed = result.removed) } else if result.imported + result.discovered > 0 { tr!("Found {discovered} new mod(s); {total} total", total, discovered = result.imported + result.discovered) } else if total > 0 { tr!("Library scan complete; {total} mod(s) registered", total) } else { tr!("No mods found. Expected library: {new}", new = app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()) }; }
+                            Err(error) => app.notice = tr!("Library scan failed: {error}", error = format!("{error:#}")),
                         }
                     },
-                    KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
+                    KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = tr!("Mod sizes refreshed").into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: p preview a texture or mesh or play an animation or sound, Space pause, s stop, a color/alpha, H/L J/K +/- z turn, tilt, zoom and reset a mesh, e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = tr!("Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: p preview a texture or mesh or play an animation or sound, Space pause, s stop, a color/alpha, H/L J/K +/- z turn, tilt, zoom and reset a mesh, e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit").into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -923,7 +924,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Left | KeyCode::Char('h') if app.page == Feature::Conflicts => app.conflicts.move_candidate(-1),
                     KeyCode::Right | KeyCode::Char('l') if app.page == Feature::Conflicts => app.conflicts.move_candidate(1),
                     KeyCode::Char('v') if app.page == Feature::Conflicts => { let other = app.conflicts.tab.other(); app.conflicts.set_tab(other); },
-                    KeyCode::Char('w') | KeyCode::Enter if app.page == Feature::Conflicts => { let result = app.conflict_make_winner(); report(app, "Make winner", result); },
+                    KeyCode::Char('w') | KeyCode::Enter if app.page == Feature::Conflicts => { let result = app.conflict_make_winner(); report(app, tr!("Make winner"), result); },
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Dashboard && !app.health.is_empty() => app.health_selected = (app.health_selected + 1).min(app.health.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Dashboard => app.health_selected = app.health_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Backups && !app.backups.is_empty() => app.backup_selected = (app.backup_selected + 1).min(app.backups.len()-1),
@@ -937,7 +938,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('c') if app.page == Feature::Tweaks => app.tweak_next_category(),
                     KeyCode::Char('p') if app.page == Feature::Tweaks => { let result = app.tweak_next_preset(); report(app, "Preset", result); },
                     KeyCode::F(number @ 1..=4) if app.page == Feature::Tweaks => { let result = app.tweak_apply_preset(tweaks::PRESETS[usize::from(number) - 1].id); report(app, "Preset", result); },
-                    KeyCode::Char('s') if app.page == Feature::Tweaks => { let result = app.tweak_save(); report(app, "Could not save tweaks", result); },
+                    KeyCode::Char('s') if app.page == Feature::Tweaks => { let result = app.tweak_save(); report(app, tr!("Could not save tweaks"), result); },
                     KeyCode::Char('d') if app.page == Feature::Tweaks => { let result = app.tweak_reload(); report(app, "Reload", result); },
                     KeyCode::Char('i') if app.page == Feature::Tweaks && app.tweak_category == Category::Mods => { let result = app.tweak_register(ArchiveList::Index); report(app, "Register", result); },
                     KeyCode::Char('a') if app.page == Feature::Tweaks && app.tweak_category == Category::Mods => { let result = app.tweak_register(ArchiveList::Archive2); report(app, "Register", result); },
@@ -950,61 +951,61 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('[') if app.page == Feature::Pipboy => app.pipboy_cycle_target(-1),
                     KeyCode::Char(']') if app.page == Feature::Pipboy => app.pipboy_cycle_target(1),
                     KeyCode::Char('p') if app.page == Feature::Pipboy => { let result = app.pipboy_next_preset(); report(app, "Pip-Boy", result); },
-                    KeyCode::Char('x') if app.page == Feature::Pipboy => { app.input_mode = InputMode::PipboyHex; app.input = Some(app.pipboy.as_ref().map(|s| s.color(app.pipboy_target).to_hex()).unwrap_or_default()); app.notice = "Type a hex color like #1EFF00, then Enter (Esc cancels)".into(); },
-                    KeyCode::Char('y') if app.page == Feature::Pipboy => { if let Some(session) = app.pipboy.as_mut() { session.sync_all = !session.sync_all; app.notice = format!("Sync all colors: {}", if session.sync_all { "on" } else { "off" }); } },
-                    KeyCode::Char('s') if app.page == Feature::Pipboy => { let result = app.pipboy_save(); report(app, "Could not save colors", result); },
-                    KeyCode::Char('d') if app.page == Feature::Pipboy => { if let Some(session) = app.pipboy.as_mut() { session.discard(); app.notice = "Discarded unsaved colors".into(); } },
+                    KeyCode::Char('x') if app.page == Feature::Pipboy => { app.input_mode = InputMode::PipboyHex; app.input = Some(app.pipboy.as_ref().map(|s| s.color(app.pipboy_target).to_hex()).unwrap_or_default()); app.notice = tr!("Type a hex color like #1EFF00, then Enter (Esc cancels)").into(); },
+                    KeyCode::Char('y') if app.page == Feature::Pipboy => { if let Some(session) = app.pipboy.as_mut() { session.sync_all = !session.sync_all; app.notice = if session.sync_all { tr!("Sync all colors: on") } else { tr!("Sync all colors: off") }.to_string(); } },
+                    KeyCode::Char('s') if app.page == Feature::Pipboy => { let result = app.pipboy_save(); report(app, tr!("Could not save colors"), result); },
+                    KeyCode::Char('d') if app.page == Feature::Pipboy => { if let Some(session) = app.pipboy.as_mut() { session.discard(); app.notice = tr!("Discarded unsaved colors").into(); } },
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Themes => app.selected = (app.selected + 1).min(app.themes.len().saturating_sub(1)),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Themes => app.selected = app.selected.saturating_sub(1),
-                    KeyCode::Enter if app.page == Feature::Themes => { let result = app.theme_apply_selected(); report(app, "Could not set theme", result); },
-                    KeyCode::Char('i') if app.page == Feature::Themes => { app.input_mode = InputMode::ImportTheme; app.input = Some(String::new()); app.notice = "Path to a .f76theme or .json theme file, then Enter (Esc cancels)".into(); },
-                    KeyCode::Char('c') if app.page == Feature::Themes => { app.input_mode = InputMode::CopyTheme; app.input = Some(String::new()); app.notice = "Name for the copy (blank adds ' copy'), then Enter".into(); },
-                    KeyCode::Char('e') if app.page == Feature::Themes => { app.input_mode = InputMode::EditTheme; app.input = Some(String::new()); app.notice = format!("Type role=#hex. Roles: {}", Role::ALL.map(|role| role.key()).join(", ")); },
-                    KeyCode::Char('D') if app.page == Feature::Themes => { if let Some(chosen) = app.selected_theme().map(|t| t.id.clone()) { if theme::is_builtin(&chosen) { app.notice = "Built-in themes cannot be deleted".into(); } else { app.pending_delete_theme = Some(chosen); app.notice = "Delete this theme? Press y to confirm or n to cancel".into(); } } },
+                    KeyCode::Enter if app.page == Feature::Themes => { let result = app.theme_apply_selected(); report(app, tr!("Could not set theme"), result); },
+                    KeyCode::Char('i') if app.page == Feature::Themes => { app.input_mode = InputMode::ImportTheme; app.input = Some(String::new()); app.notice = tr!("Path to a .f76theme or .json theme file, then Enter (Esc cancels)").into(); },
+                    KeyCode::Char('c') if app.page == Feature::Themes => { app.input_mode = InputMode::CopyTheme; app.input = Some(String::new()); app.notice = tr!("Name for the copy (blank adds ' copy'), then Enter").into(); },
+                    KeyCode::Char('e') if app.page == Feature::Themes => { app.input_mode = InputMode::EditTheme; app.input = Some(String::new()); app.notice = tr!("Type role=#hex. Roles: {key}", key = Role::ALL.map(|role| role.key()).join(", ")); },
+                    KeyCode::Char('D') if app.page == Feature::Themes => { if let Some(chosen) = app.selected_theme().map(|t| t.id.clone()) { if theme::is_builtin(&chosen) { app.notice = tr!("Built-in themes cannot be deleted").into(); } else { app.pending_delete_theme = Some(chosen); app.notice = tr!("Delete this theme? Press y to confirm or n to cancel").into(); } } },
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Groups && !app.state.groups.is_empty() => app.selected = (app.selected + 1).min(app.state.groups.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Groups => app.selected = app.selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => app.selected = app.selected.saturating_add(1),
                     KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
-                    KeyCode::Char('i') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportFolder; app.input = Some(String::new()); app.notice = "Enter path to a mod folder, then Enter (Esc cancels)".into(); },
-                    KeyCode::Char('a') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportArchive; app.input = Some(String::new()); app.notice = "Enter path to a .zip, .7z, or .rar mod archive, then Enter (Esc cancels)".into(); },
-                    KeyCode::Char('b') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportBa2; app.input = Some(String::new()); app.notice = "Enter path to a .ba2 archive, then Enter (Esc cancels)".into(); },
-                    KeyCode::Char('v') if app.page == Feature::Mods => { if let Err(e) = app.open_selected_ba2() { app.notice = format!("Could not open BA2: {e:#}"); } },
-                    KeyCode::Char('p') if app.page == Feature::Mods => { if let Err(e) = app.pack_selected_mod() { app.notice = format!("BA2 build failed: {e:#}"); } },
-                    KeyCode::Char('L') if app.page == Feature::Mods && !app.state.mods.is_empty() => { if let Err(e) = app.toggle_selected_archive_list() { app.notice = format!("Could not switch archive list: {e:#}"); } },
+                    KeyCode::Char('i') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportFolder; app.input = Some(String::new()); app.notice = tr!("Enter path to a mod folder, then Enter (Esc cancels)").into(); },
+                    KeyCode::Char('a') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportArchive; app.input = Some(String::new()); app.notice = tr!("Enter path to a .zip, .7z, or .rar mod archive, then Enter (Esc cancels)").into(); },
+                    KeyCode::Char('b') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportBa2; app.input = Some(String::new()); app.notice = tr!("Enter path to a .ba2 archive, then Enter (Esc cancels)").into(); },
+                    KeyCode::Char('v') if app.page == Feature::Mods => { if let Err(e) = app.open_selected_ba2() { app.notice = tr!("Could not open BA2: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('p') if app.page == Feature::Mods => { if let Err(e) = app.pack_selected_mod() { app.notice = tr!("BA2 build failed: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('L') if app.page == Feature::Mods && !app.state.mods.is_empty() => { if let Err(e) = app.toggle_selected_archive_list() { app.notice = tr!("Could not switch archive list: {e}", e = format!("{e:#}")); } },
                     KeyCode::Char('n') if app.page == Feature::Mods && !app.state.mods.is_empty() => {
                         let entry = &app.state.mods[app.selected.min(app.state.mods.len() - 1)];
                         let current = bundles::bundle_of(&app.state, &entry.name).map(|bundle| bundle.name.clone());
-                        app.notice = match &current { Some(bundle) => format!("{} is in the bundle {bundle}. Clear the name and press Enter to take it out, Esc cancels", entry.name), None => format!("Bundle to put {} in (a new name creates it), then Enter. Esc cancels", entry.name) };
+                        app.notice = match &current { Some(bundle) => tr!("{name} is in the bundle {bundle}. Clear the name and press Enter to take it out, Esc cancels", bundle, name = entry.name), None => tr!("Bundle to put {name} in (a new name creates it), then Enter. Esc cancels", name = entry.name) };
                         app.input_mode = InputMode::BundleName; app.input = Some(current.unwrap_or_default());
                     },
-                    KeyCode::Char('w') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let result = app.toggle_replace_game_files(); report(app, "Could not change it", result); },
-                    KeyCode::Char('X') if app.page == Feature::Mods => { app.input_mode = InputMode::ExportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Where to save the mod list (JSON), then Enter (Esc cancels)".into(); },
-                    KeyCode::Char('O') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Mod list to apply: sets enabled mods, load order and groups, and disables mods it does not list. Enter applies, Esc cancels".into(); },
-                    KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = "Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels".into(); },
-                    KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = "Enter group name (blank removes group), then Enter".into(); },
-                    KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = format!("Deployment mode: {} (applies next time you deploy)", if app.state.virtual_mode { "virtual symlinks" } else { "copy files" }); },
-                    KeyCode::Char('p') if app.page == Feature::Archives => { let result = app.preview_selected_ba2_entry(); report(app, "Preview failed", result); },
+                    KeyCode::Char('w') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let result = app.toggle_replace_game_files(); report(app, tr!("Could not change it"), result); },
+                    KeyCode::Char('X') if app.page == Feature::Mods => { app.input_mode = InputMode::ExportList; app.input = Some(default_list_path().display().to_string()); app.notice = tr!("Where to save the mod list (JSON), then Enter (Esc cancels)").into(); },
+                    KeyCode::Char('O') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportList; app.input = Some(default_list_path().display().to_string()); app.notice = tr!("Mod list to apply: sets enabled mods, load order and groups, and disables mods it does not list. Enter applies, Esc cancels").into(); },
+                    KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = tr!("Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels").into(); },
+                    KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = tr!("Enter group name (blank removes group), then Enter").into(); },
+                    KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = if app.state.virtual_mode { tr!("Deployment mode: virtual symlinks (applies next time you deploy)") } else { tr!("Deployment mode: copy files (applies next time you deploy)") }.to_string(); },
+                    KeyCode::Char('p') if app.page == Feature::Archives => { let result = app.preview_selected_ba2_entry(); report(app, tr!("Preview failed"), result); },
                     KeyCode::Char('s') if app.page == Feature::Archives => app.stop_audio(),
                     KeyCode::Char(' ') if app.page == Feature::Archives && app.ba2_anim.is_some() => app.toggle_animation_pause(),
                     KeyCode::Char(c @ ('H' | 'L' | 'J' | 'K' | '+' | '=' | '-' | 'z')) if app.page == Feature::Archives && app.preview_camera().is_some() => { if let Some(camera) = app.preview_camera() { *camera = match c { 'H' => camera.turned(-15.0, 0.0), 'L' => camera.turned(15.0, 0.0), 'J' => camera.turned(0.0, -10.0), 'K' => camera.turned(0.0, 10.0), '+' | '=' => camera.zoomed(1.25), '-' => camera.zoomed(0.8), _ => mesh::Camera::default() }; } },
-                    KeyCode::Char('a') if app.page == Feature::Archives && app.ba2_preview.is_some() => { app.preview_view = app.preview_view.toggled(); app.notice = format!("Showing the texture's {}", app.preview_view.label()); },
-                    KeyCode::Char('e') if app.page == Feature::Archives => { if let Err(e) = edit_ba2_entry_external(app, &mut terminal) { app.notice = format!("BA2 edit failed: {e:#}"); } },
-                    KeyCode::Char('x') if app.page == Feature::Archives => { if let Err(e) = app.extract_open_ba2() { app.notice = format!("BA2 extraction failed: {e:#}"); } },
-                    KeyCode::Char('r') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let index = app.selected.min(app.state.mods.len()-1); app.pending_remove = Some(index); app.notice = format!("Remove {} to recoverable Trash? Press y to confirm or n to cancel", app.state.mods[index].name); },
-                    KeyCode::Char(' ') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let i = app.selected.min(app.state.mods.len()-1); app.state.mods[i].enabled = !app.state.mods[i].enabled; app.state.deployment_pending = true; app.save()?; app.notice = "Mod selection saved; press d once to apply deployment changes".into(); },
+                    KeyCode::Char('a') if app.page == Feature::Archives && app.ba2_preview.is_some() => { app.preview_view = app.preview_view.toggled(); app.notice = if app.preview_view == preview::View::Alpha { tr!("Showing the texture's alpha channel") } else { tr!("Showing the texture's colors") }.to_string(); },
+                    KeyCode::Char('e') if app.page == Feature::Archives => { if let Err(e) = edit_ba2_entry_external(app, &mut terminal) { app.notice = tr!("BA2 edit failed: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('x') if app.page == Feature::Archives => { if let Err(e) = app.extract_open_ba2() { app.notice = tr!("BA2 extraction failed: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('r') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let index = app.selected.min(app.state.mods.len()-1); app.pending_remove = Some(index); app.notice = tr!("Remove {name} to recoverable Trash? Press y to confirm or n to cancel", name = app.state.mods[index].name); },
+                    KeyCode::Char(' ') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let i = app.selected.min(app.state.mods.len()-1); app.state.mods[i].enabled = !app.state.mods[i].enabled; app.state.deployment_pending = true; app.save()?; app.notice = tr!("Mod selection saved; press d once to apply deployment changes").into(); },
                     KeyCode::Char(c) if app.page == Feature::Mods && order_action_for_key(c).is_some() => { if let Some(action) = order_action_for_key(c) { let result = app.order_mod(action); report(app, "Reorder", result); } },
-                    KeyCode::Char('d') if app.page == Feature::Mods => { if let Err(e) = app.deploy() { app.notice = format!("Deploy failed: {e:#}"); } },
-                    KeyCode::Char('u') if app.page == Feature::Mods => { if let Err(e) = app.undeploy() { app.notice = format!("Undeploy failed: {e:#}"); } },
-                    KeyCode::Char('c') if app.page == Feature::IniEditor => { if let Err(e) = app.open_ini("Fallout76Custom.ini") { app.notice = format!("Could not open Custom.ini: {e:#}"); } },
-                    KeyCode::Char('p') if app.page == Feature::IniEditor => { if let Err(e) = app.open_ini("Fallout76Prefs.ini") { app.notice = format!("Could not open Prefs.ini: {e:#}"); } },
-                    KeyCode::Char('e') if app.page == Feature::IniEditor => { app.input_mode = InputMode::EditIni; app.input = Some(String::new()); app.notice = "Enter Section|Key|Value, then Enter (Esc cancels)".into(); },
-                    KeyCode::Char('f') if app.page == Feature::IniEditor => { if let Err(e) = edit_ini_external(app, &mut terminal) { app.notice = format!("Full-file edit failed: {e:#}"); } },
-                    KeyCode::Char('b') if app.page == Feature::IniEditor => { if let Err(e) = app.load_backups() { app.notice = format!("Could not list backups: {e:#}"); } },
-                    KeyCode::Char('r') if app.page == Feature::Backups && !app.backups.is_empty() => { let backup = app.backups[app.backup_selected.min(app.backups.len()-1)].clone(); app.pending_restore = Some(backup.clone()); app.notice = format!("Restore {}? Current contents will be backed up. Press y to confirm or n to cancel", backup.label); },
-                    KeyCode::Char('c') if app.page == Feature::Groups => { app.input_mode = InputMode::CreateGroup; app.input = Some(String::new()); app.notice = "Enter a new mod group name, then Enter".into(); },
-                    KeyCode::Char('e') if app.page == Feature::Groups && !app.state.groups.is_empty() => { app.input_mode = InputMode::RenameGroup; app.input = Some(app.state.groups[app.selected.min(app.state.groups.len()-1)].clone()); app.notice = "Edit group name, then Enter".into(); },
-                    KeyCode::Char('r') if app.page == Feature::Groups && !app.state.groups.is_empty() => { if let Err(e) = app.delete_selected_group() { app.notice = format!("Could not delete group: {e:#}"); } },
-                    KeyCode::Char(' ') if app.page == Feature::Groups => { if let Err(e) = app.toggle_selected_group() { app.notice = format!("Could not toggle group: {e:#}"); } },
+                    KeyCode::Char('d') if app.page == Feature::Mods => { if let Err(e) = app.deploy() { app.notice = tr!("Deploy failed: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('u') if app.page == Feature::Mods => { if let Err(e) = app.undeploy() { app.notice = tr!("Undeploy failed: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('c') if app.page == Feature::IniEditor => { if let Err(e) = app.open_ini("Fallout76Custom.ini") { app.notice = tr!("Could not open Custom.ini: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('p') if app.page == Feature::IniEditor => { if let Err(e) = app.open_ini("Fallout76Prefs.ini") { app.notice = tr!("Could not open Prefs.ini: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('e') if app.page == Feature::IniEditor => { app.input_mode = InputMode::EditIni; app.input = Some(String::new()); app.notice = tr!("Enter Section|Key|Value, then Enter (Esc cancels)").into(); },
+                    KeyCode::Char('f') if app.page == Feature::IniEditor => { if let Err(e) = edit_ini_external(app, &mut terminal) { app.notice = tr!("Full-file edit failed: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('b') if app.page == Feature::IniEditor => { if let Err(e) = app.load_backups() { app.notice = tr!("Could not list backups: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char('r') if app.page == Feature::Backups && !app.backups.is_empty() => { let backup = app.backups[app.backup_selected.min(app.backups.len()-1)].clone(); app.pending_restore = Some(backup.clone()); app.notice = tr!("Restore {backup}? Current contents will be backed up. Press y to confirm or n to cancel", backup = backup.label); },
+                    KeyCode::Char('c') if app.page == Feature::Groups => { app.input_mode = InputMode::CreateGroup; app.input = Some(String::new()); app.notice = tr!("Enter a new mod group name, then Enter").into(); },
+                    KeyCode::Char('e') if app.page == Feature::Groups && !app.state.groups.is_empty() => { app.input_mode = InputMode::RenameGroup; app.input = Some(app.state.groups[app.selected.min(app.state.groups.len()-1)].clone()); app.notice = tr!("Edit group name, then Enter").into(); },
+                    KeyCode::Char('r') if app.page == Feature::Groups && !app.state.groups.is_empty() => { if let Err(e) = app.delete_selected_group() { app.notice = tr!("Could not delete group: {e}", e = format!("{e:#}")); } },
+                    KeyCode::Char(' ') if app.page == Feature::Groups => { if let Err(e) = app.toggle_selected_group() { app.notice = tr!("Could not toggle group: {e}", e = format!("{e:#}")); } },
                     KeyCode::Char(c) if app.page == Feature::Profiles && profile_kind_for_key(c).is_some() => { if let Some(kind) = profile_kind_for_key(c) { app.profile_key(kind); } },
                     _ => {}
                 }
@@ -1023,78 +1024,78 @@ fn draw(f: &mut Frame, app: &App) {
         [Span::styled(format!("[{}]{}", key_for_feature(feature), nav_text(feature)), style), Span::styled(" ", Style::default().bg(theme.panel))]
     }).collect::<Vec<_>>();
     let nav = Paragraph::new(Line::from(nav_spans)).style(Style::default().fg(theme.accent).bg(theme.panel))
-        .block(themed_block(theme).title("F76 Manager • Linux")); f.render_widget(nav, chunks[0]);
+        .block(themed_block(theme).title(tr!("F76 Manager • Linux"))); f.render_widget(nav, chunks[0]);
     match app.page {
         Feature::Dashboard => {
             let quick = stats::quick_stats(&app.state, &app.health);
             let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(quick.len() as u16 + 2), Constraint::Min(3)].as_ref()).split(chunks[1]);
             let cards = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Ratio(1, 3), Constraint::Ratio(2, 3)].as_ref()).split(sections[0]);
-            let game = app.state.game_dir.as_ref().map_or_else(|| "Not discovered".to_string(), |path| path.display().to_string());
+            let game = app.state.game_dir.as_ref().map_or_else(|| tr!("Not discovered").to_string(), |path| path.display().to_string());
             let data = app.data_dir().ok();
-            let game_state = if data.as_ref().is_some_and(|path| path.is_dir()) { "Ready" } else { "Needs attention" };
-            let branch = branches::active(&app.state).map(|branch| format!("{} • b switches to {}", branch.name(), branches::other(branch).name())).unwrap_or_else(|_| "not a Steam install".into());
-            f.render_widget(Paragraph::new(format!("{game_state} • {branch}\n{game}\nG deploys and launches")).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("GAME INSTALL")).wrap(Wrap { trim: true }), cards[0]);
+            let game_state = if data.as_ref().is_some_and(|path| path.is_dir()) { tr!("Ready") } else { tr!("Needs attention") };
+            let branch = branches::active(&app.state).map(|branch| tr!("{name} • b switches to {name2}", name = branch.name(), name2 = branches::other(branch).name())).unwrap_or_else(|_| tr!("not a Steam install").into());
+            f.render_widget(Paragraph::new(tr!("{game_state} • {branch}\n{game}\nG deploys and launches", game_state, branch, game)).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("GAME INSTALL"))).wrap(Wrap { trim: true }), cards[0]);
             let lines: Vec<Line> = quick.iter().map(|stat| {
                 let key = stat.goto.map(|feature| format!("[{}] ", key_for_feature(feature))).unwrap_or_else(|| "    ".into());
                 let value = Span::styled(stat.value.clone(), Style::default().fg(if stat.attention { theme.warn } else { theme.text }).add_modifier(Modifier::BOLD));
                 let detail = stat.detail.as_ref().map(|detail| Span::styled(format!("  {detail}"), Style::default().fg(theme.muted))).unwrap_or_default();
                 Line::from(vec![Span::styled(format!("{key}{:<11}", stat.label), Style::default().fg(theme.accent)), value, detail])
             }).collect();
-            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("QUICK STATS - press the key in brackets to open the page")), cards[1]);
+            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("QUICK STATS - press the key in brackets to open the page"))), cards[1]);
             let (errors, warnings) = health::counts(&app.health);
-            let items = if app.health.is_empty() { vec![ListItem::new("Health check has not run.")] }
+            let items = if app.health.is_empty() { vec![ListItem::new(tr!("Health check has not run."))] }
                 else { app.health.iter().map(|item| ListItem::new(format!("[{}] {} - {}", item.level.label(), item.title, item.detail)).style(Style::default().fg(health_color(theme, item.level)))).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("HEALTH CHECK - {errors} error(s) - {warnings} warning(s) - r refresh - Enter opens the page - j/k browse"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("HEALTH CHECK - {errors} error(s) - {warnings} warning(s) - r refresh - Enter opens the page - j/k browse", errors, warnings))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut health_state = ListState::default(); if !app.health.is_empty() { health_state.select(Some(app.health_selected.min(app.health.len()-1))); } f.render_stateful_widget(list, sections[1], &mut health_state);
         }
         Feature::Mods => {
             let mut mods = app.state.mods.iter().collect::<Vec<_>>(); mods.sort_by_key(|m| m.load_order);
-            let items: Vec<ListItem> = if mods.is_empty() { vec![ListItem::new(format!("No mods found. Put BA2 files in {} and press r to rescan.", app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()))] } else { mods.iter().enumerate().map(|(index, m)| {
+            let items: Vec<ListItem> = if mods.is_empty() { vec![ListItem::new(tr!("No mods found. Put BA2 files in {new} and press r to rescan.", new = app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()))] } else { mods.iter().enumerate().map(|(index, m)| {
                 let archive = if m.source.is_file() && m.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")) {
                     format!("  [{} • {}]", if m.archive_list == ArchiveList::Index { "Index" } else { "Archive2" }, ba2_alias_for(&app.state.mods, index).unwrap_or_else(|| "disabled".into()))
                 } else { String::new() };
-                let size = cached_mod_size(app, &m.source).map(library::format_size).unwrap_or_else(|| "size unavailable".into());
+                let size = cached_mod_size(app, &m.source).map(library::format_size).unwrap_or_else(|| tr!("size unavailable").into());
                 let bundle = bundles::bundle_of(&app.state, &m.name).map(|bundle| format!("  {{bundle: {}}}", bundle.name)).unwrap_or_default()
-                    + if app.state.may_replace_game_files(&m.name) { "  !replaces game files" } else { "" };
+                    + if app.state.may_replace_game_files(&m.name) { tr!("  !replaces game files") } else { "" };
                 ListItem::new(format!("{:>3}  {}  {}  [{size}]{}{archive}{bundle}", m.load_order, if m.enabled { "[x]" } else { "[ ]" }, m.name, m.group.as_ref().map(|group| format!("  <{group}>")).unwrap_or_default()))
             }).collect() };
             let mode = if app.state.virtual_mode { "symlink" } else { "copy" };
             let index_chars = index_file_list_line_chars_for_prefix(app.state.prefix.as_deref());
-            let pending = if app.state.deployment_pending { " • APPLY PENDING (d)" } else { "" };
+            let pending = if app.state.deployment_pending { tr!(" • APPLY PENDING (d)") } else { "" };
             let order = order_help();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars"))
-                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • n bundle • w may replace game files • X/O export/import list • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars", pending, mode, index_chars))
+                .title_bottom(tr!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • n bundle • w may replace game files • X/O export/import list • g group • L BA2 list • S sizes • R rescan", order))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::Profiles => {
             let items = app.state.profiles.iter().map(|p| ListItem::new(profiles::describe(p))).collect::<Vec<_>>();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Profiles - {}", ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - ")))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Profiles - {actions}", actions = ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - ")))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut state = ListState::default(); if !app.state.profiles.is_empty() { state.select(Some(app.selected.min(app.state.profiles.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::IniEditor => {
-            let title = app.ini_path.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_else(|| "Choose an INI file".into());
-            let text = if app.ini_path.is_some() { app.ini_content.clone() } else { "Press c to open Fallout76Custom.ini or p to open Fallout76Prefs.ini. Use e for a key edit, f for a full-file editor, b for backup management, or 8 for tweak presets.".into() };
-            f.render_widget(Paragraph::new(text).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Configuration • {title} • c Custom • p Prefs • e key • f full file • b backups • 8 tweaks"))).wrap(Wrap { trim: false }), chunks[1]);
+            let title = app.ini_path.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_else(|| tr!("Choose an INI file").into());
+            let text = if app.ini_path.is_some() { app.ini_content.clone() } else { tr!("Press c to open Fallout76Custom.ini or p to open Fallout76Prefs.ini. Use e for a key edit, f for a full-file editor, b for backup management, or 8 for tweak presets.").into() };
+            f.render_widget(Paragraph::new(text).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Configuration • {title} • c Custom • p Prefs • e key • f full file • b backups • 8 tweaks", title))).wrap(Wrap { trim: false }), chunks[1]);
         }
         Feature::Archives => {
-            let title = app.ba2_path.as_ref().map(|p| format!("{} • {}", p.display(), app.ba2_type)).unwrap_or_else(|| "No archive open".into());
-            let playing = app.playing.as_ref().map(|name| format!(" • ♪ {name} (s stops)")).unwrap_or_default();
+            let title = app.ba2_path.as_ref().map(|p| format!("{} • {}", p.display(), app.ba2_type)).unwrap_or_else(|| tr!("No archive open").into());
+            let playing = app.playing.as_ref().map(|name| tr!(" • ♪ {name} (s stops)", name)).unwrap_or_default();
             let items = app.ba2_entries.iter().map(|entry| ListItem::new(entry.clone())).collect::<Vec<_>>();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("BA2 contents • {title} • p preview/play • e edit text • x extract as loose mod{playing}"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("BA2 contents • {title} • p preview/play • e edit text • x extract as loose mod{playing}", title, playing))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let halves = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(45), Constraint::Percentage(55)]).split(chunks[1]);
             let area = if let Some(image) = &app.ba2_preview {
                 let block = themed_block(theme).title(format!("{} • {} • a {}", image.description, app.preview_view.label(), app.preview_view.toggled().label()));
                 paint_image(f, app, theme, image, app.preview_view, block.inner(halves[1])); f.render_widget(block, halves[1]);
                 halves[0]
             } else if let Some((mesh, camera)) = &app.ba2_mesh {
-                let block = themed_block(theme).title(format!("{} • H/L turn • J/K tilt • +/- zoom • z reset", mesh.description));
+                let block = themed_block(theme).title(tr!("{description} • H/L turn • J/K tilt • +/- zoom • z reset", description = mesh.description));
                 let inner = block.inner(halves[1]);
                 paint_image(f, app, theme, &mesh.render(*camera, u32::from(inner.width), u32::from(inner.height) * 2), preview::View::Color, inner); f.render_widget(block, halves[1]);
                 halves[0]
             } else if let Some((animation, camera, started, paused)) = &app.ba2_anim {
                 let seconds = paused.unwrap_or_else(|| started.elapsed().as_secs_f32());
                 let frame = animation.frame_at(seconds);
-                let block = themed_block(theme).title(format!("{} • frame {}/{} • Space {} • H/L J/K +/- z view", animation.description, frame + 1, animation.frame_count(), if paused.is_some() { "plays" } else { "pauses" }));
+                let block = themed_block(theme).title(if paused.is_some() { tr!("{description} • frame {frame}/{frame_count} • Space plays • H/L J/K +/- z view", description = animation.description, frame = frame + 1, frame_count = animation.frame_count()) } else { tr!("{description} • frame {frame}/{frame_count} • Space pauses • H/L J/K +/- z view", description = animation.description, frame = frame + 1, frame_count = animation.frame_count()) });
                 let inner = block.inner(halves[1]);
                 paint_image(f, app, theme, &animation.render(frame, *camera, u32::from(inner.width), u32::from(inner.height) * 2), preview::View::Color, inner); f.render_widget(block, halves[1]);
                 halves[0]
@@ -1104,80 +1105,80 @@ fn draw(f: &mut Frame, app: &App) {
         Feature::Conflicts => {
             let visible = app.conflicts.visible();
             let items = if visible.is_empty() {
-                vec![ListItem::new(if app.conflicts.all.is_empty() { "No overlapping paths found among enabled mods." } else { "Nothing in this view. Press v to switch." })]
+                vec![ListItem::new(if app.conflicts.all.is_empty() { tr!("No overlapping paths found among enabled mods.") } else { tr!("Nothing in this view. Press v to switch.") })]
             } else {
                 visible.iter().enumerate().map(|(row, conflict)| {
-                    let mut text = format!("[{}] {}\nMods: {}\n{}", conflict.status.label(), conflict.path, conflict.mods.join(" → "), conflict.resolution);
+                    let mut text = tr!("[{status}] {path}\nMods: {mods}\n{resolution}", status = conflict.status.label(), path = conflict.path, mods = conflict.mods.join(" → "), resolution = conflict.resolution);
                     if row == app.conflicts.selected {
                         let candidates = app.conflicts.candidates();
-                        if candidates.is_empty() { text.push_str("\nNothing to resolve here"); }
-                        else { text.push_str(&format!("\nMake winner: {}   (h/l choose, w apply)", candidates.iter().enumerate().map(|(i, name)| if i == app.conflicts.candidate { format!("[{name}]") } else { name.clone() }).collect::<Vec<_>>().join(" ")) ); }
+                        if candidates.is_empty() { text.push_str(tr!("\nNothing to resolve here")); }
+                        else { text.push_str(&tr!("\nMake winner: {choices}   (h/l choose, w apply)", choices = candidates.iter().enumerate().map(|(i, name)| if i == app.conflicts.candidate { format!("[{name}]") } else { name.clone() }).collect::<Vec<_>>().join(" ")) ); }
                     }
                     ListItem::new(text)
                 }).collect::<Vec<_>>()
             };
             let (real, harmless) = app.conflicts.counts();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Conflicts • {} • {real} differ, {harmless} identical", app.conflicts.tab.label())).title_bottom("j/k select • h/l pick a mod • w make it the winner • v switch view • 6 rescan")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Conflicts • {tab} • {real} differ, {harmless} identical", real, harmless, tab = app.conflicts.tab.label())).title_bottom(tr!("j/k select • h/l pick a mod • w make it the winner • v switch view • 6 rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut list_state = ListState::default(); if !visible.is_empty() { list_state.select(Some(app.conflicts.selected.min(visible.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Backups => {
-            let items = if app.backups.is_empty() { vec![ListItem::new("No backups found.")] }
+            let items = if app.backups.is_empty() { vec![ListItem::new(tr!("No backups found."))] }
                 else { app.backups.iter().map(|backup| ListItem::new(format!("{}  {}", match backup.kind { BackupKind::Ini => "INI", BackupKind::Deployment => "DEPLOY" }, backup.label))).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Backups • INI + deploy/undeploy • j/k select • r restore (y confirm) • 7 refresh")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Backups • INI + deploy/undeploy • j/k select • r restore (y confirm) • 7 refresh"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut list_state = ListState::default(); if !app.backups.is_empty() { list_state.select(Some(app.backup_selected.min(app.backups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Tweaks => draw_tweaks(f, app, theme, chunks[1]),
         Feature::Groups => {
-            let items = if app.state.groups.is_empty() { vec![ListItem::new("No groups yet. Press c to create one.")] }
+            let items = if app.state.groups.is_empty() { vec![ListItem::new(tr!("No groups yet. Press c to create one."))] }
                 else { app.state.groups.iter().map(|group| {
                     let members = app.state.mods.iter().filter(|entry| entry.group.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(group))).collect::<Vec<_>>();
                     let enabled = members.iter().filter(|entry| entry.enabled).count();
-                    ListItem::new(format!("{group}  •  {enabled}/{} enabled", members.len()))
+                    ListItem::new(tr!("{group}  •  {enabled}/{members} enabled", group, enabled, members = members.len()))
                 }).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Mod Groups • c create • e rename • Space toggle members • r delete group • g assign on Mods page")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Mod Groups • c create • e rename • Space toggle members • r delete group • g assign on Mods page"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut list_state = ListState::default(); if !app.state.groups.is_empty() { list_state.select(Some(app.selected.min(app.state.groups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Pipboy => draw_pipboy(f, app, theme, chunks[1]),
         Feature::Themes => draw_themes(f, app, theme, chunks[1]),
         Feature::Bundles => {
             let parts = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(45), Constraint::Percentage(55)].as_ref()).split(chunks[1]);
-            let items = if app.state.bundles.is_empty() { vec![ListItem::new("No bundles yet. On the Mods page, select a loose-file mod and press n to put it in a new bundle.")] }
+            let items = if app.state.bundles.is_empty() { vec![ListItem::new(tr!("No bundles yet. On the Mods page, select a loose-file mod and press n to put it in a new bundle."))] }
                 else { app.state.bundles.iter().map(|bundle| ListItem::new(bundle.describe()).style(Style::default().fg(if bundle.is_built() && !bundle.stale { theme.text } else { theme.warn }))).collect() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Bundles • j/k select • p build • f add files • D dissolve • n on Mods adds a mod")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Bundles • j/k select • p build • f add files • D dissolve • n on Mods adds a mod"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
             let mut list_state = ListState::default(); if !app.state.bundles.is_empty() { list_state.select(Some(app.selected.min(app.state.bundles.len() - 1))); } f.render_stateful_widget(list, parts[0], &mut list_state);
             let mut lines: Vec<Line> = Vec::new();
             if let Some(bundle) = app.selected_bundle() {
-                lines.push(Line::styled("Members (packed in load order; a later one wins a shared file):", Style::default().fg(theme.accent)));
+                lines.push(Line::styled(tr!("Members (packed in load order; a later one wins a shared file):"), Style::default().fg(theme.accent)));
                 for member in &bundle.members {
-                    let status = app.state.mods.iter().find(|entry| entry.name.eq_ignore_ascii_case(member)).map_or("missing from the library", |entry| if entry.enabled { "enabled" } else { "disabled" });
+                    let status = app.state.mods.iter().find(|entry| entry.name.eq_ignore_ascii_case(member)).map_or(tr!("missing from the library"), |entry| if entry.enabled { "enabled" } else { "disabled" });
                     lines.push(Line::raw(format!("  {member}  ({status})")));
                 }
-                lines.push(Line::styled("Archives:", Style::default().fg(theme.accent)));
-                if bundle.archives.is_empty() { lines.push(Line::raw("  not built yet; press p")); }
+                lines.push(Line::styled(tr!("Archives:"), Style::default().fg(theme.accent)));
+                if bundle.archives.is_empty() { lines.push(Line::raw(tr!("  not built yet; press p"))); }
                 for archive in &bundle.archives { lines.push(Line::raw(format!("  {archive}"))); }
                 for problem in bundles::problems(&app.state).into_iter().filter(|problem| problem.contains(&bundle.name)) { lines.push(Line::styled(problem, Style::default().fg(theme.warn))); }
             }
-            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("SELECTED BUNDLE")).wrap(Wrap { trim: false }), parts[1]);
+            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("SELECTED BUNDLE"))).wrap(Wrap { trim: false }), parts[1]);
         }
         Feature::Settings => {
             let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(4), Constraint::Length(8)].as_ref()).split(chunks[1]);
             let items: Vec<ListItem> = app.settings.iter().map(|(setting, value)| {
-                let action = if setting.takes_path() { "Enter to change" } else if setting.needs_confirmation() { "Enter, then y" } else { "Enter" };
+                let action = if setting.takes_path() { tr!("Enter to change") } else if setting.needs_confirmation() { tr!("Enter, then y") } else { "Enter" };
                 ListItem::new(Line::from(vec![Span::styled(format!("{:<31}", setting.label()), Style::default().fg(theme.accent)), Span::styled(value.clone(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)), Span::styled(format!("   {action}"), Style::default().fg(theme.muted))]))
             }).collect();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Settings • j/k select • Enter change • {}", Setting::ALL[app.selected.min(Setting::ALL.len() - 1)].hint()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Settings • j/k select • Enter change • {hint}", hint = Setting::ALL[app.selected.min(Setting::ALL.len() - 1)].hint()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
             let mut list_state = ListState::default(); list_state.select(Some(app.selected.min(Setting::ALL.len() - 1))); f.render_stateful_widget(list, parts[0], &mut list_state);
             let lines: Vec<Line> = settings::locations(&app.state_file).into_iter().map(|(label, path)| Line::from(vec![Span::styled(format!("{label:<14}"), Style::default().fg(theme.accent)), Span::raw(path.display().to_string())])).collect();
-            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("WHERE THE MANAGER KEEPS ITS FILES")), parts[1]);
+            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("WHERE THE MANAGER KEEPS ITS FILES"))), parts[1]);
         }
         Feature::Activity => {
-            let items = if app.activity.is_empty() { vec![ListItem::new("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here.")] }
+            let items = if app.activity.is_empty() { vec![ListItem::new(tr!("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here."))] }
                 else { app.activity.iter().map(|entry| ListItem::new(entry.line()).style(Style::default().fg(if entry.ok { theme.text } else { theme.error }))).collect() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Activity • newest first • j/k move • r refresh")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Activity • newest first • j/k move • r refresh"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::BundleName => format!(" Bundle name (blank: take it out): {s}_ "), InputMode::BundleFiles => format!(" File or folder[|folder inside the bundle]: {s}_ "), InputMode::SettingPath => format!(" {} (blank: {}): {s}_ ", app.editing_setting.map_or("Path", |setting| setting.label()), if app.editing_setting == Some(Setting::SevenZip) { "find on PATH" } else { "keep" }), InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::ExportList => format!(" Export mod list to: {s}_ "), InputMode::ImportList => format!(" Import mod list from: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| tr!(" {notice}   •   q quit   ? help ", notice = app.notice));
     f.render_widget(Paragraph::new(footer).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme)), chunks[2]);
 }
 /// Color for a health finding. No wildcard arm: a new [`health::Level`] must be given a color here.
@@ -1210,7 +1211,7 @@ fn order_key_for(action: OrderAction) -> char {
 }
 fn order_action_for_key(key: char) -> Option<OrderAction> { OrderAction::ALL.into_iter().find(|action| order_key_for(*action) == key) }
 fn order_short_label(action: OrderAction) -> &'static str {
-    match action { OrderAction::Up => "up", OrderAction::Down => "down", OrderAction::ToTop => "top", OrderAction::ToBottom => "bottom", OrderAction::EnabledToTop => "enabled first" }
+    match action { OrderAction::Up => "up", OrderAction::Down => "down", OrderAction::ToTop => tr!("top"), OrderAction::ToBottom => tr!("bottom"), OrderAction::EnabledToTop => tr!("enabled first") }
 }
 fn order_help() -> String { OrderAction::ALL.iter().map(|action| format!("{} {}", order_key_for(*action), order_short_label(*action))).collect::<Vec<_>>().join(" • ") }
 
@@ -1225,7 +1226,7 @@ fn report(app: &mut App, what: &str, result: Result<()>) { if let Err(error) = r
 fn plain(theme: UiTheme) -> Style { Style::default().fg(theme.text).bg(theme.panel) }
 fn selected_style(theme: UiTheme) -> Style { Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD) }
 fn needs_prefix(f: &mut Frame, theme: UiTheme, area: Rect, title: &str, what: &str) {
-    f.render_widget(Paragraph::new(format!("Set the Proton/Wine prefix first: start with --prefix PATH, or let the Dashboard find one. {what}")).style(plain(theme)).block(themed_block(theme).title(title.to_string())).wrap(Wrap { trim: true }), area);
+    f.render_widget(Paragraph::new(tr!("Set the Proton/Wine prefix first: start with --prefix PATH, or let the Dashboard find one. {what}", what)).style(plain(theme)).block(themed_block(theme).title(title.to_string())).wrap(Wrap { trim: true }), area);
 }
 
 /// An image drawn with half blocks into `inner`: each cell shows two pixels, the upper one as `▀` and the lower one as its background.
@@ -1240,14 +1241,14 @@ fn paint_image(f: &mut Frame, app: &App, theme: UiTheme, image: &preview::Image,
     f.render_widget(Paragraph::new(lines).style(Style::default().bg(theme.panel)), inner);
 }
 fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
-    let Some(session) = app.tweaks.as_ref() else { needs_prefix(f, theme, area, "Tweaks", "Tweaks edit its Fallout76Custom.ini and Fallout76Prefs.ini."); return; };
+    let Some(session) = app.tweaks.as_ref() else { needs_prefix(f, theme, area, "Tweaks", tr!("Tweaks edit its Fallout76Custom.ini and Fallout76Prefs.ini.")); return; };
     let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(5), Constraint::Min(5)].as_ref()).split(area);
-    let mut categories = vec![Span::styled(" Category: ", Style::default().fg(theme.muted).bg(theme.panel))];
+    let mut categories = vec![Span::styled(tr!(" Category: "), Style::default().fg(theme.muted).bg(theme.panel))];
     for each in Category::ALL { categories.push(Span::styled(format!(" {} ", each.name()), if each == app.tweak_category { selected_style(theme) } else { plain(theme) })); }
-    let presets = tweaks::PRESETS.iter().enumerate().map(|(index, preset)| format!("F{} {}{}", index + 1, preset.display_name(), if session.active_preset() == Some(preset.id) { " (staged)" } else { "" })).collect::<Vec<_>>().join("   ");
-    let unsaved = if session.is_dirty() { format!("{} unsaved change(s)", session.pending_count()) } else { "no unsaved changes".to_string() };
-    let header = Paragraph::new(vec![Line::from(categories), Line::from(Span::styled(format!(" Presets: {presets}   p next"), plain(theme))), Line::from(Span::styled(format!(" {unsaved}   s save with backup   d discard/reload   c next category"), Style::default().fg(if session.is_dirty() { theme.warn } else { theme.muted }).bg(theme.panel)))])
-        .style(plain(theme)).block(themed_block(theme).title("Tweaks - performance, graphics and network options"));
+    let presets = tweaks::PRESETS.iter().enumerate().map(|(index, preset)| format!("F{} {}{}", index + 1, preset.display_name(), if session.active_preset() == Some(preset.id) { tr!(" (staged)") } else { "" })).collect::<Vec<_>>().join("   ");
+    let unsaved = if session.is_dirty() { tr!("{pending_count} unsaved change(s)", pending_count = session.pending_count()) } else { tr!("no unsaved changes").to_string() };
+    let header = Paragraph::new(vec![Line::from(categories), Line::from(Span::styled(tr!(" Presets: {presets}   p next", presets), plain(theme))), Line::from(Span::styled(tr!(" {unsaved}   s save with backup   d discard/reload   c next category", unsaved), Style::default().fg(if session.is_dirty() { theme.warn } else { theme.muted }).bg(theme.panel)))])
+        .style(plain(theme)).block(themed_block(theme).title(tr!("Tweaks - performance, graphics and network options")));
     f.render_widget(header, parts[0]);
     let columns = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(58), Constraint::Percentage(42)].as_ref()).split(parts[1]);
     let tweaks_here = app.tweak_items();
@@ -1255,28 +1256,28 @@ fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         let value = session.value(tweak.id);
         ListItem::new(format!("{} {:<30} {}", if session.is_pending(tweak.id) { "*" } else { " " }, tweak.name(), tweak.display(&value)))
     }).collect::<Vec<_>>();
-    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title("j/k select - h/l or Space change - H/L big step")).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title(tr!("j/k select - h/l or Space change - H/L big step"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
     let mut state = ListState::default(); if !tweaks_here.is_empty() { state.select(Some(app.selected.min(tweaks_here.len() - 1))); }
     f.render_stateful_widget(list, columns[0], &mut state);
     let mut lines = Vec::new();
     if let Some(tweak) = tweaks_here.get(app.selected.min(tweaks_here.len().saturating_sub(1))) {
         lines.push(Line::from(Span::styled(tweak.name(), Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
         lines.push(Line::from(tweak.about()));
-        if let Some(warning) = tweak.caution() { lines.push(Line::from(Span::styled(format!("Warning: {warning}"), Style::default().fg(theme.warn).bg(theme.panel)))); }
+        if let Some(warning) = tweak.caution() { lines.push(Line::from(Span::styled(tr!("Warning: {warning}", warning), Style::default().fg(theme.warn).bg(theme.panel)))); }
         lines.push(Line::from(""));
-        lines.push(Line::from(match session.current(tweak.id) { Some(value) => format!("In the INI now: {}", tweak.display(value)), None => "Not set in the INI, so the game default applies".to_string() }));
-        if session.is_pending(tweak.id) { lines.push(Line::from(Span::styled(format!("Staged: {}", tweak.display(&session.value(tweak.id))), Style::default().fg(theme.warn).bg(theme.panel)))); }
-        if tweak.category == Category::Mods { lines.push(Line::from("")); lines.push(Line::from("i registers enabled Index BA2 aliases, a registers Archive2 aliases (keeps what is already listed).")); }
+        lines.push(Line::from(match session.current(tweak.id) { Some(value) => tr!("In the INI now: {value}", value = tweak.display(value)), None => tr!("Not set in the INI, so the game default applies").to_string() }));
+        if session.is_pending(tweak.id) { lines.push(Line::from(Span::styled(tr!("Staged: {id}", id = tweak.display(&session.value(tweak.id))), Style::default().fg(theme.warn).bg(theme.panel)))); }
+        if tweak.category == Category::Mods { lines.push(Line::from("")); lines.push(Line::from(tr!("i registers enabled Index BA2 aliases, a registers Archive2 aliases (keeps what is already listed)."))); }
     }
-    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title("Details")).wrap(Wrap { trim: true }), columns[1]);
+    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title(tr!("Details"))).wrap(Wrap { trim: true }), columns[1]);
 }
 
 fn draw_pipboy(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
-    let Some(session) = app.pipboy.as_ref() else { needs_prefix(f, theme, area, "Pip-Boy colors", "Colors are saved in its Fallout76Custom.ini and Fallout76Prefs.ini."); return; };
+    let Some(session) = app.pipboy.as_ref() else { needs_prefix(f, theme, area, tr!("Pip-Boy colors"), tr!("Colors are saved in its Fallout76Custom.ini and Fallout76Prefs.ini.")); return; };
     let columns = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(55), Constraint::Percentage(45)].as_ref()).split(area);
     let target = app.pipboy_target;
     let color = session.color(target);
-    let mut tabs = vec![Span::styled(" Screen: ", Style::default().fg(theme.muted).bg(theme.panel))];
+    let mut tabs = vec![Span::styled(tr!(" Screen: "), Style::default().fg(theme.muted).bg(theme.panel))];
     for each in Target::ALL { tabs.push(Span::styled(format!(" {}{} ", each.name(), if session.is_pending(each) { " *" } else { "" }), if each == target { selected_style(theme) } else { plain(theme) })); }
     let mut lines = vec![Line::from(tabs), Line::from("")];
     for channel in Channel::ALL {
@@ -1292,13 +1293,13 @@ fn draw_pipboy(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         ]));
     }
     lines.push(Line::from(""));
-    lines.push(Line::from(format!("  Hex {}   RGB({}, {}, {})", color.to_hex(), color.r, color.g, color.b)));
-    lines.push(Line::from(format!("  Sync all screens: {}   (y)", if session.sync_all { "on" } else { "off" })));
-    lines.push(Line::from(format!("  Presets (p): {}", pipboy::PRESETS.iter().map(|(name, _)| pipboy::preset_name(name)).collect::<Vec<_>>().join(", "))));
+    lines.push(Line::from(tr!("  Hex {color}   RGB({r}, {g}, {b})", color = color.to_hex(), r = color.r, g = color.g, b = color.b)));
+    lines.push(Line::from(if session.sync_all { tr!("  Sync all screens: on   (y)") } else { tr!("  Sync all screens: off   (y)") }));
+    lines.push(Line::from(tr!("  Presets (p): {presets}", presets = pipboy::PRESETS.iter().map(|(name, _)| pipboy::preset_name(name)).collect::<Vec<_>>().join(", "))));
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(if session.pending_count() > 0 { format!("  {} unsaved color(s): s saves with backup, d discards", session.pending_count()) } else { "  No unsaved changes".to_string() }, Style::default().fg(if session.pending_count() > 0 { theme.warn } else { theme.muted }).bg(theme.panel))));
-    lines.push(Line::from(Span::styled("  Saved to both INI files, because Custom.ini overrides Prefs.ini. Restart the game to see it.", Style::default().fg(theme.muted).bg(theme.panel))));
-    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title("Pip-Boy colors - j/k channel - h/l +-1 - H/L +-10 - [ ] screen - x hex")).wrap(Wrap { trim: false }), columns[0]);
+    lines.push(Line::from(Span::styled(if session.pending_count() > 0 { tr!("  {pending_count} unsaved color(s): s saves with backup, d discards", pending_count = session.pending_count()) } else { tr!("  No unsaved changes").to_string() }, Style::default().fg(if session.pending_count() > 0 { theme.warn } else { theme.muted }).bg(theme.panel))));
+    lines.push(Line::from(Span::styled(tr!("  Saved to both INI files, because Custom.ini overrides Prefs.ini. Restart the game to see it."), Style::default().fg(theme.muted).bg(theme.panel))));
+    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title(tr!("Pip-Boy colors - j/k channel - h/l +-1 - H/L +-10 - [ ] screen - x hex"))).wrap(Wrap { trim: false }), columns[0]);
     let screen = Style::default().fg(rgb_color(color, app.truecolor)).bg(Color::Black);
     let mut preview = vec![
         Line::from(Span::styled(format!("  {}  *  76  *  2102  ", target.name().to_uppercase()), screen.add_modifier(Modifier::BOLD))),
@@ -1306,8 +1307,8 @@ fn draw_pipboy(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         Line::from(Span::styled("  HP  ████████░░   AP  ██████░░░░  ", screen)),
         Line::from(Span::styled(format!("  {}  ", color.to_hex()), screen)),
     ];
-    if !app.truecolor { preview.push(Line::from(Span::styled("  This terminal does not advertise 24-bit color (COLORTERM), so the preview is the closest of 256 colors. The saved color is still exact.", Style::default().fg(theme.warn).bg(Color::Black)))); }
-    f.render_widget(Paragraph::new(preview).style(Style::default().bg(Color::Black)).block(themed_block(theme).title("Preview")).wrap(Wrap { trim: true }), columns[1]);
+    if !app.truecolor { preview.push(Line::from(Span::styled(tr!("  This terminal does not advertise 24-bit color (COLORTERM), so the preview is the closest of 256 colors. The saved color is still exact."), Style::default().fg(theme.warn).bg(Color::Black)))); }
+    f.render_widget(Paragraph::new(preview).style(Style::default().bg(Color::Black)).block(themed_block(theme).title(tr!("Preview"))).wrap(Wrap { trim: true }), columns[1]);
 }
 
 fn draw_themes(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
@@ -1316,25 +1317,25 @@ fn draw_themes(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let items = app.themes.iter().map(|each| {
         let mut spans = Vec::new();
         for role in [Role::BackgroundDark, Role::Surface, Role::Primary, Role::Accent, Role::Text] { spans.push(Span::styled("██", Style::default().fg(tui_color(each.color(role), each.background, app.truecolor)).bg(theme.panel))); }
-        spans.push(Span::styled(format!(" {}{}{}", each.name, if theme::is_builtin(&each.id) { "" } else { " (custom)" }, if each.id == active { "  <- in use" } else { "" }), plain(theme)));
+        spans.push(Span::styled(format!(" {}{}{}", each.name, if theme::is_builtin(&each.id) { "" } else { tr!(" (custom)") }, if each.id == active { tr!("  <- in use") } else { "" }), plain(theme)));
         ListItem::new(Line::from(spans))
     }).collect::<Vec<_>>();
-    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title("Themes - j/k select - Enter use - i import - c copy - e edit - D delete")).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title(tr!("Themes - j/k select - Enter use - i import - c copy - e edit - D delete"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
     let mut state = ListState::default(); if !app.themes.is_empty() { state.select(Some(app.selected.min(app.themes.len() - 1))); }
     f.render_stateful_widget(list, columns[0], &mut state);
     let mut lines = Vec::new();
     if let Some(shown) = app.selected_theme() {
-        lines.push(Line::from(Span::styled(format!("{}  ({})", shown.name, if theme::is_builtin(&shown.id) { "built-in, press c to copy it and edit the copy" } else { "yours, press e to edit" }), Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
+        lines.push(Line::from(Span::styled(format!("{}  ({})", shown.name, if theme::is_builtin(&shown.id) { tr!("built-in, press c to copy it and edit the copy") } else { tr!("yours, press e to edit") }), Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
         for role in Role::ALL {
             let color = shown.color(role);
             lines.push(Line::from(vec![Span::styled(format!("{:<16}{:<10} ", role.label(), color.to_hex()), plain(theme)), Span::styled("████", Style::default().fg(tui_color(color, shown.surface, app.truecolor)).bg(theme.panel))]));
         }
-        lines.push(Line::from(format!("Edit a color with e, typing role=#hex, for example primary=#ff8800. Roles: {}", Role::ALL.map(|role| role.key()).join(", "))));
-        for problem in shown.problems() { lines.push(Line::from(Span::styled(format!("Warning: {problem}"), Style::default().fg(theme.warn).bg(theme.panel)))); }
+        lines.push(Line::from(tr!("Edit a color with e, typing role=#hex, for example primary=#ff8800. Roles: {key}", key = Role::ALL.map(|role| role.key()).join(", "))));
+        for problem in shown.problems() { lines.push(Line::from(Span::styled(tr!("Warning: {problem}", problem), Style::default().fg(theme.warn).bg(theme.panel)))); }
     }
     for warning in &app.theme_warnings { lines.push(Line::from(Span::styled(warning.clone(), Style::default().fg(theme.warn).bg(theme.panel)))); }
-    if !app.truecolor { lines.push(Line::from(Span::styled("This terminal does not advertise 24-bit color (COLORTERM); colors are shown as the closest of 256.", Style::default().fg(theme.muted).bg(theme.panel)))); }
-    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title("Colors")).wrap(Wrap { trim: true }), columns[1]);
+    if !app.truecolor { lines.push(Line::from(Span::styled(tr!("This terminal does not advertise 24-bit color (COLORTERM); colors are shown as the closest of 256."), Style::default().fg(theme.muted).bg(theme.panel)))); }
+    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title(tr!("Colors"))).wrap(Wrap { trim: true }), columns[1]);
 }
 fn themed_block(theme: UiTheme) -> Block<'static> {
     Block::default().borders(Borders::ALL).border_style(Style::default().fg(theme.border)).title_style(Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))

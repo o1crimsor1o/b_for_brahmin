@@ -54,7 +54,7 @@ Ordered by how much they would help.
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
 | 1 | Textured meshes and the rest of HKX | Puts the diffuse texture on meshes, and skins a body mesh onto an animation. Also old packfile HKX (the original reads hk_2014 packfiles). Fallout 76's first-person clips use `hkaLosslessCompressedAnimation`, which the original does not read either | M |
-| 2 | Full translation | The original translates its whole interface. Here only the text the two apps share is translated; the port's own messages, hints and help would need new translations | L |
+| 2 | Rest of the translation | Both interfaces are translated; messages from the shared library (health findings, Settings hints, deploy and import results, profile and ordering labels) are still English, and the port's own translations want a review by native speakers | M |
 
 ## Suggested order
 

@@ -74,6 +74,66 @@ pub fn text<'a>(key: &str, english: &'a str) -> &'a str {
 /// A tweak option value (`High`, `16x`, `None`…) in the current language.
 pub fn option(value: &str) -> &str { text(&format!("opt_{}", value.to_ascii_lowercase()), value) }
 
+// ---- the port's own interface text
+//
+// Text written for this port (not in the original) is translated through [`tr!`](crate::tr): the English text is the key in
+// `locales/ui/<code>.json`, and `{name}` placeholders are filled in after the lookup, so a translation can move them around.
+
+impl Language {
+    fn ui_source(self) -> &'static str {
+        match self {
+            Self::English => "{}", Self::German => include_str!("../locales/ui/de-DE.json"), Self::Spanish => include_str!("../locales/ui/es-ES.json"),
+            Self::French => include_str!("../locales/ui/fr-FR.json"), Self::Italian => include_str!("../locales/ui/it-IT.json"), Self::Japanese => include_str!("../locales/ui/ja-JP.json"),
+            Self::Korean => include_str!("../locales/ui/ko-KR.json"), Self::Polish => include_str!("../locales/ui/pl-PL.json"), Self::PortugueseBrazil => include_str!("../locales/ui/pt-BR.json"),
+            Self::Russian => include_str!("../locales/ui/ru-RU.json"), Self::ChineseSimplified => include_str!("../locales/ui/zh-CN.json"), Self::ChineseTraditional => include_str!("../locales/ui/zh-TW.json"),
+        }
+    }
+    fn ui_table(self) -> &'static HashMap<String, String> {
+        static TABLES: OnceLock<Vec<HashMap<String, String>>> = OnceLock::new();
+        let tables = TABLES.get_or_init(|| Self::ALL.iter().map(|language| serde_json::from_str(language.ui_source()).unwrap_or_default()).collect());
+        &tables[Self::ALL.iter().position(|language| *language == self).unwrap_or(0)]
+    }
+}
+
+/// `english` in the current language (the port's own text; see [`tr!`](crate::tr)).
+pub fn ui(english: &'static str) -> &'static str { current().ui_table().get(english).map_or(english, String::as_str) }
+/// Put `values` into the `{name}` placeholders of `template`. `{{` and `}}` stand for literal braces.
+pub fn fill(template: &str, values: &[(&str, String)]) -> String {
+    let mut out = String::with_capacity(template.len() + 32);
+    let mut rest = template;
+    while let Some(at) = rest.find(['{', '}']) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        if tail.starts_with("{{") || tail.starts_with("}}") { out.push_str(&tail[..1]); rest = &tail[2..]; continue; }
+        match (tail.starts_with('{'), tail.find('}')) {
+            (true, Some(end)) => { let name = &tail[1..end]; match values.iter().find(|(key, _)| *key == name) { Some((_, value)) => out.push_str(value), None => out.push_str(&tail[..=end]) }; rest = &tail[end + 1..]; }
+            _ => { out.push_str(&tail[..1]); rest = &tail[1..]; }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+/// The placeholder names in a template, sorted, for checking that a translation keeps them all.
+pub fn placeholders(template: &str) -> Vec<String> {
+    let cleaned = template.replace("{{", "").replace("}}", "");
+    let mut names: Vec<String> = cleaned.split('{').skip(1).filter_map(|part| part.split_once('}').map(|(name, _)| name.to_string())).collect();
+    names.sort(); names.dedup();
+    names
+}
+/// Every language's catalog of the port's own text, for the test that keeps them complete.
+pub fn ui_catalogs() -> Vec<(Language, &'static HashMap<String, String>)> { Language::ALL.into_iter().skip(1).map(|language| (language, language.ui_table())).collect() }
+
+/// Translate the port's own interface text. `tr!("Rescan library")` gives a `&'static str`; with values,
+/// `tr!("Saved {name} in {folder}", name, folder = path.display())` gives a `String` with the placeholders filled in.
+#[macro_export]
+macro_rules! tr {
+    ($text:literal) => { $crate::i18n::ui($text) };
+    ($text:literal, $($name:ident $(= $value:expr)?),+ $(,)?) => { $crate::i18n::fill($crate::i18n::ui($text), &[$((stringify!($name), $crate::tr_value!($name $(, $value)?))),+]) };
+}
+#[doc(hidden)]
+#[macro_export]
+macro_rules! tr_value { ($name:ident) => { $name.to_string() }; ($name:ident, $value:expr) => { $value.to_string() }; }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +141,44 @@ mod tests {
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
         let pairs: Vec<(String, String)> = pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         move |name| pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.into())
+    }
+
+    #[test]
+    fn templates_fill_named_placeholders_and_keep_braces() {
+        assert_eq!(fill("Saved {name} in {mod}", &[("name", "a.ini".into()), ("mod", "Pack".into())]), "Saved a.ini in Pack");
+        assert_eq!(fill("{{literal}} {missing} {n}", &[("n", "1".into())]), "{literal} {missing} 1");
+        assert_eq!(placeholders("{b} and {a} and {b} {{x}}"), vec!["a".to_string(), "b".to_string()]);
+        let (name, count) = ("x", 3);
+        assert_eq!(crate::tr!("{name} has {count} files, {total} in all", name, count, total = count * 2), "x has 3 files, 6 in all");
+        assert_eq!(crate::tr!("Plain text"), "Plain text");
+    }
+
+    #[test]
+    fn every_tr_text_in_the_source_is_translated_in_every_language_with_the_same_placeholders() {
+        let mut texts = std::collections::BTreeSet::new();
+        // every `tr!("...")` in the sources, except this file's own examples
+        for file in walkdir::WalkDir::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).into_iter().flatten().filter(|entry| entry.path().extension().is_some_and(|ext| ext == "rs") && !entry.path().ends_with("i18n.rs")) {
+            let source = std::fs::read_to_string(file.path()).unwrap();
+            let mut rest = source.as_str();
+            while let Some(at) = rest.find("tr!(\"") {
+                let tail = &rest[at + 5..];
+                // `include_str!(` and the like end in `tr!(` too
+                if rest[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') { rest = tail; continue; }
+                let bytes = tail.as_bytes();
+                let mut end = 0;
+                while end < bytes.len() && !(bytes[end] == b'"' && (end == 0 || bytes[end - 1] != b'\\')) { end += 1; }
+                texts.insert(tail[..end].replace("\\\"", "\"").replace("\\n", "\n"));
+                rest = &tail[end.min(tail.len())..];
+            }
+        }
+        for (language, catalog) in ui_catalogs() {
+            let missing: Vec<&String> = texts.iter().filter(|text| !catalog.contains_key(*text)).collect();
+            assert!(missing.is_empty(), "{language:?} lacks {} texts, first {:?}", missing.len(), missing.iter().take(5).collect::<Vec<_>>());
+            for (english, translated) in catalog.iter() {
+                assert!(texts.contains(english), "{language:?} translates {english:?}, which the source no longer has");
+                assert_eq!(placeholders(english), placeholders(translated), "{language:?}: {english:?} -> {translated:?}");
+            }
+        }
     }
 
     #[test]

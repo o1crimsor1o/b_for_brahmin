@@ -1,4 +1,4 @@
-.TH F76MANAGER-GUI 1 "2026-11-26" "f76manager-gui 0.26.1" "User Commands"
+.TH F76MANAGER-GUI 1 "2026-11-26" "f76manager-gui 0.27.0" "User Commands"
 .SH NAME
 f76manager-gui \- desktop Fallout 76 mod manager
 .SH SYNOPSIS
@@ -18,7 +18,7 @@ Deploying merges configuration instead of overwriting it: an .ini, .json or .txt
 .PP
 The Bundles page packs several loose-file mods into one shared BA2. Create a bundle with a mod, add more, then Build: the members are merged in load order (a later one wins a shared file) into NAME - Bundle.ba2 and, with textures, NAME - Bundle - Textures.ba2, and the members are disabled. Add files… and Add folder… copy into the bundle's extra-files member, and Dissolve moves the archives to the Trash and enables the members again.
 .PP
-The Settings page sets the game folder, Proton/Wine prefix and 7-Zip program, switches the deployment mode, chooses the language (Automatic follows LC_ALL, LC_MESSAGES or LANG; the translations come from the original F76Manager and cover page titles, tweaks, options, presets and the Pip-Boy screens, and the rest stays English; Japanese, Korean and Chinese need a system CJK font, found with fc-match), detects paths again, lists where the manager keeps its files, and (after Confirm) empties the Trash, removes all but the 10 newest deployment backups, clears the activity log or resets the settings. Paths cannot change while files are deployed.
+The Settings page sets the game folder, Proton/Wine prefix and 7-Zip program, switches the deployment mode, chooses the language (Automatic follows LC_ALL, LC_MESSAGES or LANG; pages, buttons, hints and status messages are translated, tweak texts come from the original F76Manager, and some messages from the shared library are still English; Japanese, Korean and Chinese need a system CJK font, found with fc-match), detects paths again, lists where the manager keeps its files, and (after Confirm) empties the Trash, removes all but the 10 newest deployment backups, clears the activity log or resets the settings. Paths cannot change while files are deployed.
 .PP
 The Activity page lists what the manager did, newest first, with failures marked: deploys, imports, saves, profile actions, launches and branch switches. It reads the same log as the TUI.
 .PP
