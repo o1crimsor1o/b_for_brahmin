@@ -10,6 +10,7 @@
 //! Files can be added to a bundle ([`add_files`]): they go into a member of its own, `<name> - Extra files`. Any change to the
 //! members marks the bundle stale until it is rebuilt; the health check says so.
 
+use crate::tr;
 use crate::{activity, ba2, fold_path, library, modorder, ArchiveList, ModEntry, State};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -35,7 +36,7 @@ impl Bundle {
     /// One line for lists: members, whether it is built and current.
     pub fn describe(&self) -> String {
         let status = match (self.is_built(), self.stale) { (false, _) => "not built yet", (true, true) => "needs a rebuild", (true, false) => "built" };
-        format!("{} • {} member(s) • {status}", self.name, self.members.len())
+        tr!("{name} • {members} member(s) • {status}", status, name = self.name, members = self.members.len())
     }
 }
 
@@ -49,8 +50,8 @@ pub fn is_bundle_archive(state: &State, mod_name: &str) -> bool { state.bundles.
 
 fn checked_name(name: &str) -> Result<String> {
     let name = name.trim();
-    anyhow::ensure!(!name.is_empty(), "type a name for the bundle");
-    anyhow::ensure!(name.len() <= 100 && !name.starts_with('.') && !name.contains(['/', '\\', '\0', ',']), "a bundle name cannot start with a dot or contain / \\ or commas");
+    anyhow::ensure!(!name.is_empty(), "{}", tr!("type a name for the bundle"));
+    anyhow::ensure!(name.len() <= 100 && !name.starts_with('.') && !name.contains(['/', '\\', '\0', ',']), tr!("a bundle name cannot start with a dot or contain / \\ or commas"));
     Ok(name.to_string())
 }
 
@@ -68,7 +69,7 @@ pub fn add_member(state: &mut State, state_file: &Path, name: &str, index: usize
 }
 fn add_member_unlogged(state: &mut State, state_file: &Path, name: &str, index: usize) -> Result<String> {
     let name = checked_name(name)?;
-    let entry = state.mods.get(index).context("no mod is selected")?.clone();
+    let entry = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
     anyhow::ensure!(entry.source.is_dir(), "{} is a BA2 archive; only loose-file mods can go into a bundle", entry.name);
     if let Some(current) = bundle_of(state, &entry.name) {
         anyhow::ensure!(!current.name.eq_ignore_ascii_case(&name), "{} is already in the bundle {}", entry.name, current.name);
@@ -81,7 +82,7 @@ fn add_member_unlogged(state: &mut State, state_file: &Path, name: &str, index: 
     bundle.members.push(entry.name.clone());
     bundle.stale = true;
     let bundle_name = bundle.name.clone();
-    save(state, state_file, before, format!("{} {} to the bundle {bundle_name}; build it to pack the members into one BA2", if created { "Created it and added" } else { "Added" }, entry.name))
+    save(state, state_file, before, if created { tr!("Created the bundle {bundle_name} and added {name}; build it to pack the members into one BA2", bundle_name, name = entry.name) } else { tr!("Added {name} to the bundle {bundle_name}; build it to pack the members into one BA2", bundle_name, name = entry.name) })
 }
 
 /// Take a mod out of its bundle. The mod is enabled again when the bundle was built, since its files are then only in the archive
@@ -98,7 +99,7 @@ fn remove_member_unlogged(state: &mut State, state_file: &Path, mod_name: &str) 
     target.members.retain(|member| !member.eq_ignore_ascii_case(mod_name));
     target.stale = true;
     if built { if let Some(index) = mod_index(state, mod_name) { state.mods[index].enabled = true; state.deployment_pending = true; } }
-    let message = format!("Took {mod_name} out of the bundle {}{}", bundle.name, if built { "; it is enabled again and the bundle needs a rebuild" } else { "" });
+    let message = tr!("Took {mod_name} out of the bundle {name}{built}", mod_name, name = bundle.name, built = if built { "; it is enabled again and the bundle needs a rebuild" } else { "" });
     save(state, state_file, before, message)
 }
 
@@ -129,11 +130,11 @@ fn add_files_unlogged(state: &mut State, state_file: &Path, name: &str, sources:
             return Err(error);
         }
     }
-    let index = mod_index(state, &extras).context("the extra-files member is missing")?;
+    let index = mod_index(state, &extras).context(tr!("the extra-files member is missing"))?;
     let added = library::add_files(state, state_file, index, sources, into)?;
     find_mut(state, &bundle.name)?.stale = true;
     state.save_to(state_file)?;
-    Ok(format!("{}; build the bundle {} to pack them", added.message.trim_end_matches(". Deploy to apply them."), bundle.name))
+    Ok(tr!("{message}; build the bundle {name} to pack them", message = added.message.trim_end_matches(". Deploy to apply them."), name = bundle.name))
 }
 
 fn nanos() -> u128 { SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or_default() }
@@ -231,7 +232,7 @@ fn build_in(state: &mut State, state_file: &Path, bundle: &Bundle, members: &[Mo
     target.stale = false;
     state.deployment_pending = true;
     if let Err(error) = state.save_to(state_file) { (state.mods, state.bundles, state.deployment_pending) = before; undo(&placed, &set_aside); return Err(error); }
-    Ok(format!("Built the bundle {}: {} file(s) from {} mod(s) into {} ({general_count} general, {texture_count} texture); the members are disabled. Deploy to apply.", bundle.name, chosen.len(), members.len(), outputs.join(" and ")))
+    Ok(tr!("Built the bundle {name}: {chosen} file(s) from {members} mod(s) into {outputs} ({general_count} general, {texture_count} texture); the members are disabled. Deploy to apply.", general_count, texture_count, name = bundle.name, chosen = chosen.len(), members = members.len(), outputs = outputs.join(" and ")))
 }
 
 /// Undo a bundle: its archives go to the Trash, its members are enabled again, and the bundle is removed. The extra-files member,
@@ -252,7 +253,7 @@ fn dissolve_unlogged(state: &mut State, state_file: &Path, name: &str) -> Result
     for member in &bundle.members { if let Some(index) = mod_index(state, member) { state.mods[index].enabled = true; } }
     state.bundles.retain(|each| !each.name.eq_ignore_ascii_case(&bundle.name));
     state.deployment_pending = true;
-    save(state, state_file, before, format!("Dissolved the bundle {}: {} archive(s) moved to the Trash and {} member(s) enabled again. Deploy to apply.", bundle.name, bundle.archives.len(), bundle.members.len()))
+    save(state, state_file, before, tr!("Dissolved the bundle {name}: {archives} archive(s) moved to the Trash and {members} member(s) enabled again. Deploy to apply.", name = bundle.name, archives = bundle.archives.len(), members = bundle.members.len()))
 }
 
 /// Problems for the health check: bundles that need a rebuild, members whose loose files are enabled next to the built archive, and
@@ -260,11 +261,11 @@ fn dissolve_unlogged(state: &mut State, state_file: &Path, name: &str) -> Result
 pub fn problems(state: &State) -> Vec<String> {
     let mut out = Vec::new();
     for bundle in &state.bundles {
-        if bundle.is_built() && bundle.stale { out.push(format!("{} changed since it was built; rebuild it", bundle.name)); }
+        if bundle.is_built() && bundle.stale { out.push(tr!("{name} changed since it was built; rebuild it", name = bundle.name)); }
         for member in &bundle.members {
             match mod_index(state, member) {
-                None => out.push(format!("{} lists {member}, which is no longer in the library", bundle.name)),
-                Some(index) if bundle.is_built() && state.mods[index].enabled => out.push(format!("{member} is enabled as well as the bundle {}, so its files are deployed twice", bundle.name)),
+                None => out.push(tr!("{name} lists {member}, which is no longer in the library", member, name = bundle.name)),
+                Some(index) if bundle.is_built() && state.mods[index].enabled => out.push(tr!("{member} is enabled as well as the bundle {name}, so its files are deployed twice", member, name = bundle.name)),
                 _ => {}
             }
         }
@@ -296,7 +297,7 @@ mod tests {
         let state_file = dir.path().join("state/state.json");
         let rocks = loose(&dir, &mut state, &state_file, "Rocks", &[("Meshes/rock.nif", "old rock"), ("Meshes/pebble.nif", "pebble")]);
         let fixes = loose(&dir, &mut state, &state_file, "Fixes", &[("meshes/ROCK.nif", "fixed rock")]);
-        assert!(add_member(&mut state, &state_file, "Scenery", rocks).unwrap().starts_with("Created it and added Rocks"));
+        assert!(add_member(&mut state, &state_file, "Scenery", rocks).unwrap().starts_with("Created the bundle Scenery and added Rocks"));
         add_member(&mut state, &state_file, "Scenery", fixes).unwrap();
         let message = build(&mut state, &state_file, "scenery").unwrap();
         assert!(message.starts_with("Built the bundle Scenery: 2 file(s) from 2 mod(s) into Scenery - Bundle.ba2"), "{message}");

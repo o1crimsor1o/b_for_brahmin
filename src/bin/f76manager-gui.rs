@@ -1687,7 +1687,7 @@ mod gui_feature_tests {
         app.import_folder(&sandbox.0.join("in/Rocks")).unwrap();
         let result = bundles::add_member(&mut app.state, &app.state_file, "Scenery", 0);
         app.bundle_result(result);
-        assert!(app.notice.starts_with("Created it and added Rocks"), "{}", app.notice);
+        assert!(app.notice.starts_with("Created the bundle Scenery and added Rocks"), "{}", app.notice);
         app.open(Feature::Bundles);
         let ctx = egui::Context::default();
         let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Bundles)); });

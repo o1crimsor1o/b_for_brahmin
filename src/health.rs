@@ -1,6 +1,7 @@
 //! The health check shown on both Dashboards. Every check lives here and returns plain findings, so the TUI and the GUI always report
 //! the same things; the interfaces only choose colors and layout. A finding can name the page where the problem is fixed.
 
+use crate::tr;
 use crate::{archive, archive_list_key, ba2, custom_ini_path, deploy, features::Feature, ini_docs::{IniDocs, IniTarget}, ordered_ba2_aliases, validate_relative, ArchiveList, State};
 use std::{collections::HashSet, fs, io, path::Path};
 
@@ -36,7 +37,7 @@ const MAX_BA2_BYTES: u64 = 4 * 1024 * MIB;
 pub fn counts(findings: &[Finding]) -> (usize, usize) {
     (findings.iter().filter(|item| item.level == Level::Error).count(), findings.iter().filter(|item| item.level == Level::Warn).count())
 }
-pub fn summary(findings: &[Finding]) -> String { let (errors, warnings) = counts(findings); format!("{errors} error(s), {warnings} warning(s)") }
+pub fn summary(findings: &[Finding]) -> String { let (errors, warnings) = counts(findings); tr!("{errors} error(s), {warnings} warning(s)", errors, warnings) }
 
 pub fn check(state: &State, state_file: &Path, scan: Scan) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -50,34 +51,34 @@ pub fn check(state: &State, state_file: &Path, scan: Scan) -> Vec<Finding> {
     bundles(state, &mut findings);
     conflicts(state, scan, &mut findings);
     backups(state_file, &mut findings);
-    if archive::find_archive_tool().is_none() { findings.push(Finding::new(Level::Info, "7z/RAR imports", "Optional support unavailable; install 7zz, 7z, or 7za to import these formats")); }
+    if archive::find_archive_tool().is_none() { findings.push(Finding::new(Level::Info, tr!("7z/RAR imports"), "Optional support unavailable; install 7zz, 7z, or 7za to import these formats")); }
     findings
 }
 
 fn environment(state: &State, out: &mut Vec<Finding>) {
     let data = state.data_dir().ok();
     match (&state.game_dir, &data) {
-        (None, _) => out.push(Finding::new(Level::Error, "Game install", "Not found; choose the install folder (--game-dir or FALLOUT76_GAME_DIR in the TUI)")),
+        (None, _) => out.push(Finding::new(Level::Error, tr!("Game install"), "Not found; choose the install folder (--game-dir or FALLOUT76_GAME_DIR in the TUI)")),
         (Some(game), Some(data_dir)) if data_dir.is_dir() => {
-            out.push(Finding::new(Level::Ok, "Game Data", data_dir.display().to_string()));
+            out.push(Finding::new(Level::Ok, tr!("Game Data"), data_dir.display().to_string()));
             let exe = if game.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("Data")) { game.parent().unwrap_or(game).join("Fallout76.exe") } else { game.join("Fallout76.exe") };
-            if exe.is_file() { out.push(Finding::new(Level::Ok, "Game executable", "Fallout76.exe is present")); }
-            else { out.push(Finding::new(Level::Warn, "Game executable", format!("Not found at {}; verify the selected install path", exe.display()))); }
+            if exe.is_file() { out.push(Finding::new(Level::Ok, tr!("Game executable"), "Fallout76.exe is present")); }
+            else { out.push(Finding::new(Level::Warn, tr!("Game executable"), format!("Not found at {}; verify the selected install path", exe.display()))); }
         }
-        (Some(game), _) => out.push(Finding::new(Level::Error, "Game Data", format!("Missing under {}", game.display()))),
+        (Some(game), _) => out.push(Finding::new(Level::Error, tr!("Game Data"), format!("Missing under {}", game.display()))),
     }
     match &state.prefix {
         Some(prefix) if prefix.join("drive_c").is_dir() || prefix.join("Documents").is_dir() || prefix.join("My Documents").is_dir() => {
-            out.push(Finding::new(Level::Ok, "Wine/Proton prefix", prefix.display().to_string()));
+            out.push(Finding::new(Level::Ok, tr!("Wine/Proton prefix"), prefix.display().to_string()));
             let dir = custom_ini_path(prefix).parent().map(Path::to_path_buf).unwrap_or_else(|| prefix.clone());
             let (custom, prefs) = (dir.join("Fallout76Custom.ini").is_file(), dir.join("Fallout76Prefs.ini").is_file());
             if custom || prefs {
                 let present = [custom.then_some("Custom.ini"), prefs.then_some("Prefs.ini")].into_iter().flatten().collect::<Vec<_>>().join(" and ");
-                out.push(Finding::new(Level::Ok, "INI files", format!("{present} present in {}", dir.display())).go(Feature::IniEditor));
-            } else { out.push(Finding::new(Level::Info, "INI files", format!("None created yet; expected under {}", dir.display())).go(Feature::IniEditor)); }
+                out.push(Finding::new(Level::Ok, tr!("INI files"), format!("{present} present in {}", dir.display())).go(Feature::IniEditor));
+            } else { out.push(Finding::new(Level::Info, tr!("INI files"), format!("None created yet; expected under {}", dir.display())).go(Feature::IniEditor)); }
         }
-        Some(prefix) => out.push(Finding::new(Level::Error, "Wine/Proton prefix", format!("Prefix is missing drive_c: {}", prefix.display()))),
-        None => out.push(Finding::new(Level::Warn, "Wine/Proton prefix", "Not found; choose a prefix (--prefix or WINEPREFIX in the TUI) to enable INI management")),
+        Some(prefix) => out.push(Finding::new(Level::Error, tr!("Wine/Proton prefix"), format!("Prefix is missing drive_c: {}", prefix.display()))),
+        None => out.push(Finding::new(Level::Warn, tr!("Wine/Proton prefix"), "Not found; choose a prefix (--prefix or WINEPREFIX in the TUI) to enable INI management")),
     }
 }
 
@@ -89,7 +90,7 @@ fn mod_library(state: &State, scan: Scan, out: &mut Vec<Finding>) {
         if entry.source.is_file() {
             if !entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")) { missing.push(format!("{} (unsupported file source)", entry.name)); continue; }
             match fs::metadata(&entry.source) {
-                Ok(metadata) if metadata.len() > MAX_BA2_BYTES => invalid.push(format!("{} (over 4 GiB safety limit)", entry.name)),
+                Ok(metadata) if metadata.len() > MAX_BA2_BYTES => invalid.push(tr!("{name} (over 4 GiB safety limit)", name = entry.name)),
                 Ok(metadata) if metadata.len() > LARGE_BA2_BYTES => large += 1,
                 Ok(_) if scan == Scan::Cheap => {}
                 Ok(_) => if ba2::list(&entry.source).is_err() { invalid.push(entry.name.clone()); },
@@ -97,7 +98,7 @@ fn mod_library(state: &State, scan: Scan, out: &mut Vec<Finding>) {
             }
             continue;
         }
-        if !entry.source.is_dir() { missing.push(format!("{} (not a file or directory)", entry.name)); continue; }
+        if !entry.source.is_dir() { missing.push(tr!("{name} (not a file or directory)", name = entry.name)); continue; }
         let root = if entry.source.join("Data").is_dir() { entry.source.join("Data") } else { entry.source.clone() };
         let mut files = 0usize;
         for walked in walkdir::WalkDir::new(&root).follow_links(false) {
@@ -111,25 +112,25 @@ fn mod_library(state: &State, scan: Scan, out: &mut Vec<Finding>) {
         if files == 0 && !linked.contains(&entry.name) { empty.push(entry.name.clone()); }
         loose_files += files;
     }
-    if missing.is_empty() { out.push(Finding::new(Level::Ok, "Mod sources", format!("{} mod(s) found; {loose_files} loose file(s)", state.mods.len())).go(Feature::Mods)); }
-    else { out.push(Finding::new(Level::Error, "Mod sources", format!("Missing or unsupported: {}", missing.join(", "))).go(Feature::Mods)); }
-    if !invalid.is_empty() { out.push(Finding::new(Level::Error, "BA2 archives", format!("Unreadable/invalid: {}", invalid.join(", "))).go(Feature::Mods)); }
-    if large > 0 { out.push(Finding::new(Level::Info, "BA2 archives", format!("{large} large archive(s) were size-checked but not fully parsed during the quick health refresh")).go(Feature::Mods)); }
-    if scan == Scan::Cheap { out.push(Finding::new(Level::Info, "BA2 archives", "Archive contents were not re-read in this quick check; refresh the health check for a full scan").go(Feature::Mods)); }
-    if !empty.is_empty() { out.push(Finding::new(Level::Warn, "Empty mods", empty.join(", ")).go(Feature::Mods)); }
-    if !linked.is_empty() { out.push(Finding::new(Level::Error, "Mod links or scan errors", linked.join(", ")).go(Feature::Mods)); }
-    if state.mods.is_empty() { out.push(Finding::new(Level::Info, "Mod library", "No mods imported yet")); }
-    else if state.mods.iter().all(|entry| !entry.enabled) { out.push(Finding::new(Level::Info, "Enabled mods", "All mods are disabled").go(Feature::Mods)); }
+    if missing.is_empty() { out.push(Finding::new(Level::Ok, tr!("Mod sources"), format!("{} mod(s) found; {loose_files} loose file(s)", state.mods.len())).go(Feature::Mods)); }
+    else { out.push(Finding::new(Level::Error, tr!("Mod sources"), format!("Missing or unsupported: {}", missing.join(", "))).go(Feature::Mods)); }
+    if !invalid.is_empty() { out.push(Finding::new(Level::Error, tr!("BA2 archives"), format!("Unreadable/invalid: {}", invalid.join(", "))).go(Feature::Mods)); }
+    if large > 0 { out.push(Finding::new(Level::Info, tr!("BA2 archives"), format!("{large} large archive(s) were size-checked but not fully parsed during the quick health refresh")).go(Feature::Mods)); }
+    if scan == Scan::Cheap { out.push(Finding::new(Level::Info, tr!("BA2 archives"), "Archive contents were not re-read in this quick check; refresh the health check for a full scan").go(Feature::Mods)); }
+    if !empty.is_empty() { out.push(Finding::new(Level::Warn, tr!("Empty mods"), empty.join(", ")).go(Feature::Mods)); }
+    if !linked.is_empty() { out.push(Finding::new(Level::Error, tr!("Mod links or scan errors"), linked.join(", ")).go(Feature::Mods)); }
+    if state.mods.is_empty() { out.push(Finding::new(Level::Info, tr!("Mod library"), "No mods imported yet")); }
+    else if state.mods.iter().all(|entry| !entry.enabled) { out.push(Finding::new(Level::Info, tr!("Enabled mods"), "All mods are disabled").go(Feature::Mods)); }
     let mut orders = HashSet::new();
     let duplicates = state.mods.iter().filter(|entry| !orders.insert(entry.load_order)).count();
-    if duplicates > 0 { out.push(Finding::new(Level::Warn, "Load order", format!("{duplicates} duplicate position(s) detected")).go(Feature::Mods)); }
+    if duplicates > 0 { out.push(Finding::new(Level::Warn, tr!("Load order"), format!("{duplicates} duplicate position(s) detected")).go(Feature::Mods)); }
 }
 
 /// Are the files the manager deployed still there and untouched?
 fn deployment(state: &State, out: &mut Vec<Finding>) {
-    if state.deployed_files.is_empty() { out.push(Finding::new(Level::Info, "Deployment", "No manager-owned files are currently tracked")); return; }
+    if state.deployed_files.is_empty() { out.push(Finding::new(Level::Info, tr!("Deployment"), tr!("No manager-owned files are currently tracked"))); return; }
     let Some(data_dir) = state.data_dir().ok().filter(|dir| dir.is_dir()) else {
-        out.push(Finding::new(Level::Warn, "Deployment", "Cannot check deployed files until the game Data directory is available"));
+        out.push(Finding::new(Level::Warn, tr!("Deployment"), tr!("Cannot check deployed files until the game Data directory is available")));
         return;
     };
     let (mut missing, mut modified) = (0usize, 0usize);
@@ -142,18 +143,18 @@ fn deployment(state: &State, out: &mut Vec<Finding>) {
             Ok(_) => {}
         }
     }
-    if missing == 0 && modified == 0 { out.push(Finding::new(Level::Ok, "Deployment", format!("{} tracked file(s) present and unchanged", state.deployed_files.len())).go(Feature::Mods)); }
-    else { out.push(Finding::new(Level::Error, "Deployment", format!("{missing} missing and {modified} changed/unsafe file(s); undeploy will protect changed files")).go(Feature::Mods)); }
+    if missing == 0 && modified == 0 { out.push(Finding::new(Level::Ok, tr!("Deployment"), tr!("{deployed_files} tracked file(s) present and unchanged", deployed_files = state.deployed_files.len())).go(Feature::Mods)); }
+    else { out.push(Finding::new(Level::Error, tr!("Deployment"), tr!("{missing} missing and {modified} changed/unsafe file(s); undeploy will protect changed files", missing, modified)).go(Feature::Mods)); }
 }
 
 /// Does the game's Data folder match what the enabled mods ask for? (A dry run of deploy.)
 fn deployment_sync(state: &State, out: &mut Vec<Finding>) {
     if state.deployed_files.is_empty() && state.mods.iter().all(|entry| !entry.enabled) { return; }
     match deploy::preview(state) {
-        Err(error) => out.push(Finding::new(Level::Warn, "Deployment sync", format!("Could not compare the mods with the game folder: {error:#}")).go(Feature::Mods)),
-        Ok(preview) if preview.is_empty() && !state.deployment_pending => out.push(Finding::new(Level::Ok, "Deployment sync", format!("The game Data folder matches the enabled mods ({} file(s))", state.deployed_files.len())).go(Feature::Mods)),
-        Ok(preview) if preview.is_empty() => out.push(Finding::new(Level::Warn, "Deployment sync", "Changes are queued; deploy to apply them").go(Feature::Mods)),
-        Ok(preview) => out.push(Finding::new(Level::Warn, "Deployment sync", format!("Deploy needed: {}", preview.summary())).go(Feature::Mods)),
+        Err(error) => out.push(Finding::new(Level::Warn, tr!("Deployment sync"), format!("Could not compare the mods with the game folder: {error:#}")).go(Feature::Mods)),
+        Ok(preview) if preview.is_empty() && !state.deployment_pending => out.push(Finding::new(Level::Ok, tr!("Deployment sync"), format!("The game Data folder matches the enabled mods ({} file(s))", state.deployed_files.len())).go(Feature::Mods)),
+        Ok(preview) if preview.is_empty() => out.push(Finding::new(Level::Warn, tr!("Deployment sync"), "Changes are queued; deploy to apply them").go(Feature::Mods)),
+        Ok(preview) => out.push(Finding::new(Level::Warn, tr!("Deployment sync"), format!("Deploy needed: {}", preview.summary())).go(Feature::Mods)),
     }
 }
 
@@ -183,12 +184,12 @@ fn ini_archive_lists(state: &State, out: &mut Vec<Finding>) {
         }
     }
     let go = |finding: Finding| finding.go(Feature::Mods);
-    if !missing.is_empty() { out.push(go(Finding::new(Level::Warn, "INI archive lists", format!("Enabled archives are not registered in Fallout76Custom.ini: {}. Deploy to add them", missing.join(", "))))); }
-    if !stale.is_empty() { out.push(go(Finding::new(Level::Warn, "INI archive lists", format!("Fallout76Custom.ini still lists archives that are no longer enabled: {}. Deploy to remove them", stale.join(", "))))); }
-    if !direct.is_empty() { out.push(go(Finding::new(Level::Info, "INI archive lists", format!("Library file names are listed directly: {}. Deploy replaces them with the numbered aliases", direct.join(", "))))); }
+    if !missing.is_empty() { out.push(go(Finding::new(Level::Warn, tr!("INI archive lists"), format!("Enabled archives are not registered in Fallout76Custom.ini: {}. Deploy to add them", missing.join(", "))))); }
+    if !stale.is_empty() { out.push(go(Finding::new(Level::Warn, tr!("INI archive lists"), format!("Fallout76Custom.ini still lists archives that are no longer enabled: {}. Deploy to remove them", stale.join(", "))))); }
+    if !direct.is_empty() { out.push(go(Finding::new(Level::Info, tr!("INI archive lists"), format!("Library file names are listed directly: {}. Deploy replaces them with the numbered aliases", direct.join(", "))))); }
     if missing.is_empty() && stale.is_empty() && direct.is_empty() {
-        let detail = if expected_total == 0 { "No managed archives are listed".to_string() } else { format!("The INI lists all {expected_total} enabled archive alias(es) and nothing stale") };
-        out.push(go(Finding::new(Level::Ok, "INI archive lists", detail)));
+        let detail = if expected_total == 0 { tr!("No managed archives are listed").to_string() } else { tr!("The INI lists all {expected_total} enabled archive alias(es) and nothing stale", expected_total) };
+        out.push(go(Finding::new(Level::Ok, tr!("INI archive lists"), detail)));
     }
 }
 
@@ -208,9 +209,9 @@ pub fn ini_problems(text: &str) -> Vec<String> {
             continue;
         }
         let Some((key, _)) = line.split_once('=') else { problems.push(format!("line {number} is not a key=value line")); continue };
-        let Some(section) = sections.len().checked_sub(1) else { problems.push(format!("line {number} is before the first section and is ignored")); continue };
+        let Some(section) = sections.len().checked_sub(1) else { problems.push(tr!("line {number} is before the first section and is ignored", number)); continue };
         let key = key.trim().to_ascii_lowercase();
-        if let Some(first) = keys.insert((section, key.clone()), number) { problems.push(format!("{key} is set twice in [{}] (lines {first} and {number}); only the first is edited", sections[section].0)); }
+        if let Some(first) = keys.insert((section, key.clone()), number) { problems.push(tr!("{key} is set twice in [{section}] (lines {first} and {number}); only the first is edited", key, first, number, section = sections[section].0)); }
     }
     problems
 }
@@ -225,56 +226,56 @@ fn ini_structure(state: &State, out: &mut Vec<Finding>) {
         let Ok(bytes) = fs::read(&path) else { continue };
         checked += 1;
         match String::from_utf8(bytes) {
-            Err(_) => found.push((Level::Error, format!("{name} is not valid UTF-8 text; changes to it are refused so it is not overwritten"))),
+            Err(_) => found.push((Level::Error, tr!("{name} is not valid UTF-8 text; changes to it are refused so it is not overwritten", name))),
             Ok(text) => {
                 let problems = ini_problems(&text);
                 for problem in problems.iter().take(3) { found.push((Level::Warn, format!("{name}: {problem}"))); }
-                if problems.len() > 3 { found.push((Level::Warn, format!("{name}: and {} more", problems.len() - 3))); }
+                if problems.len() > 3 { found.push((Level::Warn, tr!("{name}: and {problems} more", name, problems = problems.len() - 3))); }
             }
         }
     }
     if checked == 0 { return; }
-    if found.is_empty() { out.push(Finding::new(Level::Ok, "INI structure", format!("{checked} INI file(s) parse cleanly")).go(Feature::IniEditor)); return; }
+    if found.is_empty() { out.push(Finding::new(Level::Ok, tr!("INI structure"), format!("{checked} INI file(s) parse cleanly")).go(Feature::IniEditor)); return; }
     let level = if found.iter().any(|(level, _)| *level == Level::Error) { Level::Error } else { Level::Warn };
-    out.push(Finding::new(level, "INI structure", found.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("; ")).go(Feature::IniEditor));
+    out.push(Finding::new(level, tr!("INI structure"), found.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("; ")).go(Feature::IniEditor));
 }
 
 fn bundles(state: &State, out: &mut Vec<Finding>) {
     if state.bundles.is_empty() { return; }
     let problems = crate::bundles::problems(state);
-    if problems.is_empty() { out.push(Finding::new(Level::Ok, "Bundles", format!("{} bundle(s), all up to date", state.bundles.len()))); }
-    for problem in problems { out.push(Finding::new(Level::Warn, "Bundles", problem).go(Feature::Bundles)); }
+    if problems.is_empty() { out.push(Finding::new(Level::Ok, tr!("Bundles"), tr!("{bundles} bundle(s), all up to date", bundles = state.bundles.len()))); }
+    for problem in problems { out.push(Finding::new(Level::Warn, tr!("Bundles"), problem).go(Feature::Bundles)); }
 }
 
 fn profiles(state: &State, out: &mut Vec<Finding>) {
     let known = state.mods.iter().map(|entry| entry.name.as_str()).collect::<HashSet<_>>();
     let stale = state.profiles.iter().filter(|profile| profile.enabled.iter().any(|name| !known.contains(name.as_str()))).count();
-    if stale > 0 { out.push(Finding::new(Level::Warn, "Profiles", format!("{stale} profile(s) refer to removed mods")).go(Feature::Profiles)); }
+    if stale > 0 { out.push(Finding::new(Level::Warn, tr!("Profiles"), tr!("{stale} profile(s) refer to removed mods", stale)).go(Feature::Profiles)); }
 }
 
 fn conflicts(state: &State, scan: Scan, out: &mut Vec<Finding>) {
     if scan == Scan::Cheap { return; }
     let large = state.mods.iter().filter(|entry| entry.enabled && entry.source.is_file()).any(|entry| fs::metadata(&entry.source).map(|metadata| metadata.len() > LARGE_BA2_BYTES).unwrap_or(false));
-    if large { out.push(Finding::new(Level::Info, "Conflict scan", "Skipped BA2-contained path comparison for large archive(s); use the Conflicts page for a full scan").go(Feature::Conflicts)); return; }
+    if large { out.push(Finding::new(Level::Info, tr!("Conflict scan"), "Skipped BA2-contained path comparison for large archive(s); use the Conflicts page for a full scan").go(Feature::Conflicts)); return; }
     match deploy::analyze_conflicts(&state.mods) {
         Ok(found) => {
             let (real, harmless) = deploy::conflict_counts(&found);
             let finding = match (real, harmless) {
-                (0, 0) => Finding::new(Level::Ok, "Conflicts", "No overlapping enabled mod paths detected"),
-                (0, harmless) => Finding::new(Level::Ok, "Conflicts", format!("No conflicts; {harmless} overlapping path(s) hold identical copies, which is harmless")),
-                (real, 0) => Finding::new(Level::Warn, "Conflicts", format!("{real} overlapping path(s) with different contents; inspect the Conflicts page")),
-                (real, harmless) => Finding::new(Level::Warn, "Conflicts", format!("{real} overlapping path(s) with different contents ({harmless} more are identical and harmless); inspect the Conflicts page")),
+                (0, 0) => Finding::new(Level::Ok, tr!("Conflicts"), tr!("No overlapping enabled mod paths detected")),
+                (0, harmless) => Finding::new(Level::Ok, tr!("Conflicts"), tr!("No conflicts; {harmless} overlapping path(s) hold identical copies, which is harmless", harmless)),
+                (real, 0) => Finding::new(Level::Warn, tr!("Conflicts"), tr!("{real} overlapping path(s) with different contents; inspect the Conflicts page", real)),
+                (real, harmless) => Finding::new(Level::Warn, tr!("Conflicts"), tr!("{real} overlapping path(s) with different contents ({harmless} more are identical and harmless); inspect the Conflicts page", real, harmless)),
             };
             out.push(finding.go(Feature::Conflicts));
         }
-        Err(error) => out.push(Finding::new(Level::Warn, "Conflict scan", format!("Could not complete: {error:#}")).go(Feature::Conflicts)),
+        Err(error) => out.push(Finding::new(Level::Warn, tr!("Conflict scan"), format!("Could not complete: {error:#}")).go(Feature::Conflicts)),
     }
 }
 
 fn backups(state_file: &Path, out: &mut Vec<Finding>) {
     let count = state_file.parent().map(|parent| parent.join("Backups")).filter(|path| path.is_dir())
         .map(|path| walkdir::WalkDir::new(path).follow_links(false).into_iter().filter_map(|entry| entry.ok()).filter(|entry| entry.file_type().is_file()).count()).unwrap_or(0);
-    out.push(Finding::new(Level::Info, "Backups", format!("{count} backup file(s) stored")).go(Feature::Backups));
+    out.push(Finding::new(Level::Info, tr!("Backups"), tr!("{count} backup file(s) stored", count)).go(Feature::Backups));
 }
 
 #[cfg(test)]

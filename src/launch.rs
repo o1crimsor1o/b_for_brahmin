@@ -2,6 +2,7 @@
 //! configured install is the Live game or the Public Test Server is read from Steam's app manifests, so the game that starts is the one
 //! that was just deployed into. Both frontends call [`launch`], and the program that is run is passed in so tests never start Steam.
 
+use crate::tr;
 use crate::{deploy::{self, DeployReport}, shared_config::manifest_install_dir, State};
 use anyhow::{Context, Result};
 use std::{ffi::OsStr, path::{Path, PathBuf}, process::{Command, Stdio}};
@@ -22,7 +23,7 @@ impl Branch {
 /// The install folder (the one holding `Fallout76.exe`), whether the configured path is that folder or its `Data` folder.
 pub fn install_root(state: &State) -> Result<PathBuf> {
     let data = state.data_dir()?;
-    data.parent().map(Path::to_path_buf).context("the game folder has no parent folder")
+    data.parent().map(Path::to_path_buf).context(tr!("the game folder has no parent folder"))
 }
 
 
@@ -56,7 +57,7 @@ pub fn find_program(name: &str, path_var: &OsStr) -> Option<PathBuf> {
 /// other Steam installs through their registered `steam://` handler.
 pub fn steam_command(url: &str, path_var: &OsStr) -> Result<(PathBuf, Vec<String>)> {
     let program = ["steam", "xdg-open"].into_iter().find_map(|name| find_program(name, path_var));
-    let program = program.context("neither `steam` nor `xdg-open` was found on PATH, so Steam cannot be asked to start the game")?;
+    let program = program.context(tr!("neither `steam` nor `xdg-open` was found on PATH, so Steam cannot be asked to start the game"))?;
     Ok((program, vec![url.to_string()]))
 }
 
@@ -73,8 +74,8 @@ pub fn spawn_detached(program: &Path, args: &[String]) -> Result<()> {
 pub struct LaunchReport { pub branch: Branch, pub deployed: Option<DeployReport> }
 impl LaunchReport {
     pub fn summary(&self) -> String {
-        let started = format!("Asked Steam to start Fallout 76 ({})", self.branch.name());
-        match &self.deployed { Some(report) => format!("{}. {started}", report.summary()), None => format!("Deployment is up to date. {started}") }
+        let started = tr!("Asked Steam to start Fallout 76 ({name})", name = self.branch.name());
+        match &self.deployed { Some(report) => format!("{}. {started}", report.summary()), None => tr!("Deployment is up to date. {started}", started) }
     }
 }
 
@@ -92,7 +93,7 @@ fn launch_with_path(state: &mut State, state_file: &Path, path_var: &OsStr, run:
     let branch = detect_branch(&install_root(state)?)?;
     let (program, args) = steam_command(&branch.steam_url(), path_var)?;
     let needs_deploy = state.deployment_pending || deploy::preview(state).map_or(true, |preview| !preview.is_empty());
-    let deployed = if needs_deploy { Some(deploy::deploy(state, state_file).context("deploy failed, so the game was not started")?) } else { None };
+    let deployed = if needs_deploy { Some(deploy::deploy(state, state_file).context(tr!("deploy failed, so the game was not started"))?) } else { None };
     run(&program, &args)?;
     Ok(LaunchReport { branch, deployed })
 }

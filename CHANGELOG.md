@@ -3,6 +3,25 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.28.0 (2026-11-26)
+
+### Added
+
+- The rest of the manager speaks the chosen language too: health check
+  findings, Dashboard stats, Settings labels, hints and results, page
+  descriptions, the mod ordering buttons and their messages, profile
+  actions, conflict labels, and the results of deploys, imports, bundles,
+  BA2 edits, Trash moves, mod lists, launches and branch switches. Only
+  low-level file-format errors (inside BA2, NIF or HKX files) stay English.
+  File names the manager creates (`- Bundle.ba2`, `- Extracted`, default
+  profile names) stay English on purpose.
+
+### Changed
+
+- Counts in messages read "2 item(s)" instead of choosing between "item" and
+  "items", so every language gets one whole sentence to translate.
+- After choosing a language, its confirmation is shown in that language.
+
 ## 0.27.0 (2026-11-26)
 
 ### Added

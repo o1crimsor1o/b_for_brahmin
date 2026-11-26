@@ -5,6 +5,7 @@
 //! other one's (found through Steam the first time), so each install keeps its own deployment and nothing is lost when switching.
 //! The mod library, load order, groups and profiles are shared by both branches.
 
+use crate::tr;
 use crate::{deploy, launch::{self, Branch}, shared_config, DeployedFile, State};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -50,8 +51,8 @@ pub fn switch(state: &mut State, state_file: &Path, to: Branch, find: impl Fn(u3
     crate::activity::logged(state_file, "Switch branch", result, |value| value.clone())
 }
 fn switch_unlogged(state: &mut State, state_file: &Path, to: Branch, find: impl Fn(u32) -> Option<(PathBuf, Option<PathBuf>)>) -> Result<String> {
-    let from = active(state).context("switching branches needs a Steam install of Fallout 76 as the game folder")?;
-    if from == to { return Ok(format!("Already on {}", to.name())); }
+    let from = active(state).context(tr!("switching branches needs a Steam install of Fallout 76 as the game folder"))?;
+    if from == to { return Ok(tr!("Already on {name}", name = to.name())); }
     let before = state.clone_branch_fields();
     let incoming = match state.parked_branches.iter().position(|parked| parked.branch == to) {
         Some(index) => state.parked_branches.remove(index),
@@ -66,9 +67,9 @@ fn switch_unlogged(state: &mut State, state_file: &Path, to: Branch, find: impl 
     incoming.restore_into(state);
     if deploy::preview(state).map_or(true, |preview| !preview.is_empty()) { state.deployment_pending = true; }
     if let Err(error) = state.save_to(state_file) { state.restore_branch_fields(before); return Err(error); }
-    let prefix = match &state.prefix { Some(prefix) => format!("prefix {}", prefix.display()), None => "no prefix yet (start the game once through Steam to create it)".into() };
-    let deploy = if state.deployment_pending { "; deploy to bring it in step with your enabled mods" } else { "" };
-    Ok(format!("Switched to {} ({}, {prefix}){deploy}", to.name(), state.game_dir.as_deref().map(|path| path.display().to_string()).unwrap_or_default()))
+    let prefix = match &state.prefix { Some(prefix) => tr!("prefix {prefix}", prefix = prefix.display()), None => "no prefix yet (start the game once through Steam to create it)".into() };
+    let deploy = if state.deployment_pending { tr!("; deploy to bring it in step with your enabled mods") } else { "" };
+    Ok(tr!("Switched to {name} ({path}, {prefix}){deploy}", prefix, deploy, name = to.name(), path = state.game_dir.as_deref().map(|path| path.display().to_string()).unwrap_or_default()))
 }
 
 /// Switch with Steam discovery on this machine.

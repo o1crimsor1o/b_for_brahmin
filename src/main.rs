@@ -2094,7 +2094,7 @@ mod tui_feature_tests {
         app.import_folder(&dir.path().join("in/Rocks")).unwrap();
         app.selected = 0;
         app.bundle_assign("Scenery").unwrap();
-        assert!(app.notice.starts_with("Created it and added Rocks"), "{}", app.notice);
+        assert!(app.notice.starts_with("Created the bundle Scenery and added Rocks"), "{}", app.notice);
         app.open_feature(Feature::Bundles);
         assert!(rendered(&app).contains("Scenery • 1 member(s) • not built yet"));
         app.bundle_build().unwrap();

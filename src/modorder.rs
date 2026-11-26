@@ -2,6 +2,7 @@
 //! so the top of the list has the lowest priority and the bottom the highest. Everything that moves a mod lives here so the TUI keys, the
 //! GUI buttons and GUI drag and drop all behave the same way.
 
+use crate::tr;
 use crate::{ModEntry, State};
 use anyhow::{Context, Result};
 
@@ -11,15 +12,15 @@ pub enum OrderAction { Up, Down, ToTop, ToBottom, EnabledToTop }
 impl OrderAction {
     pub const ALL: [OrderAction; 5] = [OrderAction::Up, OrderAction::Down, OrderAction::ToTop, OrderAction::ToBottom, OrderAction::EnabledToTop];
     pub fn label(self) -> &'static str {
-        match self { Self::Up => "Move up", Self::Down => "Move down", Self::ToTop => "Move to top", Self::ToBottom => "Move to bottom", Self::EnabledToTop => "Enabled mods to top" }
+        match self { Self::Up => tr!("Move up"), Self::Down => tr!("Move down"), Self::ToTop => tr!("Move to top"), Self::ToBottom => tr!("Move to bottom"), Self::EnabledToTop => tr!("Enabled mods to top") }
     }
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Up => "One step earlier in the load order",
-            Self::Down => "One step later in the load order",
-            Self::ToTop => "Jump to the top of the whole list: loads first, so every mod below it wins conflicts",
-            Self::ToBottom => "Jump to the bottom of the whole list: loads last, so it wins conflicts",
-            Self::EnabledToTop => "Move every enabled mod to the top, keeping their order, so the list is one continuous run of enabled mods",
+            Self::Up => tr!("One step earlier in the load order"),
+            Self::Down => tr!("One step later in the load order"),
+            Self::ToTop => tr!("Jump to the top of the whole list: loads first, so every mod below it wins conflicts"),
+            Self::ToBottom => tr!("Jump to the bottom of the whole list: loads last, so it wins conflicts"),
+            Self::EnabledToTop => tr!("Move every enabled mod to the top, keeping their order, so the list is one continuous run of enabled mods"),
         }
     }
     pub fn index(self) -> usize { match self { Self::Up => 0, Self::Down => 1, Self::ToTop => 2, Self::ToBottom => 3, Self::EnabledToTop => 4 } }
@@ -55,7 +56,7 @@ fn finish(mods: &mut [ModEntry], tracked: (String, std::path::PathBuf), before: 
 /// Reorder `mods` (which is first put in load-order sequence) and renumber it. `index` is the mod being acted on; for
 /// [`OrderAction::EnabledToTop`] it is only used to report where that mod ended up.
 pub fn apply(mods: &mut [ModEntry], action: OrderAction, index: usize) -> Result<Outcome> {
-    anyhow::ensure!(!mods.is_empty(), "there are no mods to move");
+    anyhow::ensure!(!mods.is_empty(), "{}", tr!("there are no mods to move"));
     sort_by_load_order(mods);
     let index = index.min(mods.len() - 1);
     let last = mods.len() - 1;
@@ -72,45 +73,45 @@ pub fn apply(mods: &mut [ModEntry], action: OrderAction, index: usize) -> Result
     let (new_index, changed) = finish(mods, tracked, before);
     let enabled = mods.iter().filter(|entry| entry.enabled).count();
     let message = match (action, changed) {
-        (OrderAction::Up, false) => format!("{name} is already first"),
-        (OrderAction::Down, false) => format!("{name} is already last"),
-        (OrderAction::ToTop, false) => format!("{name} is already at the top"),
-        (OrderAction::ToBottom, false) => format!("{name} is already at the bottom"),
-        (OrderAction::EnabledToTop, false) => if enabled == 0 { "No mods are enabled, so there is nothing to move".to_string() } else { format!("The {enabled} enabled mod(s) are already together at the top") },
-        (OrderAction::Up | OrderAction::Down, true) => format!("Moved {name} to load order {}", new_index + 1),
-        (OrderAction::ToTop, true) => format!("Moved {name} to the top; it loads first, so every mod below it wins conflicts"),
-        (OrderAction::ToBottom, true) => format!("Moved {name} to the bottom; it loads last, so it wins conflicts"),
-        (OrderAction::EnabledToTop, true) => format!("Moved the {enabled} enabled mod(s) to the top in their current order; disabled mods follow"),
+        (OrderAction::Up, false) => tr!("{name} is already first", name),
+        (OrderAction::Down, false) => tr!("{name} is already last", name),
+        (OrderAction::ToTop, false) => tr!("{name} is already at the top", name),
+        (OrderAction::ToBottom, false) => tr!("{name} is already at the bottom", name),
+        (OrderAction::EnabledToTop, false) => if enabled == 0 { tr!("No mods are enabled, so there is nothing to move").to_string() } else { tr!("The {enabled} enabled mod(s) are already together at the top", enabled) },
+        (OrderAction::Up | OrderAction::Down, true) => tr!("Moved {name} to load order {new_index}", name, new_index = new_index + 1),
+        (OrderAction::ToTop, true) => tr!("Moved {name} to the top; it loads first, so every mod below it wins conflicts", name),
+        (OrderAction::ToBottom, true) => tr!("Moved {name} to the bottom; it loads last, so it wins conflicts", name),
+        (OrderAction::EnabledToTop, true) => tr!("Moved the {enabled} enabled mod(s) to the top in their current order; disabled mods follow", enabled),
     };
     Ok(Outcome { message, index: new_index, changed })
 }
 
 /// Move the mod at `from` so it ends up at position `to` (0-based, in the final list). This is what drag and drop does.
 pub fn move_to(mods: &mut [ModEntry], from: usize, to: usize) -> Result<Outcome> {
-    anyhow::ensure!(!mods.is_empty(), "there are no mods to move");
+    anyhow::ensure!(!mods.is_empty(), "{}", tr!("there are no mods to move"));
     sort_by_load_order(mods);
-    anyhow::ensure!(from < mods.len() && to < mods.len(), "that position is outside the mod list");
+    anyhow::ensure!(from < mods.len() && to < mods.len(), "{}", tr!("that position is outside the mod list"));
     let name = mods[from].name.clone();
     let tracked = (mods[from].name.clone(), mods[from].source.clone());
     let before = order_of(mods);
     relocate(mods, from, to);
     let (index, changed) = finish(mods, tracked, before);
-    Ok(Outcome { message: if changed { format!("Moved {name} to load order {}", index + 1) } else { format!("{name} stays at load order {}", index + 1) }, index, changed })
+    Ok(Outcome { message: if changed { tr!("Moved {name} to load order {index}", name, index = index + 1) } else { tr!("{name} stays at load order {index}", name, index = index + 1) }, index, changed })
 }
 
 /// Make `winner` load after every mod in `others` by moving only `winner`, to just below the lowest of them. This is the
 /// "make winner" action on the Conflicts page. Moving a mod changes every overlap it takes part in, not only this one.
 pub fn make_winner(mods: &mut [ModEntry], winner: &str, others: &[String]) -> Result<Outcome> {
-    anyhow::ensure!(!mods.is_empty(), "there are no mods to move");
+    anyhow::ensure!(!mods.is_empty(), "{}", tr!("there are no mods to move"));
     sort_by_load_order(mods);
     let from = mods.iter().position(|entry| entry.name == winner).with_context(|| format!("no mod named {winner}"))?;
     let lowest = others.iter().filter_map(|name| mods.iter().position(|entry| &entry.name == name)).max();
-    let Some(lowest) = lowest else { anyhow::bail!("none of the other mods are in the list") };
+    let Some(lowest) = lowest else { anyhow::bail!("{}", tr!("none of the other mods are in the list")) };
     let tracked = (mods[from].name.clone(), mods[from].source.clone());
     let before = order_of(mods);
     if from < lowest { relocate(mods, from, lowest); }
     let (index, changed) = finish(mods, tracked, before);
-    let message = if changed { format!("Moved {winner} to load order {}; it now loads after {}", index + 1, others.join(", ")) } else { format!("{winner} already loads after {}", others.join(", ")) };
+    let message = if changed { tr!("Moved {winner} to load order {index}; it now loads after {others}", winner, index = index + 1, others = others.join(", ")) } else { format!("{winner} already loads after {}", others.join(", ")) };
     Ok(Outcome { message, index, changed })
 }
 

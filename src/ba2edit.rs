@@ -2,6 +2,7 @@
 //! like) of a general archive in the library, change it, and repack the archive. The repack happens in a staging folder; the old
 //! archive is backed up and only then replaced, so a failure leaves it as it was.
 
+use crate::tr;
 use crate::{activity, ba2, bundles, fold_path, library, State};
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -40,15 +41,15 @@ pub fn save_text(state: &mut State, state_file: &Path, index: usize, name: &str,
     activity::logged(state_file, "Edit BA2", result, |message| message.clone())
 }
 fn save_text_unlogged(state: &mut State, state_file: &Path, index: usize, name: &str, text: &str) -> Result<String> {
-    let entry = state.mods.get(index).context("no mod is selected")?.clone();
-    anyhow::ensure!(entry.source.is_file() && crate::is_ba2_file(&entry.source), "{} is not a BA2 archive", entry.name);
+    let entry = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
+    anyhow::ensure!(entry.source.is_file() && crate::is_ba2_file(&entry.source), "{}", tr!("{name} is not a BA2 archive", name = entry.name));
     let library_dir = library::mods_dir(state_file);
-    let archive = entry.source.canonicalize().context("the archive is missing from the library")?;
-    anyhow::ensure!(archive.starts_with(library_dir.canonicalize().context("the mod library is missing")?), "refusing to change an archive outside the manager library");
-    anyhow::ensure!(text.len() <= MAX_TEXT_BYTES, "the text is larger than 4 MiB");
+    let archive = entry.source.canonicalize().context(tr!("the archive is missing from the library"))?;
+    anyhow::ensure!(archive.starts_with(library_dir.canonicalize().context(tr!("the mod library is missing"))?), tr!("refusing to change an archive outside the manager library"));
+    anyhow::ensure!(text.len() <= MAX_TEXT_BYTES, "{}", tr!("the text is larger than 4 MiB"));
     let original = read_text(&archive, name)?;
     let text = if original.contains("\r\n") && !text.contains("\r\n") { text.replace('\n', "\r\n") } else { text.to_string() };
-    if text == original { return Ok(format!("{name} is unchanged")); }
+    if text == original { return Ok(tr!("{name} is unchanged", name)); }
 
     let staging = library_dir.join(format!(".ba2-edit-{}", nanos()));
     fs::create_dir_all(&staging)?;
@@ -60,20 +61,20 @@ fn save_text_unlogged(state: &mut State, state_file: &Path, index: usize, name: 
             .with_context(|| format!("{name} was not found after extracting the archive"))?;
         fs::write(file.path(), text.as_bytes())?;
         let (_, has_textures) = ba2::source_kinds(&tree)?;
-        anyhow::ensure!(!has_textures, "the archive holds textures as well as general files, which a repack would split into two archives; extract it to edit it instead");
+        anyhow::ensure!(!has_textures, "{}", tr!("the archive holds textures as well as general files, which a repack would split into two archives; extract it to edit it instead"));
         let rebuilt = staging.join("rebuilt.ba2");
         ba2::pack(&tree, Some(&rebuilt), None)?;
-        let backup = state_file.parent().unwrap_or(Path::new(".")).join("Backups").join(format!("ba2-edit-{}", nanos())).join(archive.file_name().context("the archive has no name")?);
-        fs::create_dir_all(backup.parent().context("backup has no folder")?)?;
+        let backup = state_file.parent().unwrap_or(Path::new(".")).join("Backups").join(format!("ba2-edit-{}", nanos())).join(archive.file_name().context(tr!("the archive has no name"))?);
+        fs::create_dir_all(backup.parent().context(tr!("backup has no folder"))?)?;
         fs::copy(&archive, &backup)?;
         fs::rename(&rebuilt, &archive)?;
         Ok(backup)
     })();
     let _ = fs::remove_dir_all(&staging);
     let backup = outcome?;
-    let mut message = format!("Saved {name} in {} and repacked it; the previous archive is kept at {}", entry.name, backup.display());
-    if entry.enabled { state.deployment_pending = true; state.save_to(state_file)?; message += ". Deploy to apply it"; }
-    if bundles::is_bundle_archive(state, &entry.name) { message += ". This is a bundle's archive: rebuilding the bundle replaces it and drops this edit; edit the member mod instead to keep it"; }
+    let mut message = tr!("Saved {name} in {name2} and repacked it; the previous archive is kept at {backup}", name, name2 = entry.name, backup = backup.display());
+    if entry.enabled { state.deployment_pending = true; state.save_to(state_file)?; message += tr!(". Deploy to apply it"); }
+    if bundles::is_bundle_archive(state, &entry.name) { message += tr!(". This is a bundle's archive: rebuilding the bundle replaces it and drops this edit; edit the member mod instead to keep it"); }
     Ok(message)
 }
 

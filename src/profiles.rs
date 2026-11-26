@@ -2,6 +2,7 @@
 //! the tweak values and Pip-Boy colors that were set in the INI files. Saving, loading, renaming and deleting all live here so the
 //! TUI and the GUI behave identically.
 
+use crate::tr;
 use crate::{pipboy::{PipboySession, Rgb, Target}, tweaks::{self, TweakSession, Value}, Profile, State};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -24,9 +25,9 @@ const MAX_NAME_CHARS: usize = 60;
 
 fn clean_name(name: &str) -> Result<String> {
     let name = name.trim();
-    anyhow::ensure!(!name.is_empty(), "a profile needs a name");
+    anyhow::ensure!(!name.is_empty(), "{}", tr!("a profile needs a name"));
     anyhow::ensure!(name.chars().count() <= MAX_NAME_CHARS, "profile names are limited to {MAX_NAME_CHARS} characters");
-    anyhow::ensure!(!name.chars().any(char::is_control), "profile names cannot contain control characters");
+    anyhow::ensure!(!name.chars().any(char::is_control), "{}", tr!("profile names cannot contain control characters"));
     Ok(name.to_string())
 }
 fn position(state: &State, name: &str) -> Option<usize> { state.profiles.iter().position(|profile| profile.name.eq_ignore_ascii_case(name.trim())) }
@@ -47,8 +48,9 @@ pub fn capture_settings(prefix: &Path) -> ProfileSettings {
 pub struct Saved { pub name: String, pub replaced: bool, pub enabled: usize, pub tweaks: usize, pub colors: usize }
 impl Saved {
     pub fn summary(&self) -> String {
-        let verb = if self.replaced { "Updated" } else { "Saved" };
-        format!("{verb} profile '{}': {} enabled mod(s), {} tweak(s), {} Pip-Boy color(s)", self.name, self.enabled, self.tweaks, self.colors)
+        let (name, enabled, tweaks, colors) = (&self.name, self.enabled, self.tweaks, self.colors);
+        if self.replaced { tr!("Updated profile '{name}': {enabled} enabled mod(s), {tweaks} tweak(s), {colors} Pip-Boy color(s)", name, enabled, tweaks, colors) }
+        else { tr!("Saved profile '{name}': {enabled} enabled mod(s), {tweaks} tweak(s), {colors} Pip-Boy color(s)", name, enabled, tweaks, colors) }
     }
 }
 
@@ -81,7 +83,7 @@ pub fn update_profile(state: &mut State, name: &str) -> Result<Saved> {
 pub fn rename_profile(state: &mut State, name: &str, new_name: &str) -> Result<()> {
     let index = position(state, name).with_context(|| format!("no profile named '{name}'"))?;
     let new_name = clean_name(new_name)?;
-    anyhow::ensure!(position(state, &new_name).is_none_or(|other| other == index), "a profile named '{new_name}' already exists");
+    anyhow::ensure!(position(state, &new_name).is_none_or(|other| other == index), tr!("a profile named '{new_name}' already exists"));
     state.profiles[index].name = new_name;
     Ok(())
 }
@@ -133,7 +135,7 @@ pub fn apply_settings(prefix: &Path, settings: &ProfileSettings, backups_dir: &P
     for (slug, hex) in &settings.pipboy {
         match (Target::from_slug(slug), Rgb::parse_hex(hex)) {
             (Some(target), Ok(color)) => pipboy_session.set_color(target, color),
-            (None, _) => outcome.skipped.push(format!("{slug}: unknown Pip-Boy screen")),
+            (None, _) => outcome.skipped.push(tr!("{slug}: unknown Pip-Boy screen", slug)),
             (_, Err(error)) => outcome.skipped.push(format!("{slug}: {error:#}")),
         }
     }
@@ -158,13 +160,13 @@ pub struct LoadReport {
 }
 impl LoadReport {
     pub fn summary(&self) -> String {
-        let mut text = format!("Loaded profile '{}': {} enabled mod(s)", self.name, self.mods.enabled);
-        if !self.mods.missing.is_empty() { text += &format!(", {} saved mod(s) no longer exist ({})", self.mods.missing.len(), self.mods.missing.join(", ")); }
+        let mut text = tr!("Loaded profile '{name}': {enabled} enabled mod(s)", name = self.name, enabled = self.mods.enabled);
+        if !self.mods.missing.is_empty() { text += &tr!(", {missing} saved mod(s) no longer exist ({missing2})", missing = self.mods.missing.len(), missing2 = self.mods.missing.join(", ")); }
         if let Some(settings) = &self.settings {
-            text += &format!(", {} tweak(s) and {} Pip-Boy color(s) written", settings.tweaks, settings.colors);
-            if !settings.skipped.is_empty() { text += &format!(", skipped: {}", settings.skipped.join("; ")); }
+            text += &tr!(", {tweaks} tweak(s) and {colors} Pip-Boy color(s) written", tweaks = settings.tweaks, colors = settings.colors);
+            if !settings.skipped.is_empty() { text += &tr!(", skipped: {skipped}", skipped = settings.skipped.join("; ")); }
         }
-        if let Some(error) = &self.settings_error { text += &format!(". Settings were not applied: {error}"); }
+        if let Some(error) = &self.settings_error { text += &tr!(". Settings were not applied: {error}", error); }
         if let Some(note) = self.settings_note { text += &format!(". {note}"); }
         text
     }
@@ -179,7 +181,7 @@ pub fn load_profile(state: &mut State, name: &str, mods_only: bool, backups_dir:
     if !mods_only {
         match (&settings, state.prefix.as_deref()) {
             (Some(settings), Some(prefix)) => match apply_settings(prefix, settings, backups_dir) { Ok(outcome) => applied = Some(outcome), Err(error) => settings_error = Some(format!("{error:#}")) },
-            (Some(_), None) => settings_note = Some("This profile has settings, but no Proton/Wine prefix is set, so they were not applied"),
+            (Some(_), None) => settings_note = Some(tr!("This profile has settings, but no Proton/Wine prefix is set, so they were not applied")),
             (None, _) => {}
         }
     }
@@ -190,10 +192,10 @@ pub fn load_profile(state: &mut State, name: &str, mods_only: bool, backups_dir:
 /// One-line description for lists: `Base (3 enabled, 12 tweaks, 1 Pip-Boy color)`.
 pub fn describe(profile: &Profile) -> String {
     let settings = match &profile.settings {
-        Some(settings) => format!("{} tweak(s), {} Pip-Boy color(s)", settings.tweaks.len(), settings.pipboy.len()),
+        Some(settings) => tr!("{tweaks} tweak(s), {pipboy} Pip-Boy color(s)", tweaks = settings.tweaks.len(), pipboy = settings.pipboy.len()),
         None => "no settings".to_string(),
     };
-    format!("{} ({} enabled, {settings})", profile.name, profile.enabled.len())
+    tr!("{name} ({enabled} enabled, {settings})", settings, name = profile.name, enabled = profile.enabled.len())
 }
 
 /// What the user asked for on the Profiles page. Both frontends build one of these and hand it to [`perform`].
@@ -206,7 +208,7 @@ pub enum ActionKind { SaveNew, Update, Rename, Delete, Load, LoadModsOnly }
 impl ActionKind {
     pub const ALL: [ActionKind; 6] = [ActionKind::SaveNew, ActionKind::Update, ActionKind::Rename, ActionKind::Delete, ActionKind::Load, ActionKind::LoadModsOnly];
     pub fn label(self) -> &'static str {
-        match self { Self::SaveNew => "Save as new profile", Self::Update => "Update from current", Self::Rename => "Rename", Self::Delete => "Delete", Self::Load => "Load", Self::LoadModsOnly => "Load mods only" }
+        match self { Self::SaveNew => tr!("Save as new profile"), Self::Update => tr!("Update from current"), Self::Rename => tr!("Rename"), Self::Delete => tr!("Delete"), Self::Load => tr!("Load"), Self::LoadModsOnly => tr!("Load mods only") }
     }
     pub fn index(self) -> usize { match self { Self::SaveNew => 0, Self::Update => 1, Self::Rename => 2, Self::Delete => 3, Self::Load => 4, Self::LoadModsOnly => 5 } }
     /// Everything except saving a new profile works on an existing one.
@@ -233,8 +235,8 @@ pub fn perform(state: &mut State, action: Action, backups_dir: &Path) -> Result<
     Ok(match action {
         Action::SaveNew(name) => done(save_profile(state, name, false)?.summary()),
         Action::Update(name) => done(update_profile(state, name)?.summary()),
-        Action::Rename(name, new_name) => { rename_profile(state, name, new_name)?; done(format!("Renamed profile '{name}' to '{}'", new_name.trim())) }
-        Action::Delete(name) => { delete_profile(state, name)?; done(format!("Deleted profile '{name}'")) }
+        Action::Rename(name, new_name) => { rename_profile(state, name, new_name)?; done(tr!("Renamed profile '{name}' to '{new_name}'", name, new_name = new_name.trim())) }
+        Action::Delete(name) => { delete_profile(state, name)?; done(tr!("Deleted profile '{name}'", name)) }
         Action::Load { name, mods_only } => {
             let report = load_profile(state, name, mods_only, backups_dir)?;
             let ini_changed = report.settings.as_ref().is_some_and(|settings| settings.tweaks + settings.colors > 0);

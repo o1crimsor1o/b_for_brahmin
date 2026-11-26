@@ -1,6 +1,7 @@
 //! Themes shared by the TUI and the GUI: a fixed set of twelve color roles, built-in themes (the six original ones plus the four from
 //! the original F76Manager), user themes stored as JSON files, and import of the original app's `.f76theme` packages.
 
+use crate::tr;
 use crate::{shared_config::EnvLookup, ThemeId};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -56,7 +57,7 @@ pub enum Role { BackgroundDark, Surface, SurfaceLight, Primary, Accent, Text, Te
 impl Role {
     pub const ALL: [Role; 12] = [Role::BackgroundDark, Role::Surface, Role::SurfaceLight, Role::Primary, Role::Accent, Role::Text, Role::TextMuted, Role::Border, Role::Danger, Role::Success, Role::Warning, Role::OnPrimary];
     pub fn label(self) -> &'static str {
-        match self { Self::BackgroundDark => "Background", Self::Surface => "Panels", Self::SurfaceLight => "Raised panels", Self::Primary => "Primary", Self::Accent => "Accent", Self::Text => "Text", Self::TextMuted => "Muted text", Self::Border => "Borders", Self::Danger => "Errors", Self::Success => "Success", Self::Warning => "Warnings", Self::OnPrimary => "Text on primary" }
+        match self { Self::BackgroundDark => tr!("Background"), Self::Surface => tr!("Panels"), Self::SurfaceLight => tr!("Raised panels"), Self::Primary => tr!("Primary"), Self::Accent => tr!("Accent"), Self::Text => tr!("Text"), Self::TextMuted => tr!("Muted text"), Self::Border => tr!("Borders"), Self::Danger => tr!("Errors"), Self::Success => tr!("Success"), Self::Warning => tr!("Warnings"), Self::OnPrimary => tr!("Text on primary") }
     }
     /// Short key used by the TUI's `name=#hex` editor.
     pub fn key(self) -> &'static str {
@@ -124,11 +125,11 @@ impl Theme {
             let ratio = front.over(back).contrast(back);
             if ratio < minimum { found.push(format!("{what} is hard to read (contrast {ratio:.1}:1, aim for {minimum:.0}:1 or more)")); }
         };
-        check("Text on the background", self.text, self.background, 4.5);
-        check("Text on panels", self.text, self.surface, 4.5);
-        check("Muted text", self.text_muted, self.surface, 3.0);
-        check("Text on the primary color", self.on_primary, self.primary, 4.5);
-        check("Error color", self.danger, self.surface, 3.0);
+        check(tr!("Text on the background"), self.text, self.background, 4.5);
+        check(tr!("Text on panels"), self.text, self.surface, 4.5);
+        check(tr!("Muted text"), self.text_muted, self.surface, 3.0);
+        check(tr!("Text on the primary color"), self.on_primary, self.primary, 4.5);
+        check(tr!("Error color"), self.danger, self.surface, 3.0);
         found
     }
 }
@@ -192,7 +193,7 @@ pub fn load_all(dir: &Path) -> (Vec<Theme>, Vec<String>) {
     for path in files {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         match fs::read_to_string(&path).map_err(anyhow::Error::from).and_then(|text| serde_json::from_str::<Theme>(&text).map_err(anyhow::Error::from)) {
-            Ok(theme) if themes.iter().any(|existing| existing.id == theme.id) => warnings.push(format!("{name}: id '{}' is already taken, skipped", theme.id)),
+            Ok(theme) if themes.iter().any(|existing| existing.id == theme.id) => warnings.push(tr!("{name}: id '{id}' is already taken, skipped", name, id = theme.id)),
             Ok(theme) => themes.push(theme),
             Err(error) => warnings.push(format!("{name}: {error}")),
         }
@@ -210,7 +211,7 @@ pub fn find_or_default<'a>(themes: &'a [Theme], id: &str) -> &'a Theme {
 /// Save a user theme as `<dir>/<id>.json`. A built-in id cannot be overwritten; the id is made unique by the caller via [`unique_id`].
 pub fn save_user_theme(dir: &Path, theme: &Theme) -> Result<PathBuf> {
     anyhow::ensure!(!is_builtin(&theme.id), "'{}' is a built-in theme and cannot be overwritten; save a copy under a new name", theme.name);
-    anyhow::ensure!(theme.id == slug(&theme.id), "theme id must be lower-case letters, digits and dashes");
+    anyhow::ensure!(theme.id == slug(&theme.id), "{}", tr!("theme id must be lower-case letters, digits and dashes"));
     fs::create_dir_all(dir)?;
     let path = dir.join(format!("{}.json", theme.id));
     crate::atomic_write(&path, serde_json::to_string_pretty(theme)?.as_bytes())?;
@@ -218,7 +219,7 @@ pub fn save_user_theme(dir: &Path, theme: &Theme) -> Result<PathBuf> {
 }
 
 pub fn delete_user_theme(dir: &Path, id: &str) -> Result<()> {
-    anyhow::ensure!(!is_builtin(id), "built-in themes cannot be deleted");
+    anyhow::ensure!(!is_builtin(id), "{}", tr!("built-in themes cannot be deleted"));
     let path = dir.join(format!("{}.json", slug(id)));
     anyhow::ensure!(path.is_file(), "no user theme '{id}'");
     fs::remove_file(path)?;
@@ -239,14 +240,14 @@ const MAX_THEME_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// The returned theme has a fresh id (derived from its name) so it never collides with an existing one.
 pub fn import_theme(path: &Path, dir: &Path) -> Result<Theme> {
     anyhow::ensure!(path.is_file(), "{} is not a file", path.display());
-    anyhow::ensure!(fs::metadata(path)?.len() <= MAX_THEME_FILE_BYTES, "theme file is larger than 2 MiB");
+    anyhow::ensure!(fs::metadata(path)?.len() <= MAX_THEME_FILE_BYTES, "{}", tr!("theme file is larger than 2 MiB"));
     let extension = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let mut theme = match extension.as_str() {
         "f76theme" | "zip" => parse_package(path)?,
-        "json" => serde_json::from_str::<Theme>(&fs::read_to_string(path)?).context("not a valid theme file")?,
-        _ => anyhow::bail!("themes are .f76theme or .json files"),
+        "json" => serde_json::from_str::<Theme>(&fs::read_to_string(path)?).context(tr!("not a valid theme file"))?,
+        _ => anyhow::bail!("{}", tr!("themes are .f76theme or .json files")),
     };
-    anyhow::ensure!(!theme.name.trim().is_empty(), "the theme has no name");
+    anyhow::ensure!(!theme.name.trim().is_empty(), "{}", tr!("the theme has no name"));
     theme.name = theme.name.trim().to_string();
     theme.id = unique_id(dir, &theme.name);
     Ok(theme)
@@ -256,10 +257,10 @@ fn parse_package(path: &Path) -> Result<Theme> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Manifest { display_name: Option<String>, id: Option<String>, tokens: std::collections::BTreeMap<String, String> }
-    let mut zip = zip::ZipArchive::new(fs::File::open(path)?).context("not a valid .f76theme package")?;
+    let mut zip = zip::ZipArchive::new(fs::File::open(path)?).context(tr!("not a valid .f76theme package"))?;
     let mut manifest = String::new();
-    zip.by_name("manifest.json").context("package has no manifest.json")?.take(MAX_THEME_FILE_BYTES).read_to_string(&mut manifest)?;
-    let manifest: Manifest = serde_json::from_str(&manifest).context("manifest.json is not valid")?;
+    zip.by_name("manifest.json").context(tr!("package has no manifest.json"))?.take(MAX_THEME_FILE_BYTES).read_to_string(&mut manifest)?;
+    let manifest: Manifest = serde_json::from_str(&manifest).context(tr!("manifest.json is not valid"))?;
     let token = |name: &str| -> Result<Color> { Color::parse(manifest.tokens.get(name).with_context(|| format!("manifest is missing the '{name}' color"))?).with_context(|| format!("bad '{name}' color")) };
     Ok(Theme {
         id: manifest.id.clone().unwrap_or_default(),

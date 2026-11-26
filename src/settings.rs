@@ -5,6 +5,7 @@
 //! Paths cannot change while files are deployed: the manager would lose track of files it put in the old game folder, and the BA2
 //! aliases it wrote into the old prefix's INI lists. Undeploy first, or use the Live/PTS switch, which keeps both records.
 
+use crate::tr;
 use crate::{activity, archive, i18n::{self, Language}, library, normalize_game_dir, shared_config, theme, State};
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}};
@@ -19,23 +20,23 @@ impl Setting {
     pub const ALL: [Setting; 10] = [Setting::GameDir, Setting::Prefix, Setting::Redetect, Setting::DeployMode, Setting::Language, Setting::SevenZip, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
     pub fn label(self) -> &'static str {
         match self {
-            Self::GameDir => "Game folder", Self::Prefix => "Proton/Wine prefix", Self::Redetect => "Detect paths again", Self::DeployMode => "Deployment mode", Self::Language => "Language",
-            Self::SevenZip => "7-Zip program", Self::EmptyTrash => "Empty the Trash", Self::PruneBackups => "Remove old deployment backups",
-            Self::ClearActivity => "Clear the activity log", Self::Reset => "Reset settings",
+            Self::GameDir => tr!("Game folder"), Self::Prefix => tr!("Proton/Wine prefix"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
+            Self::SevenZip => tr!("7-Zip program"), Self::EmptyTrash => tr!("Empty the Trash"), Self::PruneBackups => tr!("Remove old deployment backups"),
+            Self::ClearActivity => tr!("Clear the activity log"), Self::Reset => tr!("Reset settings"),
         }
     }
     pub fn hint(self) -> &'static str {
         match self {
-            Self::GameDir => "The folder with Fallout76.exe and Data. Cannot change while files are deployed",
-            Self::Prefix => "Where the INI files live (Documents/My Games/Fallout 76). Cannot change while files are deployed",
-            Self::Redetect => "Find the game folder and prefix again through Steam and the other launchers",
-            Self::DeployMode => "Symlinks into Data, or copies. Applies on the next deploy",
-            Self::Language => "The interface language. Automatic follows LANG",
-            Self::SevenZip => "Used to import .7z and .rar archives. Blank finds 7zz, 7z or 7za on PATH",
-            Self::EmptyTrash => "Permanently delete the mods you moved to the Trash",
-            Self::PruneBackups => "Keep the 10 newest backups made by deploys, undeploys and restores; INI backups are not touched",
-            Self::ClearActivity => "Start the activity log afresh",
-            Self::Reset => "Detect paths again, use symlinks, the default theme and 7-Zip from PATH. Mods, groups and profiles are kept",
+            Self::GameDir => tr!("The folder with Fallout76.exe and Data. Cannot change while files are deployed"),
+            Self::Prefix => tr!("Where the INI files live (Documents/My Games/Fallout 76). Cannot change while files are deployed"),
+            Self::Redetect => tr!("Find the game folder and prefix again through Steam and the other launchers"),
+            Self::DeployMode => tr!("Symlinks into Data, or copies. Applies on the next deploy"),
+            Self::Language => tr!("The interface language. Automatic follows LANG"),
+            Self::SevenZip => tr!("Used to import .7z and .rar archives. Blank finds 7zz, 7z or 7za on PATH"),
+            Self::EmptyTrash => tr!("Permanently delete the mods you moved to the Trash"),
+            Self::PruneBackups => tr!("Keep the 10 newest backups made by deploys, undeploys and restores; INI backups are not touched"),
+            Self::ClearActivity => tr!("Start the activity log afresh"),
+            Self::Reset => tr!("Detect paths again, use symlinks, the default theme and 7-Zip from PATH. Mods, groups and profiles are kept"),
         }
     }
     /// A path is typed or picked for it.
@@ -47,7 +48,7 @@ impl Setting {
 /// Where the manager keeps its own files, for the Settings page.
 pub fn locations(state_file: &Path) -> Vec<(&'static str, PathBuf)> {
     let dir = state_file.parent().unwrap_or(Path::new(".")).to_path_buf();
-    vec![("State file", state_file.to_path_buf()), ("Mod library", library::mods_dir(state_file)), ("Trash", library::trash_dir(state_file)),
+    vec![(tr!("State file"), state_file.to_path_buf()), (tr!("Mod library"), library::mods_dir(state_file)), ("Trash", library::trash_dir(state_file)),
         ("Backups", dir.join("Backups")), ("Activity log", activity::log_path(state_file)), ("Themes", theme::themes_dir(state_file))]
 }
 
@@ -63,26 +64,25 @@ fn deployment_backups(state_file: &Path) -> Vec<PathBuf> {
 }
 fn trash_items(state_file: &Path) -> Vec<PathBuf> { fs::read_dir(library::trash_dir(state_file)).into_iter().flatten().flatten().map(|entry| entry.path()).collect() }
 fn total_size(paths: &[PathBuf]) -> u64 { paths.iter().filter_map(|path| library::size_on_disk(path).ok()).sum() }
-fn plural(count: usize, one: &str, many: &str) -> String { format!("{count} {}", if count == 1 { one } else { many }) }
 
 /// The current value of every setting, in [`Setting::ALL`] order. This reads the disk (Trash and backup sizes), so the interfaces
 /// call it when the page opens and after a change, not on every frame.
 pub fn values(state: &State, state_file: &Path) -> Vec<(Setting, String)> {
     let shown = |path: &Option<PathBuf>, none: &str| path.as_deref().map(|path| path.display().to_string()).unwrap_or_else(|| none.to_string());
     Setting::ALL.into_iter().map(|setting| (setting, match setting {
-        Setting::GameDir => shown(&state.game_dir, "not set"),
-        Setting::Prefix => shown(&state.prefix, "not set"),
+        Setting::GameDir => shown(&state.game_dir, tr!("not set")),
+        Setting::Prefix => shown(&state.prefix, tr!("not set")),
         Setting::Redetect => String::new(),
         Setting::DeployMode => if state.virtual_mode { "symlinks".into() } else { "copies".into() },
         Setting::Language => language_value(state.language.as_deref(), &|name| std::env::var_os(name)),
         Setting::SevenZip => match (&state.seven_zip, archive::archive_tool(state.seven_zip.as_deref())) {
             (Some(chosen), _) => chosen.display().to_string(),
-            (None, Some(found)) => format!("automatic ({})", found.display()),
+            (None, Some(found)) => tr!("automatic ({found})", found = found.display()),
             (None, None) => "automatic (none found on PATH)".into(),
         },
-        Setting::EmptyTrash => { let items = trash_items(state_file); format!("{}, {}", plural(items.len(), "item", "items"), library::format_size(total_size(&items))) }
-        Setting::PruneBackups => { let backups = deployment_backups(state_file); format!("{}, {}", plural(backups.len(), "deployment backup", "deployment backups"), library::format_size(total_size(&backups))) }
-        Setting::ClearActivity => plural(activity::recent(state_file, usize::MAX).len(), "entry", "entries"),
+        Setting::EmptyTrash => { let items = trash_items(state_file); tr!("{count} item(s), {size}", count = items.len(), size = library::format_size(total_size(&items))) }
+        Setting::PruneBackups => { let backups = deployment_backups(state_file); tr!("{count} deployment backup(s), {size}", count = backups.len(), size = library::format_size(total_size(&backups))) }
+        Setting::ClearActivity => tr!("{count} entries", count = activity::recent(state_file, usize::MAX).len()),
         Setting::Reset => String::new(),
     })).collect()
 }
@@ -107,25 +107,25 @@ fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, pat
     let before = state.clone_for_settings();
     match setting {
         Setting::GameDir => {
-            let path = path.context("choose the Fallout 76 folder")?;
+            let path = path.context(tr!("choose the Fallout 76 folder"))?;
             let game = normalize_game_dir(&path).with_context(|| format!("{} has no Fallout76.exe or Data folder", path.display()))?;
-            if state.game_dir.as_ref() == Some(&game) { return Ok(format!("The game folder is already {}", game.display())); }
-            ensure_nothing_deployed(state, "game folder")?;
+            if state.game_dir.as_ref() == Some(&game) { return Ok(tr!("The game folder is already {game}", game = game.display())); }
+            ensure_nothing_deployed(state, tr!("game folder"))?;
             state.game_dir = Some(game.clone());
-            save(state, state_file, before, format!("Game folder set to {}", game.display()))
+            save(state, state_file, before, tr!("Game folder set to {game}", game = game.display()))
         }
         Setting::Prefix => {
-            let path = path.context("choose the Proton/Wine prefix")?;
+            let path = path.context(tr!("choose the Proton/Wine prefix"))?;
             anyhow::ensure!(is_prefix(&path), "{} does not look like a Wine prefix (no drive_c or Documents folder)", path.display());
-            if state.prefix.as_ref() == Some(&path) { return Ok(format!("The prefix is already {}", path.display())); }
+            if state.prefix.as_ref() == Some(&path) { return Ok(tr!("The prefix is already {path}", path = path.display())); }
             ensure_nothing_deployed(state, "prefix")?;
             state.prefix = Some(path.clone());
-            save(state, state_file, before, format!("Prefix set to {}", path.display()))
+            save(state, state_file, before, tr!("Prefix set to {path}", path = path.display()))
         }
         Setting::SevenZip => {
             if let Some(path) = &path { anyhow::ensure!(archive::is_executable(path), "{} is not an executable program", path.display()); }
             state.seven_zip = path.clone();
-            save(state, state_file, before, match path { Some(path) => format!("7-Zip program set to {}", path.display()), None => "7-Zip is found on PATH again".into() })
+            save(state, state_file, before, match path { Some(path) => tr!("7-Zip program set to {path}", path = path.display()), None => "7-Zip is found on PATH again".into() })
         }
         other => anyhow::bail!("{} does not take a path", other.label()),
     }
@@ -133,7 +133,7 @@ fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, pat
 
 /// The Language row's value: the chosen language, or "automatic" with the one the system gives.
 fn language_value(choice: Option<&str>, var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> String {
-    match choice.and_then(Language::from_code) { Some(language) => language.native_name().into(), None => format!("automatic ({})", Language::from_env(var).native_name()) }
+    match choice.and_then(Language::from_code) { Some(language) => language.native_name().into(), None => tr!("automatic ({native_name})", native_name = Language::from_env(var).native_name()) }
 }
 /// Choose the interface language; `None` follows the system. The new language takes effect at once.
 pub fn set_language(state: &mut State, state_file: &Path, language: Option<Language>) -> Result<String> {
@@ -143,9 +143,12 @@ pub fn set_language(state: &mut State, state_file: &Path, language: Option<Langu
 fn set_language_unlogged(state: &mut State, state_file: &Path, language: Option<Language>) -> Result<String> {
     let before = state.clone_for_settings();
     state.language = language.map(|language| language.code().to_string());
-    let message = format!("Language: {}", language_value(state.language.as_deref(), &|name| std::env::var_os(name)));
-    let saved = save(state, state_file, before, message);
+    // switch first, so the confirmation is in the language just chosen
+    let previous = i18n::current();
     i18n::apply(state);
+    let message = tr!("Language: {name}", name = language_value(state.language.as_deref(), &|name| std::env::var_os(name)));
+    let saved = save(state, state_file, before, message);
+    if saved.is_err() { i18n::set(previous); }
     saved
 }
 /// Run a setting that is an action. The interfaces ask first for the ones that [`need confirmation`](Setting::needs_confirmation).
@@ -164,16 +167,16 @@ fn run_unlogged(state: &mut State, state_file: &Path, setting: Setting, discover
             if (game.is_some() && game != state.game_dir) || (prefix.is_some() && prefix != state.prefix) { ensure_nothing_deployed(state, "paths")?; }
             if game.is_some() { state.game_dir = game; }
             if prefix.is_some() { state.prefix = prefix; }
-            let found = format!("game folder {}, prefix {}", state.game_dir.as_deref().map_or("not found".into(), |path| path.display().to_string()), state.prefix.as_deref().map_or("not found".into(), |path| path.display().to_string()));
-            if setting == Setting::Redetect { return save(state, state_file, before, format!("Detected {found}")); }
+            let found = tr!("game folder {path}, prefix {path2}", path = state.game_dir.as_deref().map_or("not found".into(), |path| path.display().to_string()), path2 = state.prefix.as_deref().map_or("not found".into(), |path| path.display().to_string()));
+            if setting == Setting::Redetect { return save(state, state_file, before, tr!("Detected {found}", found)); }
             state.virtual_mode = true; state.virtual_mode_configured = true; state.seven_zip = None; state.language = None; i18n::apply(state); state.theme_id = String::new(); state.theme = crate::ThemeId::default();
-            save(state, state_file, before, format!("Settings reset: {found}, symlink deployment, the default theme and 7-Zip from PATH"))
+            save(state, state_file, before, tr!("Settings reset: {found}, symlink deployment, the default theme and 7-Zip from PATH", found))
         }
         Setting::DeployMode => {
             state.virtual_mode = !state.virtual_mode; state.virtual_mode_configured = true;
             if !state.deployed_files.is_empty() { state.deployment_pending = true; }
             let mode = if state.virtual_mode { "symlinks" } else { "copies" };
-            save(state, state_file, before, format!("Deployment mode: {mode}; applies on the next deploy"))
+            save(state, state_file, before, tr!("Deployment mode: {mode}; applies on the next deploy", mode))
         }
         Setting::Language => {
             // automatic, then each language in turn, then automatic again
@@ -185,18 +188,18 @@ fn run_unlogged(state: &mut State, state_file: &Path, setting: Setting, discover
             let items = trash_items(state_file);
             let bytes = total_size(&items);
             for item in &items { if item.is_dir() { fs::remove_dir_all(item) } else { fs::remove_file(item) }.with_context(|| format!("deleting {}", item.display()))?; }
-            Ok(format!("Emptied the Trash: deleted {}, {}", plural(items.len(), "item", "items"), library::format_size(bytes)))
+            Ok(tr!("Emptied the Trash: deleted {count} item(s), {bytes}", count = items.len(), bytes = library::format_size(bytes)))
         }
         Setting::PruneBackups => {
             let old: Vec<PathBuf> = deployment_backups(state_file).into_iter().skip(DEPLOY_BACKUPS_KEPT).collect();
             let bytes = total_size(&old);
             for backup in &old { fs::remove_dir_all(backup).with_context(|| format!("deleting {}", backup.display()))?; }
-            Ok(format!("Removed {}, {}; the newest {DEPLOY_BACKUPS_KEPT} are kept", plural(old.len(), "old deployment backup", "old deployment backups"), library::format_size(bytes)))
+            Ok(tr!("Removed {count} old deployment backup(s), {bytes}; the newest {kept} are kept", count = old.len(), bytes = library::format_size(bytes), kept = DEPLOY_BACKUPS_KEPT))
         }
         Setting::ClearActivity => {
             let path = activity::log_path(state_file);
             if path.exists() { fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?; }
-            Ok("Cleared the activity log".into())
+            Ok(tr!("Cleared the activity log").into())
         }
         other => anyhow::bail!("{} takes a path; choose one", other.label()),
     }
@@ -278,11 +281,11 @@ mod tests {
         dir.write("state/Backups/ini-5-Fallout76Custom.ini.bak", b"ini");
         activity::record(&state_file, "Deploy", true, "ok");
         let shown = values(&state, &state_file);
-        assert_eq!(shown.iter().find(|(setting, _)| *setting == Setting::EmptyTrash).unwrap().1, "2 items, 8 B");
-        assert_eq!(shown.iter().find(|(setting, _)| *setting == Setting::PruneBackups).unwrap().1, "12 deployment backups, 12 B");
-        assert_eq!(run(&mut state, &state_file, Setting::EmptyTrash).unwrap(), "Emptied the Trash: deleted 2 items, 8 B");
+        assert_eq!(shown.iter().find(|(setting, _)| *setting == Setting::EmptyTrash).unwrap().1, "2 item(s), 8 B");
+        assert_eq!(shown.iter().find(|(setting, _)| *setting == Setting::PruneBackups).unwrap().1, "12 deployment backup(s), 12 B");
+        assert_eq!(run(&mut state, &state_file, Setting::EmptyTrash).unwrap(), "Emptied the Trash: deleted 2 item(s), 8 B");
         assert!(trash_items(&state_file).is_empty());
-        assert!(run(&mut state, &state_file, Setting::PruneBackups).unwrap().starts_with("Removed 2 old deployment backups"));
+        assert!(run(&mut state, &state_file, Setting::PruneBackups).unwrap().starts_with("Removed 2 old deployment backup(s)"));
         assert!(!dir.path().join("state/Backups/deploy-1").exists() && !dir.path().join("state/Backups/deploy-2").exists() && dir.path().join("state/Backups/deploy-3").exists());
         assert!(dir.path().join("state/Backups/ini-5-Fallout76Custom.ini.bak").exists(), "INI backups are not touched");
         run(&mut state, &state_file, Setting::ClearActivity).unwrap();

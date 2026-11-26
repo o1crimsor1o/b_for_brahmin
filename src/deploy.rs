@@ -2,6 +2,7 @@
 //! Everything here works on a [`State`] and a state-file path and knows nothing about either interface, so the TUI and the GUI deploy
 //! identically and the whole flow can be tested against a temporary directory.
 
+use crate::tr;
 use crate::{
     ini_docs::{IniDocs, IniTarget}, merge,
     archive::validate_archive_path, atomic_write, backup_ini, ba2, clear_managed_archive_list, custom_ini_path, deployment_source_info, fold_path, hash_file, sync_managed_archive_list,
@@ -15,14 +16,14 @@ fn nanos() -> Result<u128> { Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as
 impl State {
     /// The game's `Data` folder: the configured game directory plus `Data`, unless it already points at `Data`.
     pub fn data_dir(&self) -> Result<PathBuf> {
-        let game = self.game_dir.as_ref().context("the game directory is not set; choose the Fallout 76 install folder first")?;
+        let game = self.game_dir.as_ref().context(tr!("the game directory is not set; choose the Fallout 76 install folder first"))?;
         Ok(if game.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("Data")) { game.clone() } else { game.join("Data") })
     }
     /// Write the state file atomically (creating its folder if needed).
     pub fn save_to(&self, path: &Path) -> Result<()> { atomic_write(path, &serde_json::to_vec_pretty(self)?) }
 }
 
-fn backups_root(state_file: &Path) -> Result<PathBuf> { Ok(state_file.parent().context("the state file has no folder")?.join("Backups")) }
+fn backups_root(state_file: &Path) -> Result<PathBuf> { Ok(state_file.parent().context(tr!("the state file has no folder"))?.join("Backups")) }
 
 /// First component of a deployed path that goes to the game's install folder (next to `Fallout76.exe`) instead of `Data`.
 pub const GAME_ROOT: &str = "@game";
@@ -41,13 +42,13 @@ pub fn target_of(data: &Path, relative: &Path) -> PathBuf { let (base, rest) = s
 fn ensure_safe(data: &Path, relative: &Path) -> Result<()> {
     validate_relative(relative)?;
     let (base, rest) = split_root(data, relative);
-    if base != data { anyhow::ensure!(rest.components().next().is_some_and(|first| !first.as_os_str().eq_ignore_ascii_case("Data")), "a file for the install folder cannot go into Data: {}", relative.display()); }
+    if base != data { anyhow::ensure!(rest.components().next().is_some_and(|first| !first.as_os_str().eq_ignore_ascii_case("Data")), "{}", tr!("a file for the install folder cannot go into Data: {path}", path = relative.display())); }
     ensure_safe_parent(&base, &rest)
 }
 
 /// Write `contents` to `target` through a temporary file and a rename.
 fn write_file(target: &Path, contents: &[u8]) -> Result<()> {
-    let parent = target.parent().context("target has no parent")?;
+    let parent = target.parent().context(tr!("target has no parent"))?;
     let temporary = parent.join(format!(".f76manager-install-{}", nanos()?));
     fs::write(&temporary, contents)?;
     if let Err(error) = fs::rename(&temporary, target) { let _ = fs::remove_file(&temporary); return Err(error.into()); }
@@ -56,7 +57,7 @@ fn write_file(target: &Path, contents: &[u8]) -> Result<()> {
 
 /// The merged contents of a config file: the original game file (if the manager merged onto one) with each mod's copy on top.
 fn merged_content(format: merge::Format, base: Option<&Path>, layers: &[(String, PathBuf)]) -> Result<Vec<u8>> {
-    let base = base.map(fs::read).transpose().context("reading the original game file")?;
+    let base = base.map(fs::read).transpose().context(tr!("reading the original game file"))?;
     let layers = layers.iter().map(|(owner, path)| Ok((owner.clone(), fs::read(path).with_context(|| format!("reading {}", path.display()))?))).collect::<Result<Vec<_>>>()?;
     merge::merge(format, base.as_deref(), &layers)
 }
@@ -69,7 +70,7 @@ fn put_back(owned: &DeployedFile, target: &Path, build: &Option<String>, restore
     match owned.original.as_deref().filter(|original| restore && original.is_file()) {
         Some(_) if replaced_by_update(owned, build) => {
             fs::remove_file(target)?;
-            notes.push(format!("{} was not put back because the game was updated since it was backed up; verify the game files in Steam to get the current version", owned.path.display()));
+            notes.push(tr!("{path} was not put back because the game was updated since it was backed up; verify the game files in Steam to get the current version", path = owned.path.display()));
         }
         Some(original) => write_file(target, &fs::read(original)?)?,
         None => fs::remove_file(target)?,
@@ -85,8 +86,8 @@ fn sha256_hex(bytes: &[u8]) -> String { use sha2::{Digest, Sha256}; format!("{:x
 /// Reject a target whose parent folders include a symlink or a file, so a deployment can never be redirected out of `Data`.
 pub fn ensure_safe_parent(root: &Path, relative: &Path) -> Result<()> {
     validate_relative(relative)?;
-    let root_meta = fs::symlink_metadata(root).context("game Data directory is missing")?;
-    anyhow::ensure!(!root_meta.file_type().is_symlink() && root_meta.is_dir(), "game Data directory must be a real directory");
+    let root_meta = fs::symlink_metadata(root).context(tr!("game Data directory is missing"))?;
+    anyhow::ensure!(!root_meta.file_type().is_symlink() && root_meta.is_dir(), tr!("game Data directory must be a real directory"));
     let mut current = root.to_path_buf();
     let components = relative.components().collect::<Vec<_>>();
     for component in components.iter().take(components.len().saturating_sub(1)) {
@@ -109,7 +110,7 @@ pub fn verify_deployed(root: &Path, owned: &DeployedFile) -> Result<()> {
     let target = target_of(root, &owned.path);
     let metadata = fs::symlink_metadata(&target)?;
     if metadata.file_type().is_symlink() {
-        let expected = owned.symlink_target.as_ref().context("unexpected symlink replaced a manager-owned regular file")?;
+        let expected = owned.symlink_target.as_ref().context(tr!("unexpected symlink replaced a manager-owned regular file"))?;
         anyhow::ensure!(fs::read_link(&target)? == *expected, "managed symlink target changed: {}", target.display());
         return Ok(());
     }
@@ -122,14 +123,14 @@ pub fn verify_deployed(root: &Path, owned: &DeployedFile) -> Result<()> {
 #[cfg(unix)]
 fn create_symlink(source: &Path, target: &Path) -> Result<()> { std::os::unix::fs::symlink(source, target)?; Ok(()) }
 #[cfg(not(unix))]
-fn create_symlink(_source: &Path, _target: &Path) -> Result<()> { anyhow::bail!("virtual deployment requires a Unix filesystem") }
+fn create_symlink(_source: &Path, _target: &Path) -> Result<()> { anyhow::bail!("{}", tr!("virtual deployment requires a Unix filesystem")) }
 
 /// Put `source` at `target` through a temporary name and a rename, as a symlink (virtual mode) or a copy. Returns the symlink target.
 fn install_source(source: &Path, target: &Path, virtual_mode: bool) -> Result<Option<PathBuf>> {
-    let parent = target.parent().context("deployment target has no parent")?;
+    let parent = target.parent().context(tr!("deployment target has no parent"))?;
     let temporary = parent.join(format!(".f76manager-install-{}", nanos()?));
     let symlink_target = if virtual_mode {
-        let canonical = source.canonicalize().context("mod source is missing")?;
+        let canonical = source.canonicalize().context(tr!("mod source is missing"))?;
         create_symlink(&canonical, &temporary)?;
         Some(canonical)
     } else {
@@ -636,7 +637,7 @@ pub enum ConflictStatus {
 }
 
 impl ConflictStatus {
-    pub fn label(self) -> &'static str { match self { Self::Differs => "Differs", Self::Identical => "Identical", Self::Unknown => "Unknown" } }
+    pub fn label(self) -> &'static str { match self { Self::Differs => tr!("Differs"), Self::Identical => tr!("Identical"), Self::Unknown => tr!("Unknown") } }
     /// Identical copies are the only ones that never need attention.
     pub fn is_harmless(self) -> bool { self == Self::Identical }
 }

@@ -86,6 +86,7 @@ def convert(path, dry):
             j = head.index("'", i + 2 if head[i + 1] != "\\" else i + 3) + 1; out.append(head[i:j]); i = j; continue
         if head[i] == '"' and (i == 0 or head[i - 1] not in "rb#"):
             end = literal_end(head, i)
+            if end < 0: out.append(head[i:]); break  # an unterminated quote (inside a char literal or raw string): stop here
             body = head[i + 1:end]
             before = "".join(out)[-60:]
             fmt = before.rstrip().endswith("format!(")

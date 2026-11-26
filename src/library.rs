@@ -6,6 +6,7 @@
 //! they are complete, and then the state file is saved. If any step fails, what was added is removed again and the state is left as
 //! it was.
 
+use crate::tr;
 use crate::{archive, ba2, deploy, fold_path, is_ba2_file, modorder, ArchiveList, ModEntry, State};
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
@@ -102,8 +103,8 @@ pub fn import_folder(state: &mut State, state_file: &Path, source: &Path) -> Res
 }
 fn import_folder_unlogged(state: &mut State, state_file: &Path, source: &Path) -> Result<Added> {
     let source = source.canonicalize().with_context(|| format!("mod folder not found: {}", source.display()))?;
-    anyhow::ensure!(source.is_dir(), "select a mod folder");
-    let name = source.file_name().context("the folder has no name")?.to_string_lossy().into_owned();
+    anyhow::ensure!(source.is_dir(), "{}", tr!("select a mod folder"));
+    let name = source.file_name().context(tr!("the folder has no name"))?.to_string_lossy().into_owned();
     let library = mods_dir(state_file);
     let target = library.join(&name);
     ensure_free(&target, &name)?;
@@ -111,7 +112,7 @@ fn import_folder_unlogged(state: &mut State, state_file: &Path, source: &Path) -
     copy_without_links(&source, &staging.0)?;
     fs::rename(&staging.0, &target)?;
     let names = register(state, state_file, vec![(name.clone(), target, None)])?;
-    Ok(Added { names, message: format!("Imported {name}. Deploy to apply it.") })
+    Ok(Added { names, message: tr!("Imported {name}. Deploy to apply it.", name) })
 }
 
 /// Unpack a ZIP, 7z or RAR mod archive into the library (see [`archive::import_archive`] for the checks).
@@ -123,7 +124,7 @@ fn import_archive_unlogged(state: &mut State, state_file: &Path, path: &Path) ->
     let imported = archive::import_archive_using(path, &mods_dir(state_file), state.seven_zip.as_deref())?;
     let name = imported.name.clone();
     let names = register(state, state_file, vec![(imported.name, imported.target, None)])?;
-    Ok(Added { names, message: format!("Imported {name}. Deploy to apply it.") })
+    Ok(Added { names, message: tr!("Imported {name}. Deploy to apply it.", name) })
 }
 
 /// Copy a `.ba2` into the library after checking that it can be read.
@@ -133,9 +134,9 @@ pub fn import_ba2(state: &mut State, state_file: &Path, path: &Path) -> Result<A
 }
 fn import_ba2_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
     let source = path.canonicalize().with_context(|| format!("BA2 file not found: {}", path.display()))?;
-    anyhow::ensure!(source.is_file() && is_ba2_file(&source), "select a .ba2 file");
+    anyhow::ensure!(source.is_file() && is_ba2_file(&source), "{}", tr!("select a .ba2 file"));
     let (kind, entries) = ba2::list(&source)?;
-    let name = source.file_name().context("the BA2 file has no name")?.to_string_lossy().into_owned();
+    let name = source.file_name().context(tr!("the BA2 file has no name"))?.to_string_lossy().into_owned();
     let library = mods_dir(state_file);
     let target = library.join(&name);
     ensure_free(&target, &name)?;
@@ -144,7 +145,7 @@ fn import_ba2_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Res
     fs::copy(&source, &staged)?;
     fs::rename(&staged, &target)?;
     let names = register(state, state_file, vec![(name.clone(), target, None)])?;
-    Ok(Added { names, message: format!("Imported {kind} BA2 {name} ({} entries). Deploy to apply it.", entries.len()) })
+    Ok(Added { names, message: tr!("Imported {kind} BA2 {name} ({entries} entries). Deploy to apply it.", kind, name, entries = entries.len()) })
 }
 
 /// Import one path by what it is: a folder as a loose-file mod, a `.ba2` as an archive mod, a `.zip`, `.7z` or `.rar` by unpacking it.
@@ -154,7 +155,7 @@ pub fn import_any(state: &mut State, state_file: &Path, path: &Path) -> Result<A
     match extension.as_str() {
         "ba2" => import_ba2(state, state_file, path),
         "zip" | "7z" | "rar" => import_archive(state, state_file, path),
-        _ => anyhow::bail!("not a mod folder, .ba2, .zip, .7z or .rar"),
+        _ => anyhow::bail!("{}", tr!("not a mod folder, .ba2, .zip, .7z or .rar")),
     }
 }
 
@@ -166,9 +167,9 @@ impl Imports {
         let failed = self.failed.iter().map(|(name, error)| format!("{name}: {error}")).collect::<Vec<_>>().join("; ");
         match (self.imported.len(), self.failed.len()) {
             (0, 0) => "Nothing to import".into(),
-            (_, 0) => format!("Imported {}. Deploy to apply.", self.imported.join(", ")),
+            (_, 0) => tr!("Imported {imported}. Deploy to apply.", imported = self.imported.join(", ")),
             (0, _) => format!("Nothing was imported. {failed}"),
-            _ => format!("Imported {}. Not imported: {failed}", self.imported.join(", ")),
+            _ => tr!("Imported {imported}. Not imported: {failed}", failed, imported = self.imported.join(", ")),
         }
     }
 }
@@ -193,7 +194,7 @@ pub fn extract_ba2(state: &mut State, state_file: &Path, archive: &Path) -> Resu
     crate::activity::logged(state_file, "Extract BA2", result, |value| value.message.clone())
 }
 fn extract_ba2_unlogged(state: &mut State, state_file: &Path, archive: &Path) -> Result<Added> {
-    let base = archive.file_stem().context("the BA2 file has no name")?.to_string_lossy().into_owned();
+    let base = archive.file_stem().context(tr!("the BA2 file has no name"))?.to_string_lossy().into_owned();
     let name = format!("{base} - Extracted");
     let library = mods_dir(state_file);
     let target = library.join(&name);
@@ -202,7 +203,7 @@ fn extract_ba2_unlogged(state: &mut State, state_file: &Path, archive: &Path) ->
     let (kind, count) = ba2::extract(archive, &staging.0)?;
     fs::rename(&staging.0, &target)?;
     let names = register(state, state_file, vec![(name.clone(), target, None)])?;
-    Ok(Added { names, message: format!("Extracted {count} {kind} entries as {name}") })
+    Ok(Added { names, message: tr!("Extracted {count} {kind} entries as {name}", count, kind, name) })
 }
 
 /// Build BA2s from the loose-file mod at `index`: one general archive and, when the mod has textures, a separate texture archive
@@ -213,8 +214,8 @@ pub fn pack_mod(state: &mut State, state_file: &Path, index: usize) -> Result<Ad
     crate::activity::logged(state_file, "Build BA2", result, |value| value.message.clone())
 }
 fn pack_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Result<Added> {
-    let source = state.mods.get(index).context("no mod is selected")?.clone();
-    anyhow::ensure!(source.source.is_dir(), "select a loose-file mod folder to build a BA2");
+    let source = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
+    anyhow::ensure!(source.source.is_dir(), "{}", tr!("select a loose-file mod folder to build a BA2"));
     let root = if source.source.join("Data").is_dir() { source.source.join("Data") } else { source.source.clone() };
     let (has_general, has_textures) = ba2::source_kinds(&root)?;
     let library = mods_dir(state_file);
@@ -234,7 +235,7 @@ fn pack_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Resu
     if let Err(error) = moved { for path in &placed { let _ = fs::remove_file(path); } return Err(error); }
     let entries = wanted.iter().zip(placed).map(|(name, path)| (name.clone(), path, source.group.clone())).collect();
     let names = register(state, state_file, entries)?;
-    Ok(Added { names, message: format!("Built {}: {general_count} general file(s), {texture_count} texture(s)", wanted.join(" and ")) })
+    Ok(Added { names, message: tr!("Built {wanted}: {general_count} general file(s), {texture_count} texture(s)", general_count, texture_count, wanted = wanted.join(" and ")) })
 }
 
 /// Allow or forbid a mod to replace files the game shipped. Allowed, a deploy backs the game's file up (tagged with the Steam build
@@ -244,12 +245,12 @@ pub fn set_replace_game_files(state: &mut State, state_file: &Path, index: usize
     crate::activity::logged(state_file, "Replace game files", result, |message| message.clone())
 }
 fn set_replace_game_files_unlogged(state: &mut State, state_file: &Path, index: usize, allow: bool) -> Result<String> {
-    let name = state.mods.get(index).context("no mod is selected")?.name.clone();
+    let name = state.mods.get(index).context(tr!("no mod is selected"))?.name.clone();
     let before = state.replace_game_files.clone();
     state.replace_game_files.retain(|each| !each.eq_ignore_ascii_case(&name));
     if allow { state.replace_game_files.push(name.clone()); }
     if let Err(error) = state.save_to(state_file) { state.replace_game_files = before; return Err(error); }
-    Ok(if allow { format!("{name} may now replace game files; the game's own files are backed up first and put back when you undeploy") } else { format!("{name} may no longer replace game files; files it already replaced are put back on the next deploy") })
+    Ok(if allow { tr!("{name} may now replace game files; the game's own files are backed up first and put back when you undeploy", name) } else { tr!("{name} may no longer replace game files; files it already replaced are put back on the next deploy", name) })
 }
 
 /// What [`add_files`] did, and a line for the status bar.
@@ -258,7 +259,7 @@ pub struct FilesAdded { pub added: usize, pub replaced: usize, pub message: Stri
 
 /// Every regular file under `source` (or `source` itself when it is a file) with the path it gets under `into`. Symlinks are refused.
 fn files_to_add(source: &Path, into: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
-    if source.is_file() { return Ok(vec![(source.to_path_buf(), into.join(source.file_name().context("the file has no name")?))]); }
+    if source.is_file() { return Ok(vec![(source.to_path_buf(), into.join(source.file_name().context(tr!("the file has no name"))?))]); }
     anyhow::ensure!(source.is_dir(), "nothing to add at {}", source.display());
     let mut files = Vec::new();
     for item in walkdir::WalkDir::new(source).follow_links(false) {
@@ -280,13 +281,13 @@ pub fn add_files(state: &mut State, state_file: &Path, index: usize, sources: &[
     crate::activity::logged(state_file, "Add files", result, |value| value.message.clone())
 }
 fn add_files_unlogged(state: &mut State, state_file: &Path, index: usize, sources: &[PathBuf], into: &Path) -> Result<FilesAdded> {
-    let entry = state.mods.get(index).context("no mod is selected")?.clone();
+    let entry = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
     anyhow::ensure!(entry.source.is_dir(), "{} is a BA2 archive; files can only be added to a loose-file mod", entry.name);
-    if !into.as_os_str().is_empty() { crate::validate_relative(into).context("the target folder must be a plain path inside the mod")?; }
+    if !into.as_os_str().is_empty() { crate::validate_relative(into).context(tr!("the target folder must be a plain path inside the mod"))?; }
     let library = mods_dir(state_file);
-    let root = entry.source.canonicalize().context("the mod's folder is missing from the library")?;
-    anyhow::ensure!(root.starts_with(library.canonicalize().context("the mod library is missing")?), "refusing to change a mod outside the manager library");
-    anyhow::ensure!(!sources.is_empty(), "choose files or a folder to add");
+    let root = entry.source.canonicalize().context(tr!("the mod's folder is missing from the library"))?;
+    anyhow::ensure!(root.starts_with(library.canonicalize().context(tr!("the mod library is missing"))?), tr!("refusing to change a mod outside the manager library"));
+    anyhow::ensure!(!sources.is_empty(), "{}", tr!("choose files or a folder to add"));
     // Existing files by case-folded path, so a new file replaces the one the game would see instead of adding a second spelling.
     let mut existing = std::collections::HashMap::new();
     for item in walkdir::WalkDir::new(&root).follow_links(false) {
@@ -344,10 +345,10 @@ fn add_files_unlogged(state: &mut State, state_file: &Path, index: usize, source
     }
     let replaced = placed.iter().filter(|(_, replaced)| *replaced).count();
     let added = placed.len() - replaced;
-    let message = format!("Added {added} and replaced {replaced} file(s) in {}{}", entry.name, if entry.enabled { ". Deploy to apply them." } else { "" });
+    let message = tr!("Added {added} and replaced {replaced} file(s) in {name}{enabled}", added, replaced, name = entry.name, enabled = if entry.enabled { ". Deploy to apply them." } else { "" });
     if crate::bundles::bundle_of(state, &entry.name).is_some() {
         crate::bundles::mark_changed(state, &entry.name);
-        state.save_to(state_file).context("the files were added, but marking the mod's bundle for a rebuild could not be saved")?;
+        state.save_to(state_file).context(tr!("the files were added, but marking the mod's bundle for a rebuild could not be saved"))?;
     }
     Ok(FilesAdded { added, replaced, message })
 }
@@ -360,25 +361,25 @@ pub fn remove_mod(state: &mut State, state_file: &Path, index: usize) -> Result<
     crate::activity::logged(state_file, "Move to Trash", result, |value| value.clone())
 }
 fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Result<String> {
-    let entry = state.mods.get(index).context("no mod is selected")?.clone();
+    let entry = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
     anyhow::ensure!(!entry.enabled, "disable {} before moving it to the Trash", entry.name);
     if !state.deployed_files.is_empty() { deploy::deploy(state, state_file)?; }
-    let source = entry.source.canonicalize().context("the mod's files are missing from the library")?;
-    let library = mods_dir(state_file).canonicalize().context("the mod library is missing")?;
-    anyhow::ensure!(source.starts_with(&library) && source != library, "refusing to move a file outside the manager library to the Trash");
+    let source = entry.source.canonicalize().context(tr!("the mod's files are missing from the library"))?;
+    let library = mods_dir(state_file).canonicalize().context(tr!("the mod library is missing"))?;
+    anyhow::ensure!(source.starts_with(&library) && source != library, "{}", tr!("refusing to move a file outside the manager library to the Trash"));
     if source.is_dir() {
         let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
         for item in walkdir::WalkDir::new(&root).follow_links(false) {
             let item = item?;
             if !item.file_type().is_file() { continue; }
             let key = fold_path(item.path().strip_prefix(&root)?);
-            anyhow::ensure!(!state.deployed_files.iter().any(|owned| fold_path(&owned.path) == key), "{} may still own deployed files; undeploy first", entry.name);
+            anyhow::ensure!(!state.deployed_files.iter().any(|owned| fold_path(&owned.path) == key), "{}", tr!("{name} may still own deployed files; undeploy first", name = entry.name));
         }
     }
     let trash_root = trash_dir(state_file);
     fs::create_dir_all(&trash_root)?;
     let trash = trash_root.join(format!("{}-{}", entry.name, nanos()));
-    fs::rename(&source, &trash).context("moving the mod into the Trash")?;
+    fs::rename(&source, &trash).context(tr!("moving the mod into the Trash"))?;
     let before = (state.mods.clone(), state.bundles.clone());
     state.mods.remove(index);
     modorder::renumber(&mut state.mods);
@@ -394,8 +395,8 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
         let _ = fs::rename(&trash, &source);
         return Err(error);
     }
-    let message = format!("Moved {} into {}", entry.name, trash.display());
-    if state.has_deployed_ba2() { deploy::deploy(state, state_file).context("the mod is in the Trash, but re-numbering the deployed BA2s failed; deploy again")?; }
+    let message = tr!("Moved {name} into {trash}", name = entry.name, trash = trash.display());
+    if state.has_deployed_ba2() { deploy::deploy(state, state_file).context(tr!("the mod is in the Trash, but re-numbering the deployed BA2s failed; deploy again"))?; }
     Ok(message)
 }
 

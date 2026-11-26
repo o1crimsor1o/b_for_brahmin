@@ -1,6 +1,7 @@
 //! Quick stats for the top of both Dashboards: a few counts, each linked to the page where it is acted on. They are worked out from
 //! the state and the last health check only, with no disk access, so the interfaces can draw them on every frame.
 
+use crate::tr;
 use crate::{features::Feature, health, ArchiveList, State};
 use std::path::Path;
 
@@ -20,7 +21,6 @@ pub struct Stat {
 }
 
 fn stat(label: &'static str, value: String, detail: Option<String>, goto: Option<Feature>) -> Stat { Stat { label, value, detail, goto, attention: false } }
-fn plural(count: usize, one: &str, many: &str) -> String { format!("{count} {}", if count == 1 { one } else { many }) }
 
 /// The Dashboard's stats, in display order. `findings` is the last health check (empty when it has not run).
 pub fn quick_stats(state: &State, findings: &[health::Finding]) -> Vec<Stat> {
@@ -31,16 +31,16 @@ pub fn quick_stats(state: &State, findings: &[health::Finding]) -> Vec<Stat> {
     let archive2 = archives.iter().filter(|entry| entry.enabled && entry.archive_list == ArchiveList::Archive2).count();
     let mode = if state.virtual_mode { "symlinks" } else { "copies" };
 
-    let mods = stat("Mods", format!("{enabled} of {} enabled", state.mods.len()), Some(format!("{}, {}", plural(loose, "loose-file mod", "loose-file mods"), plural(archives.len(), "BA2", "BA2s"))), Some(Feature::Mods));
-    let ba2 = stat("Archives", format!("{index} index, {archive2} Archive2"), Some("enabled BA2s per INI list".into()), Some(Feature::Archives));
-    let mut deployment = stat("Deployment", plural(state.deployed_files.len(), "file deployed", "files deployed"),
-        Some(if state.deployment_pending { format!("changes queued; deploy to apply ({mode})") } else { format!("no changes queued ({mode})") }), Some(Feature::Mods));
+    let mods = stat(tr!("Mods"), tr!("{enabled} of {mods} enabled", enabled, mods = state.mods.len()), Some(tr!("{loose} loose-file mod(s), {ba2} BA2(s)", loose, ba2 = archives.len())), Some(Feature::Mods));
+    let ba2 = stat(tr!("Archives"), tr!("{index} index, {archive2} Archive2", index, archive2), Some(tr!("enabled BA2s per INI list").into()), Some(Feature::Archives));
+    let mut deployment = stat(tr!("Deployment"), tr!("{count} file(s) deployed", count = state.deployed_files.len()),
+        Some(if state.deployment_pending { tr!("changes queued; deploy to apply ({mode})", mode) } else { tr!("no changes queued ({mode})", mode) }), Some(Feature::Mods));
     deployment.attention = state.deployment_pending;
-    let groups = stat("Groups", state.groups.len().to_string(), None, Some(Feature::Groups));
-    let profiles = stat("Profiles", state.profiles.len().to_string(), None, Some(Feature::Profiles));
+    let groups = stat(tr!("Groups"), state.groups.len().to_string(), None, Some(Feature::Groups));
+    let profiles = stat(tr!("Profiles"), state.profiles.len().to_string(), None, Some(Feature::Profiles));
     let (errors, warnings) = health::counts(findings);
-    let mut checked = if findings.is_empty() { stat("Health", "not run yet".into(), None, None) }
-        else { stat("Health", format!("{}, {}", plural(errors, "error", "errors"), plural(warnings, "warning", "warnings")), None, None) };
+    let mut checked = if findings.is_empty() { stat(tr!("Health"), tr!("not run yet").into(), None, None) }
+        else { stat(tr!("Health"), tr!("{errors} error(s), {warnings} warning(s)", errors, warnings), None, None) };
     checked.attention = errors > 0;
     vec![mods, ba2, deployment, groups, profiles, checked]
 }
@@ -62,7 +62,7 @@ mod tests {
         let stats = quick_stats(&state, &[]);
         let by_label = |label: &str| stats.iter().find(|stat| stat.label == label).unwrap().clone();
         assert_eq!(by_label("Mods").value, "3 of 4 enabled");
-        assert_eq!(by_label("Mods").detail.as_deref(), Some("1 loose-file mod, 3 BA2s"));
+        assert_eq!(by_label("Mods").detail.as_deref(), Some("1 loose-file mod(s), 3 BA2(s)"));
         assert_eq!(by_label("Archives").value, "1 index, 1 Archive2", "only enabled archives count toward an INI list");
         assert_eq!(by_label("Groups").value, "1");
         assert_eq!(by_label("Health").value, "not run yet");
@@ -78,6 +78,6 @@ mod tests {
         let deployment = stats.iter().find(|stat| stat.label == "Deployment").unwrap();
         assert!(deployment.attention && deployment.detail.as_deref().unwrap().starts_with("changes queued"));
         let checked = stats.iter().find(|stat| stat.label == "Health").unwrap();
-        assert!(checked.attention && checked.value == "1 error, 2 warnings");
+        assert!(checked.attention && checked.value == "1 error(s), 2 warning(s)");
     }
 }

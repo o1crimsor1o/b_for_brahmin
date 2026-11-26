@@ -167,7 +167,10 @@ mod tests {
                 let bytes = tail.as_bytes();
                 let mut end = 0;
                 while end < bytes.len() && !(bytes[end] == b'"' && (end == 0 || bytes[end - 1] != b'\\')) { end += 1; }
-                texts.insert(tail[..end].replace("\\\"", "\"").replace("\\n", "\n"));
+                // undo the source escapes: \\ \" \n \t
+                let (mut text, mut chars) = (String::new(), tail[..end].chars());
+                while let Some(c) = chars.next() { text.push(if c == '\\' { match chars.next() { Some('n') => '\n', Some('t') => '\t', Some(other) => other, None => '\\' } } else { c }); }
+                texts.insert(text);
                 rest = &tail[end.min(tail.len())..];
             }
         }

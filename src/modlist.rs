@@ -3,6 +3,7 @@
 //! one. Importing applies the list to the mods already in the library (matched by name, ignoring case) and reports the ones that
 //! are missing, which the user then has to get and import.
 
+use crate::tr;
 use crate::{atomic_write, library, modorder, ArchiveList, State};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -56,7 +57,7 @@ pub fn export(state: &State) -> ModList {
 pub fn export_to(state: &State, path: &Path) -> Result<String> {
     let list = export(state);
     atomic_write(path, &serde_json::to_vec_pretty(&list)?).with_context(|| format!("writing {}", path.display()))?;
-    Ok(format!("Exported {} mod(s) to {}", list.mods.len(), path.display()))
+    Ok(tr!("Exported {mods} mod(s) to {path}", mods = list.mods.len(), path = path.display()))
 }
 
 /// Read a mod list file, refusing anything that is not one this version understands.
@@ -80,9 +81,9 @@ pub struct Applied {
 }
 impl Applied {
     pub fn summary(&self) -> String {
-        let mut text = format!("Applied the mod list to {} mod(s)", self.matched);
-        if !self.unlisted.is_empty() { text += &format!("; {} not in the list were disabled", self.unlisted.len()); }
-        if !self.missing.is_empty() { text += &format!("; missing from the library: {}", self.missing.join(", ")); }
+        let mut text = tr!("Applied the mod list to {matched} mod(s)", matched = self.matched);
+        if !self.unlisted.is_empty() { text += &tr!("; {unlisted} not in the list were disabled", unlisted = self.unlisted.len()); }
+        if !self.missing.is_empty() { text += &tr!("; missing from the library: {missing}", missing = self.missing.join(", ")); }
         text + ". Deploy to apply."
     }
 }

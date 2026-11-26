@@ -2,6 +2,7 @@
 //! so adding a feature here is a compile error in the TUI and the GUI until both implement it. Anything that is deliberately missing
 //! from one frontend must be listed in [`EXCEPTIONS`] with a reason, and a test checks the list stays honest.
 
+use crate::tr;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frontend { Tui, Gui }
 impl Frontend { pub fn name(self) -> &'static str { match self { Self::Tui => "TUI", Self::Gui => "GUI" } } }
@@ -21,20 +22,20 @@ impl Feature {
     }
     pub fn summary(self) -> &'static str {
         match self {
-            Self::Dashboard => "Game, prefix and deployment status with a health check",
-            Self::Mods => "Import, enable, order and deploy mods",
-            Self::Groups => "Group mods and toggle a whole group at once",
-            Self::Profiles => "Save and load sets of enabled mods",
-            Self::Tweaks => "Performance, graphics and network options, with presets",
-            Self::Pipboy => "True RGB colors for the Pip-Boy, Quick-Boy and Power Armor screens",
-            Self::Themes => "Choose, import, copy and edit interface themes",
-            Self::IniEditor => "Edit Fallout76Custom.ini and Fallout76Prefs.ini directly",
-            Self::Archives => "Inspect, extract and pack BA2 archives, preview textures and sounds, and edit text files",
-            Self::Conflicts => "Files provided by more than one enabled mod",
-            Self::Backups => "Restore INI and deployment backups",
-            Self::Activity => "What the manager did, newest first",
-            Self::Settings => "Paths, 7-Zip, deployment mode, where files are kept, and upkeep",
-            Self::Bundles => "Pack several loose-file mods into one shared BA2",
+            Self::Dashboard => tr!("Game, prefix and deployment status with a health check"),
+            Self::Mods => tr!("Import, enable, order and deploy mods"),
+            Self::Groups => tr!("Group mods and toggle a whole group at once"),
+            Self::Profiles => tr!("Save and load sets of enabled mods"),
+            Self::Tweaks => tr!("Performance, graphics and network options, with presets"),
+            Self::Pipboy => tr!("True RGB colors for the Pip-Boy, Quick-Boy and Power Armor screens"),
+            Self::Themes => tr!("Choose, import, copy and edit interface themes"),
+            Self::IniEditor => tr!("Edit Fallout76Custom.ini and Fallout76Prefs.ini directly"),
+            Self::Archives => tr!("Inspect, extract and pack BA2 archives, preview textures and sounds, and edit text files"),
+            Self::Conflicts => tr!("Files provided by more than one enabled mod"),
+            Self::Backups => tr!("Restore INI and deployment backups"),
+            Self::Activity => tr!("What the manager did, newest first"),
+            Self::Settings => tr!("Paths, 7-Zip, deployment mode, where files are kept, and upkeep"),
+            Self::Bundles => tr!("Pack several loose-file mods into one shared BA2"),
         }
     }
     /// The title in the interface language (see [`crate::i18n`]); [`Feature::title`] stays English.

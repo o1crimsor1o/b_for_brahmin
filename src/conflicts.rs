@@ -2,6 +2,7 @@
 //! original app: overlaps whose contents differ (they need a look) and identical copies (harmless). An overlap decided by load
 //! order can be resolved by making one of its mods the winner, which moves that mod below the others in the list.
 
+use crate::tr;
 use crate::{
     deploy::{self, Conflict},
     modorder::{self, Outcome},
@@ -19,7 +20,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub fn label(self) -> &'static str { match self { Self::Differs => "Differs", Self::Identical => "Identical (harmless)" } }
+    pub fn label(self) -> &'static str { match self { Self::Differs => tr!("Differs"), Self::Identical => tr!("Identical (harmless)") } }
     pub fn other(self) -> Self { match self { Self::Differs => Self::Identical, Self::Identical => Self::Differs } }
     pub fn holds(self, conflict: &Conflict) -> bool { conflict.status.is_harmless() == (self == Self::Identical) }
 }
@@ -80,9 +81,9 @@ impl ConflictBrowser {
         let (real, harmless) = self.counts();
         match (real, harmless) {
             (0, 0) => "No overlapping files among enabled mods".to_string(),
-            (0, harmless) => format!("No conflicts; {harmless} identical copies are harmless"),
-            (real, 0) => format!("{real} conflict(s) with different contents"),
-            (real, harmless) => format!("{real} conflict(s) with different contents; {harmless} identical copies are harmless"),
+            (0, harmless) => tr!("No conflicts; {harmless} identical copies are harmless", harmless),
+            (real, 0) => tr!("{real} conflict(s) with different contents", real),
+            (real, harmless) => tr!("{real} conflict(s) with different contents; {harmless} identical copies are harmless", real, harmless),
         }
     }
 
@@ -90,14 +91,14 @@ impl ConflictBrowser {
     /// because moving a mod can change who wins other overlaps.
     pub fn promote(&self, state: &mut State, path: &str, winner: &str) -> Result<Outcome> {
         let conflict = self.all.iter().find(|conflict| conflict.path.eq_ignore_ascii_case(path)).with_context(|| format!("no overlap named {path}"))?;
-        let others = conflict.others_than(winner).context("load order does not decide this overlap, so moving a mod will not change who wins")?;
+        let others = conflict.others_than(winner).context(tr!("load order does not decide this overlap, so moving a mod will not change who wins"))?;
         modorder::make_winner_in_state(state, winner, &others)
     }
 
     /// [`ConflictBrowser::promote`] for the selected overlap and the chosen candidate. This is what the TUI key does.
     pub fn promote_selected(&self, state: &mut State) -> Result<Outcome> {
-        let path = self.current().map(|conflict| conflict.path.clone()).context("select an overlap first")?;
-        let winner = self.candidate_name().context("nothing to promote here: the mods are identical, or a BA2 decides the winner")?;
+        let path = self.current().map(|conflict| conflict.path.clone()).context(tr!("select an overlap first"))?;
+        let winner = self.candidate_name().context(tr!("nothing to promote here: the mods are identical, or a BA2 decides the winner"))?;
         self.promote(state, &path, &winner)
     }
 

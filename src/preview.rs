@@ -2,6 +2,7 @@
 //! draw pixels, and audio is handed to an external player (`mpv`, `ffplay` or, for WAV, `pw-play`/`paplay`/`aplay`) because the
 //! game's xWMA sound needs a WMA decoder. Meshes (`.nif`) are read and drawn by [`crate::mesh`], animations (`.hkx`) by [`crate::anim`].
 
+use crate::tr;
 use crate::{ba2, launch::find_program};
 use anyhow::{Context, Result};
 use std::{ffi::OsStr, fs, path::{Path, PathBuf}, process::{Child, Command, Stdio}, time::{SystemTime, UNIX_EPOCH}};
@@ -101,12 +102,12 @@ impl Format {
     }
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Result<u32> { Ok(u32::from_le_bytes(bytes.get(at..at + 4).context("the DDS header is cut short")?.try_into()?)) }
+fn u32_at(bytes: &[u8], at: usize) -> Result<u32> { Ok(u32::from_le_bytes(bytes.get(at..at + 4).context(tr!("the DDS header is cut short"))?.try_into()?)) }
 
 /// Decode a DDS file to RGBA at its first mip level that fits [`MAX_PREVIEW_SIDE`]. Cubemaps and arrays show their first face.
 pub fn decode_dds(bytes: &[u8]) -> Result<Image> {
-    anyhow::ensure!(bytes.get(..4) == Some(b"DDS "), "not a DDS file");
-    anyhow::ensure!(u32_at(bytes, 4)? == 124, "unsupported DDS header size");
+    anyhow::ensure!(bytes.get(..4) == Some(b"DDS "), "{}", tr!("not a DDS file"));
+    anyhow::ensure!(u32_at(bytes, 4)? == 124, "{}", tr!("unsupported DDS header size"));
     let (height, width) = (u32_at(bytes, 12)?, u32_at(bytes, 16)?);
     anyhow::ensure!(width > 0 && height > 0 && width <= 16384 && height <= 16384, "unsupported texture size {width}x{height}");
     let mips = u32_at(bytes, 28)?.max(1);
@@ -128,7 +129,7 @@ pub fn decode_dds(bytes: &[u8]) -> Result<Image> {
     };
     let (mut w, mut h, mut offset, mut level) = (width, height, data_at, 0);
     while (w > MAX_PREVIEW_SIDE || h > MAX_PREVIEW_SIDE) && level + 1 < mips { offset += format.level_bytes(w, h); w = (w / 2).max(1); h = (h / 2).max(1); level += 1; }
-    let data = bytes.get(offset..offset + format.level_bytes(w, h)).context("the texture data is cut short")?;
+    let data = bytes.get(offset..offset + format.level_bytes(w, h)).context(tr!("the texture data is cut short"))?;
     let rgba = decode_level(format, data, w, h)?;
     let mut description = format!("{} {width}x{height}, {mips} mip{}", format.name(), if mips == 1 { "" } else { "s" });
     if level > 0 { description += &format!(", shown at {w}x{h}"); }
@@ -165,7 +166,7 @@ pub fn audio_payload(name: &str, bytes: Vec<u8>) -> Result<(String, Vec<u8>)> {
     if ext != "fuz" { return Ok((ext, bytes)); }
     anyhow::ensure!(bytes.get(..4) == Some(b"FUZE"), "{name} is not a FUZ voice file");
     let lip = u32_at(&bytes, 8)? as usize;
-    let sound = bytes.get(12 + lip..).filter(|sound| !sound.is_empty()).context("the FUZ file holds no sound")?;
+    let sound = bytes.get(12 + lip..).filter(|sound| !sound.is_empty()).context(tr!("the FUZ file holds no sound"))?;
     Ok(("xwm".into(), sound.to_vec()))
 }
 
