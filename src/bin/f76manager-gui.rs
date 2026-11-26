@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{ba2, deploy::{self, BackupEntry, BackupKind}, branches, health, launch, library, modlist, stats};
+use f76manager_tui::{activity, ba2, deploy::{self, BackupEntry, BackupKind}, branches, health, launch, library, modlist, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -21,6 +21,7 @@ struct GuiApp {
     mod_sizes: HashMap<PathBuf, Option<u64>>,
     /// Folder inside a mod that Add files puts files into; empty means the mod's top level.
     add_into: String,
+    activity: Vec<activity::Entry>,
 }
 
 impl GuiApp {
@@ -62,7 +63,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), mod_sizes: HashMap::new() }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -207,7 +208,8 @@ impl GuiApp {
             atomic_write(&path, normalized.as_bytes())?;
             Ok(())
         })();
-        self.notice = match result { Ok(()) => format!("Saved {} (backup created when replacing an existing file)", path.display()), Err(error) => format!("Could not save INI: {error:#}") };
+        let result = activity::logged(&self.state_file, "Edit INI", result.map(|()| format!("Saved {} (backup created when replacing an existing file)", path.display())), |message| message.clone());
+        self.notice = match result { Ok(message) => message, Err(error) => format!("Could not save INI: {error:#}") };
     }
     fn remove_mod(&mut self, index: usize) -> anyhow::Result<()> {
         let result = library::remove_mod(&mut self.state, &self.state_file, index);
@@ -261,6 +263,7 @@ impl GuiApp {
             Feature::Tweaks => self.ensure_tweaks(),
             Feature::Pipboy => self.ensure_pipboy(),
             Feature::Themes => self.reload_themes(),
+            Feature::Activity => self.activity = activity::recent(&self.state_file, 500),
             Feature::Dashboard | Feature::Mods | Feature::Groups | Feature::Profiles | Feature::Archives => {}
         }
     }
@@ -270,6 +273,7 @@ impl GuiApp {
             Feature::Dashboard => self.dashboard(ui), Feature::Mods => self.mods(ui), Feature::Groups => self.groups(ui), Feature::Profiles => self.profiles(ui),
             Feature::Tweaks => self.tweaks(ui), Feature::Pipboy => self.pipboy(ui), Feature::Themes => self.themes_page(ui),
             Feature::IniEditor => self.ini(ui), Feature::Archives => self.archives(ui), Feature::Conflicts => self.conflicts(ui), Feature::Backups => self.backups(ui),
+            Feature::Activity => self.activity_page(ui),
         }
     }
     fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); }
@@ -643,6 +647,26 @@ impl GuiApp {
         if self.conflicts.all.is_empty() { ui.label("No path overlaps found. Press Refresh analysis after changing mod state."); }
         else if rows.is_empty() { ui.label("Nothing in this view."); }
     }
+    fn activity_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Activity");
+        ui.horizontal(|ui| {
+            if ui.button("Refresh").clicked() { self.activity = activity::recent(&self.state_file, 500); }
+            ui.label(RichText::new(format!("{} entries, newest first. Times are UTC.", self.activity.len())).weak());
+        });
+        ui.separator();
+        if self.activity.is_empty() { ui.label("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here."); }
+        let error = color32(self.active_theme().danger);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            egui::Grid::new("activity-grid").striped(true).show(ui, |ui| {
+                for entry in &self.activity {
+                    ui.label(RichText::new(activity::format_time(entry.at)).monospace().weak());
+                    if entry.ok { ui.label(RichText::new(&entry.action).strong()); } else { ui.label(RichText::new(format!("{} FAILED", entry.action)).strong().color(error)); }
+                    ui.label(&entry.detail);
+                    ui.end_row();
+                }
+            });
+        });
+    }
     fn backups(&mut self, ui: &mut egui::Ui) {
         ui.heading("Backups");
         ui.horizontal(|ui| {
@@ -723,7 +747,7 @@ impl GuiApp {
     /// Run a profile action, then do what it asks of the frontend: save, refresh the editors, redeploy.
     fn profile_do(&mut self, action: Action) -> bool {
         let backups = self.backups_dir();
-        match profiles::perform(&mut self.state, action, &backups) {
+        match activity::logged(&self.state_file, "Profile", profiles::perform(&mut self.state, action, &backups), |done| done.message.clone()) {
             Ok(done) => {
                 self.save();
                 if done.ini_changed { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; } // the INI changed under any open editor
@@ -857,7 +881,7 @@ impl GuiApp {
         let message = match act {
             Act::None => None,
             Act::Preset(id) => Some(match session.apply_preset(id) { Ok(count) => format!("Staged {count} change(s) from the preset. Save to write them."), Err(error) => format!("{error:#}") }),
-            Act::Save => Some(match session.save(&backups) { Ok(summary) => format!("Saved {} option(s); {} backup(s) made", summary.applied, summary.backups.len()), Err(error) => format!("Could not save tweaks: {error:#}") }),
+            Act::Save => Some(match activity::logged(&self.state_file, "Save tweaks", session.save(&backups), |summary| summary.message("option(s)")) { Ok(summary) => summary.message("option(s)"), Err(error) => format!("Could not save tweaks: {error:#}") }),
             Act::Register(list) => Some(match tweaks::register_ba2_aliases(session.docs_mut(), &self.state.mods, list) { Ok(added) => format!("Registered {added} new alias(es). Save to write them."), Err(error) => format!("{error:#}") }),
             Act::Reload => { if let Some(prefix) = self.state.prefix.as_deref() { session.reload(prefix); } Some("Reloaded the INI files".to_string()) }
         };
@@ -916,7 +940,7 @@ impl GuiApp {
             if ui.add_enabled(session.pending_count() > 0, egui::Button::new("Discard")).clicked() { discard = true; }
         });
         ui.label(RichText::new("Written to both Fallout76Custom.ini and Fallout76Prefs.ini, because Custom.ini overrides Prefs.ini in game. Restart the game to see the change.").weak().small());
-        let message = if save { Some(match session.save(&backups) { Ok(summary) => format!("Saved {} color(s); {} backup(s) made", summary.applied, summary.backups.len()), Err(error) => format!("Could not save colors: {error:#}") }) }
+        let message = if save { Some(match activity::logged(&self.state_file, "Save Pip-Boy colors", session.save(&backups), |summary| summary.message("color(s)")) { Ok(summary) => summary.message("color(s)"), Err(error) => format!("Could not save colors: {error:#}") }) }
             else if discard { session.discard(); Some("Discarded unsaved colors".to_string()) } else { None };
         self.pipboy_target = target;
         if let Some(message) = message { self.notice = message; }
@@ -1194,6 +1218,20 @@ mod gui_feature_tests {
         app.switch_branch(launch::Branch::Pts);
         assert!(app.notice.starts_with("Could not switch branch") && app.notice.contains("needs a Steam install"), "{}", app.notice);
         assert_eq!(app.state.game_dir, Some(sandbox.0.join("game")));
+    }
+
+    #[test]
+    fn the_activity_page_shows_the_shared_log() {
+        let sandbox = Sandbox::new("activity");
+        let mut app = sandbox.app(&[]);
+        app.launch_game(|_, _| Ok(()));
+        app.open(Feature::Activity);
+        assert_eq!(app.activity.len(), 1);
+        assert!(!app.activity[0].ok && app.activity[0].action == "Launch");
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Activity)); });
+        let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
+        assert!(texts.iter().any(|text| text == "Launch FAILED"), "{texts:?}");
     }
 
     #[test]

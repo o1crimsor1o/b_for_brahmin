@@ -530,6 +530,10 @@ pub struct TweakSession {
 
 #[derive(Debug, Default)]
 pub struct SaveSummary { pub applied: usize, pub backups: Vec<PathBuf> }
+impl SaveSummary {
+    /// `Saved 3 option(s); 1 backup(s) made`, with `what` naming the things saved.
+    pub fn message(&self, what: &str) -> String { format!("Saved {} {what}; {} backup(s) made", self.applied, self.backups.len()) }
+}
 
 impl TweakSession {
     pub fn load(prefix: &Path) -> Self { Self::from_docs(IniDocs::load(prefix)) }

@@ -3,6 +3,20 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.16.0 (2026-11-25)
+
+### Added
+
+- Activity log. A new Activity page (`A` in the TUI) lists what the manager
+  did, newest first, with the time (UTC), whether it worked and the message
+  the status bar showed. It covers deploys, undeploys, imports, Trash moves,
+  BA2 extraction and building, adding files, backup restores, tweak, Pip-Boy
+  and INI saves, profile actions, mod list imports, launches and branch
+  switches, including the ones that failed. The operations in the shared
+  library log themselves, so both interfaces record the same things. The log
+  is `activity.jsonl` next to the state file, trimmed to the newest 1000
+  entries, and a log that cannot be written never stops an operation.
+
 ## 0.15.0 (2026-11-25)
 
 ### Added

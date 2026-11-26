@@ -29,6 +29,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Drag and drop import | GUI: drop folders, BA2s and archives onto the window; each is imported on its own |
 | Export and import of the mod list | Mods page (`X`/`O` in the TUI, buttons in the GUI): a JSON list of names, order, enabled state, groups and INI lists, applied by name |
 | Live and PTS branches | Dashboard branch switch (`b` in the TUI, a button in the GUI); each install keeps its own game folder, prefix and deployment |
+| Activity log | Activity page (`A` in the TUI): deploys, imports, saves, profile loads, launches and branch switches, with failures, from one shared log |
 
 ## Differences on purpose
 
@@ -48,13 +49,12 @@ Ordered by how much they would help.
 | 1 | Bundles | Merges the loose files of several mods into one shared BA2 (or keeps them loose), adds files to a bundle, and moves a mod into a bundle. The largest mod-manager feature we lack | L |
 | 2 | Config file merging | When a mod ships INI, TXT or JSON snippets, merges them into the existing file instead of overwriting, and handles loose files that belong outside `Data` | M |
 | 3 | Vanilla file backup | Lets a mod replace a vanilla file after backing it up with the Steam build id, and restores it later. We refuse instead | M |
-| 4 | Activity log | A log viewer with the history of what the manager did. We only show the last message | S to M |
-| 5 | Settings page | Paths, archive tool location, reset config, clear cache. We use flags, environment variables and the Dashboard | S to M |
-| 6 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
-| 7 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
-| 8 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 4 | Settings page | Paths, archive tool location, reset config, clear cache. We use flags, environment variables and the Dashboard | S to M |
+| 5 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
+| 6 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 7 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. The activity log and the settings page (small to medium).
+1. The settings page (small to medium).
 2. Bundles (item 1), the biggest remaining feature.

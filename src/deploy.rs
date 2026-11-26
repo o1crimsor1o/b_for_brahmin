@@ -162,6 +162,10 @@ impl DeployReport {
 /// Make the game's `Data` folder match the enabled mods. Nothing the manager did not put there is ever overwritten or removed, a file
 /// that changed since the last deploy stops the run, replaced files are backed up, and a failure part-way restores what was touched.
 pub fn deploy(state: &mut State, state_file: &Path) -> Result<DeployReport> {
+    let result = deploy_unlogged(state, state_file);
+    crate::activity::logged(state_file, "Deploy", result, |value| value.summary())
+}
+fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport> {
     let data = state.data_dir()?;
     anyhow::ensure!(data.is_dir(), "game Data directory does not exist: {}", data.display());
     let (wanted, conflicts) = plan(&state.mods)?;
@@ -251,6 +255,10 @@ impl UndeployReport {
 
 /// Remove every file the manager deployed (backing up regular files first) and clear its archive-list entries.
 pub fn undeploy(state: &mut State, state_file: &Path) -> Result<UndeployReport> {
+    let result = undeploy_unlogged(state, state_file);
+    crate::activity::logged(state_file, "Undeploy", result, |value| value.summary())
+}
+fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployReport> {
     let data = state.data_dir()?;
     // Validate the complete set before removing anything.
     for owned in &state.deployed_files {
@@ -375,6 +383,10 @@ pub struct Restored {
 /// Restore one backup. INI backups go back to the prefix's INI (the current file is backed up first); deployment backups go back into
 /// `Data` only where the manager already owns the file, and the replaced file is saved under `restore-<stamp>`.
 pub fn restore_backup(state: &mut State, state_file: &Path, selected: &BackupEntry) -> Result<Restored> {
+    let result = restore_backup_unlogged(state, state_file, selected);
+    crate::activity::logged(state_file, "Restore backup", result, |value| value.message.clone())
+}
+fn restore_backup_unlogged(state: &mut State, state_file: &Path, selected: &BackupEntry) -> Result<Restored> {
     let backup_root = backups_root(state_file)?.canonicalize()?;
     let backup = selected.path.canonicalize().context("selected backup no longer exists")?;
     anyhow::ensure!(backup.starts_with(&backup_root), "refusing to restore a file outside the backup directory");

@@ -1,6 +1,6 @@
 [package]
 name = "f76manager-tui"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2021"
 description = "Linux terminal and desktop mod manager for Fallout 76"
 license = "MIT"

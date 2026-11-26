@@ -97,6 +97,10 @@ fn copy_without_links(from: &Path, to: &Path) -> Result<()> {
 
 /// Copy a loose-file mod folder into the library under its folder name.
 pub fn import_folder(state: &mut State, state_file: &Path, source: &Path) -> Result<Added> {
+    let result = import_folder_unlogged(state, state_file, source);
+    crate::activity::logged(state_file, "Import", result, |value| value.message.clone())
+}
+fn import_folder_unlogged(state: &mut State, state_file: &Path, source: &Path) -> Result<Added> {
     let source = source.canonicalize().with_context(|| format!("mod folder not found: {}", source.display()))?;
     anyhow::ensure!(source.is_dir(), "select a mod folder");
     let name = source.file_name().context("the folder has no name")?.to_string_lossy().into_owned();
@@ -112,6 +116,10 @@ pub fn import_folder(state: &mut State, state_file: &Path, source: &Path) -> Res
 
 /// Unpack a ZIP, 7z or RAR mod archive into the library (see [`archive::import_archive`] for the checks).
 pub fn import_archive(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
+    let result = import_archive_unlogged(state, state_file, path);
+    crate::activity::logged(state_file, "Import", result, |value| value.message.clone())
+}
+fn import_archive_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
     let imported = archive::import_archive(path, &mods_dir(state_file))?;
     let name = imported.name.clone();
     let names = register(state, state_file, vec![(imported.name, imported.target, None)])?;
@@ -120,6 +128,10 @@ pub fn import_archive(state: &mut State, state_file: &Path, path: &Path) -> Resu
 
 /// Copy a `.ba2` into the library after checking that it can be read.
 pub fn import_ba2(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
+    let result = import_ba2_unlogged(state, state_file, path);
+    crate::activity::logged(state_file, "Import", result, |value| value.message.clone())
+}
+fn import_ba2_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
     let source = path.canonicalize().with_context(|| format!("BA2 file not found: {}", path.display()))?;
     anyhow::ensure!(source.is_file() && is_ba2_file(&source), "select a .ba2 file");
     let (kind, entries) = ba2::list(&source)?;
@@ -177,6 +189,10 @@ pub fn import_paths(state: &mut State, state_file: &Path, paths: &[PathBuf]) -> 
 /// Extract a BA2 into a new loose-file mod called `<archive name> - Extracted`. The paths inside the archive are kept exactly, top
 /// folder included, because they are the paths the files need under `Data`.
 pub fn extract_ba2(state: &mut State, state_file: &Path, archive: &Path) -> Result<Added> {
+    let result = extract_ba2_unlogged(state, state_file, archive);
+    crate::activity::logged(state_file, "Extract BA2", result, |value| value.message.clone())
+}
+fn extract_ba2_unlogged(state: &mut State, state_file: &Path, archive: &Path) -> Result<Added> {
     let base = archive.file_stem().context("the BA2 file has no name")?.to_string_lossy().into_owned();
     let name = format!("{base} - Extracted");
     let library = mods_dir(state_file);
@@ -193,6 +209,10 @@ pub fn extract_ba2(state: &mut State, state_file: &Path, archive: &Path) -> Resu
 /// (`<name> - Main.ba2` and `<name> - Textures.ba2`; just `<name>.ba2` when there is only one kind). The new archives join the
 /// load order at the end, in the same group as the source mod. The source mod is left as it is.
 pub fn pack_mod(state: &mut State, state_file: &Path, index: usize) -> Result<Added> {
+    let result = pack_mod_unlogged(state, state_file, index);
+    crate::activity::logged(state_file, "Build BA2", result, |value| value.message.clone())
+}
+fn pack_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Result<Added> {
     let source = state.mods.get(index).context("no mod is selected")?.clone();
     anyhow::ensure!(source.source.is_dir(), "select a loose-file mod folder to build a BA2");
     let root = if source.source.join("Data").is_dir() { source.source.join("Data") } else { source.source.clone() };
@@ -241,6 +261,10 @@ fn files_to_add(source: &Path, into: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
 /// the mod never ends up with two names for one game path. Either every file goes in or, on any failure, the mod is put back exactly
 /// as it was.
 pub fn add_files(state: &mut State, state_file: &Path, index: usize, sources: &[PathBuf], into: &Path) -> Result<FilesAdded> {
+    let result = add_files_unlogged(state, state_file, index, sources, into);
+    crate::activity::logged(state_file, "Add files", result, |value| value.message.clone())
+}
+fn add_files_unlogged(state: &mut State, state_file: &Path, index: usize, sources: &[PathBuf], into: &Path) -> Result<FilesAdded> {
     let entry = state.mods.get(index).context("no mod is selected")?.clone();
     anyhow::ensure!(entry.source.is_dir(), "{} is a BA2 archive; files can only be added to a loose-file mod", entry.name);
     if !into.as_os_str().is_empty() { crate::validate_relative(into).context("the target folder must be a plain path inside the mod")?; }
@@ -313,6 +337,10 @@ pub fn add_files(state: &mut State, state_file: &Path, index: usize, sources: &[
 /// When anything is deployed, a deploy runs first so the mod's files leave the game folder, and again afterwards when BA2s are
 /// deployed, because their numbered aliases follow the load order.
 pub fn remove_mod(state: &mut State, state_file: &Path, index: usize) -> Result<String> {
+    let result = remove_mod_unlogged(state, state_file, index);
+    crate::activity::logged(state_file, "Move to Trash", result, |value| value.clone())
+}
+fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Result<String> {
     let entry = state.mods.get(index).context("no mod is selected")?.clone();
     anyhow::ensure!(!entry.enabled, "disable {} before moving it to the Trash", entry.name);
     if !state.deployed_files.is_empty() { deploy::deploy(state, state_file)?; }

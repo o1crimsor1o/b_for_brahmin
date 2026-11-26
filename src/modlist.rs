@@ -128,7 +128,10 @@ pub fn apply(state: &mut State, state_file: &Path, list: &ModList) -> Result<App
 }
 
 /// Read the list at `path` and apply it.
-pub fn import_from(state: &mut State, state_file: &Path, path: &Path) -> Result<Applied> { apply(state, state_file, &read(path)?) }
+pub fn import_from(state: &mut State, state_file: &Path, path: &Path) -> Result<Applied> {
+    let result = read(path).and_then(|list| apply(state, state_file, &list));
+    crate::activity::logged(state_file, "Import mod list", result, |value| value.summary())
+}
 
 #[cfg(test)]
 mod tests {

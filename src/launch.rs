@@ -78,6 +78,10 @@ impl LaunchReport {
 /// Deploy when anything is queued or the game folder is out of step with the enabled mods, then start the game through Steam with
 /// `run(program, args)`. Nothing is started when the deploy fails, so the game never runs with a half-applied mod list.
 pub fn launch(state: &mut State, state_file: &Path, run: impl FnOnce(&Path, &[String]) -> Result<()>) -> Result<LaunchReport> {
+    let result = launch_unlogged(state, state_file, run);
+    crate::activity::logged(state_file, "Launch", result, |value| value.summary())
+}
+fn launch_unlogged(state: &mut State, state_file: &Path, run: impl FnOnce(&Path, &[String]) -> Result<()>) -> Result<LaunchReport> {
     launch_with_path(state, state_file, &std::env::var_os("PATH").unwrap_or_default(), run)
 }
 

@@ -46,6 +46,10 @@ pub fn other(branch: Branch) -> Branch { match branch { Branch::Live => Branch::
 /// Make `to` the active branch. Its parked record is restored, or, the first time, its install and prefix are found through Steam
 /// with `find(app_id)`. A deploy is queued when the enabled mods no longer match what was deployed into that install.
 pub fn switch(state: &mut State, state_file: &Path, to: Branch, find: impl Fn(u32) -> Option<(PathBuf, Option<PathBuf>)>) -> Result<String> {
+    let result = switch_unlogged(state, state_file, to, find);
+    crate::activity::logged(state_file, "Switch branch", result, |value| value.clone())
+}
+fn switch_unlogged(state: &mut State, state_file: &Path, to: Branch, find: impl Fn(u32) -> Option<(PathBuf, Option<PathBuf>)>) -> Result<String> {
     let from = active(state).context("switching branches needs a Steam install of Fallout 76 as the game folder")?;
     if from == to { return Ok(format!("Already on {}", to.name())); }
     let before = state.clone_branch_fields();
