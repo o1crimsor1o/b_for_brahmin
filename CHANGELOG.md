@@ -3,6 +3,16 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.26.1 (2026-11-26)
+
+### Fixed
+
+- The TUI gets the same protection as the GUI against unreadable theme
+  colors: text, muted text, highlights, warnings, errors and selected rows
+  that a theme would make hard to read are drawn in black or white instead.
+  The check lives in the shared theme code, with a test over every built-in
+  theme and a deliberately broken one.
+
 ## 0.26.0 (2026-11-26)
 
 ### Added

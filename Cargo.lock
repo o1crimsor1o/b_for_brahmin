@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "f76manager-tui"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "anyhow",
  "btdx",

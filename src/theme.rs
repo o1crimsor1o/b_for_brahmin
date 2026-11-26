@@ -99,6 +99,24 @@ impl Theme {
     /// True for themes with a dark background (decides egui's base visuals).
     pub fn is_dark(&self) -> bool { self.background.luminance() < 0.4 }
 
+    /// This theme with every color used for text made readable where it is drawn: a foreground that would not stand out from its
+    /// background enough becomes black or white, whichever reads better. Fills (backgrounds, primary, border) are kept, so a
+    /// theme still looks like itself; only text that would vanish changes. The TUI draws with this.
+    pub fn with_readable_text(&self) -> Theme {
+        let mut out = self.clone();
+        let darkest_back = [self.background, self.surface, self.surface_light].into_iter().min_by(|a, b| self.text.over(*a).contrast(*a).total_cmp(&self.text.over(*b).contrast(*b))).unwrap_or(self.surface);
+        out.text = legible(self.text, darkest_back, 4.5);
+        out.text_muted = legible(self.text_muted, self.surface, 3.0);
+        out.on_primary = legible(self.on_primary, self.primary, 4.5);
+        out.accent = legible(self.accent, self.surface, 3.0);
+        out.warning = legible(self.warning, self.surface, 3.0);
+        out.success = legible(self.success, self.surface, 3.0);
+        out.danger = legible(self.danger, self.surface, 3.0);
+        out
+    }
+    /// The primary color for text (titles, highlights), which is a fill everywhere else.
+    pub fn primary_as_text(&self) -> Color { legible(self.primary, self.surface, 3.0) }
+
     /// Readability problems worth warning about (never blocking): text that is hard to read against the panels it sits on.
     pub fn problems(&self) -> Vec<String> {
         let mut found = Vec::new();
@@ -114,6 +132,11 @@ impl Theme {
         found
     }
 }
+
+/// Black or white, whichever is easier to read on `back`.
+pub fn readable_on(back: Color) -> Color { let (black, white) = (Color::rgb(0, 0, 0), Color::rgb(255, 255, 255)); if back.contrast(black) >= back.contrast(white) { black } else { white } }
+/// `front` (blended over `back`) when it reads with at least `minimum` contrast, otherwise black or white.
+pub fn legible(front: Color, back: Color, minimum: f64) -> Color { let flat = front.over(back); if flat.contrast(back) >= minimum { flat } else { readable_on(back) } }
 
 fn theme(id: &str, name: &str, colors: [Color; 12]) -> Theme {
     let [background, surface, surface_light, primary, accent, text, text_muted, border, danger, success, warning, on_primary] = colors;
@@ -283,6 +306,21 @@ mod tests {
         path
     }
     const MANIFEST: &str = r##"{"formatVersion":1,"id":"sunset","displayName":"Sunset Drive","logoLayout":{},"tokens":{"bg-dark":"#101018","bg-surface":"#1a1a26","bg-surface-light":"#26263a","primary-green":"#ff8c42","primary-rgb":"255, 140, 66","accent-amber":"#ffd166","text-main":"#f2f2f2","text-muted":"rgba(242, 242, 242, 0.6)","border-color":"rgba(255, 140, 66, 0.25)","danger-red":"#ff5c5c","success-green":"#6fcf97","warning-yellow":"#f2c94c","on-primary":"#101018"}}"##;
+
+    #[test]
+    fn readable_text_holds_for_every_built_in_theme_and_rescues_a_broken_one() {
+        let mut broken = builtin_themes()[0].clone();
+        for role in [Role::Text, Role::TextMuted, Role::Warning, Role::Danger, Role::Success, Role::Accent, Role::Primary, Role::OnPrimary] { broken.set_color(role, broken.background); }
+        for theme in builtin_themes().iter().chain([&broken]) {
+            let safe = theme.with_readable_text();
+            for back in [theme.background, theme.surface, theme.surface_light] { assert!(safe.text.contrast(back) >= 4.5, "{}: text", theme.name); }
+            for (what, front, back, minimum) in [("muted", safe.text_muted, theme.surface, 3.0), ("on primary", safe.on_primary, theme.primary, 4.5), ("accent", safe.accent, theme.surface, 3.0),
+                ("warning", safe.warning, theme.surface, 3.0), ("success", safe.success, theme.surface, 3.0), ("danger", safe.danger, theme.surface, 3.0), ("primary text", safe.primary_as_text(), theme.surface, 3.0)] {
+                assert!(front.contrast(back) >= minimum, "{}: {what} is {:.1}:1", theme.name, front.contrast(back));
+            }
+            assert_eq!((safe.background, safe.surface, safe.primary), (theme.background, theme.surface, theme.primary), "fills are kept");
+        }
+    }
 
     #[test]
     fn colors_parse_from_hex_and_css_forms_and_round_trip() {

@@ -26,9 +26,11 @@ fn tui_color(color: theme::Color, behind: theme::Color, truecolor: bool) -> Colo
 }
 fn rgb_color(color: Rgb, truecolor: bool) -> Color { if truecolor { Color::Rgb(color.r, color.g, color.b) } else { Color::Indexed(color.ansi256()) } }
 fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
+    // text colors a theme would make unreadable become black or white (see Theme::with_readable_text)
+    let theme = &theme.with_readable_text();
     let paint = |color: theme::Color, behind: theme::Color| tui_color(color, behind, truecolor);
     UiTheme {
-        background: paint(theme.background, theme.background), panel: paint(theme.surface, theme.background), accent: paint(theme.primary, theme.surface), border: paint(theme.border, theme.surface),
+        background: paint(theme.background, theme.background), panel: paint(theme.surface, theme.background), accent: paint(theme.primary_as_text(), theme.surface), border: paint(theme.border, theme.surface),
         select_fg: paint(theme.on_primary, theme.primary), select_bg: paint(theme.primary, theme.surface), text: paint(theme.text, theme.surface), muted: paint(theme.text_muted, theme.surface),
         warn: paint(theme.warning, theme.surface), ok: paint(theme.success, theme.surface), error: paint(theme.danger, theme.surface),
     }
