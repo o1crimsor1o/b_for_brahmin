@@ -1052,6 +1052,8 @@ fn draw(f: &mut Frame, app: &App) {
                 else { app.health.iter().map(|item| ListItem::new(format!("[{}] {} - {}", item.level.label(), item.title, item.detail)).style(Style::default().fg(health_color(theme, item.level)))).collect::<Vec<_>>() };
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("HEALTH CHECK - {errors} error(s) - {warnings} warning(s) - r refresh - Enter opens the page - j/k browse", errors, warnings))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut health_state = ListState::default(); if !app.health.is_empty() { health_state.select(Some(app.health_selected.min(app.health.len()-1))); } f.render_stateful_widget(list, sections[1], &mut health_state);
+            let shown: Vec<usize> = if app.health.is_empty() { vec![tr!("Health check has not run.").chars().count()] } else { app.health.iter().map(|item| format!("▶ [{}] {} - {}", item.level.label(), item.title, item.detail).chars().count()).collect() };
+            paint_logo(f, app, theme, sections[1].inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), health_state.offset(), &shown);
         }
         Feature::Mods => {
             let mut mods = app.state.mods.iter().collect::<Vec<_>>(); mods.sort_by_key(|m| m.load_order);
@@ -1248,6 +1250,41 @@ fn paint_image(f: &mut Frame, app: &App, theme: UiTheme, image: &preview::Image,
         Span::styled("▀", Style::default().fg(color(top)).bg(bottom.map_or(theme.panel, color)))
     }).collect::<Vec<_>>())).collect::<Vec<_>>();
     f.render_widget(Paragraph::new(lines).style(Style::default().bg(theme.panel)), inner);
+}
+/// The app icon (the GUI's), 64×64 RGBA.
+const LOGO: &[u8] = include_bytes!("../share/icons/f76manager-tui-logo-64.rgba");
+/// The app logo in half blocks in the bottom-right corner of `inner`, at the largest size whose rows stay clear of the list text
+/// (`shown`: the width of each list row from `offset`); left out when none fits.
+fn paint_logo(f: &mut Frame, app: &App, theme: UiTheme, inner: Rect, offset: usize, shown: &[usize]) {
+    let Some(size) = [32u16, 24, 16].into_iter().find(|size| {
+        let (columns, rows) = (*size, size / 2);
+        if inner.width < columns + 20 || inner.height < rows + 1 { return false; }
+        let left = usize::from(inner.width - columns - 1);
+        (inner.height - rows..inner.height).all(|row| shown.get(offset + usize::from(row)).is_none_or(|width| *width < left))
+    }) else { return };
+    let panel = match theme.panel { Color::Rgb(r, g, b) => Some([r, g, b]), _ => None };
+    // a pixel of the logo scaled to `size`: the box average of the source, blended over the panel (or, off true color, shown when mostly opaque)
+    let pixel = |x: u16, y: u16| -> Option<Color> {
+        let step = 64 / usize::from(size);
+        let (mut sum, mut alpha) = ([0u32; 3], 0u32);
+        for sy in usize::from(y) * step..(usize::from(y) + 1) * step { for sx in usize::from(x) * step..(usize::from(x) + 1) * step {
+            let at = (sy * 64 + sx) * 4; let a = u32::from(LOGO[at + 3]);
+            for channel in 0..3 { sum[channel] += u32::from(LOGO[at + channel]) * a; } alpha += a;
+        } }
+        let count = (step * step) as u32;
+        if alpha < 128 * count / 2 { return None; }
+        let color = sum.map(|total| (total / alpha.max(1)) as u8);
+        let coverage = (alpha / count) as f32 / 255.0;
+        let mixed = match panel { Some(back) if coverage < 0.98 => [0, 1, 2].map(|c| (f32::from(color[c]) * coverage + f32::from(back[c]) * (1.0 - coverage)).round() as u8), _ => color };
+        Some(rgb_color(Rgb { r: mixed[0], g: mixed[1], b: mixed[2] }, app.truecolor))
+    };
+    let area = Rect { x: inner.x + inner.width - size - 1, y: inner.y + inner.height - size / 2, width: size, height: size / 2 };
+    let lines = (0..size / 2).map(|row| Line::from((0..size).map(|column| match (pixel(column, row * 2), pixel(column, row * 2 + 1)) {
+        (Some(top), bottom) => Span::styled("▀", Style::default().fg(top).bg(bottom.unwrap_or(theme.panel))),
+        (None, Some(bottom)) => Span::styled("▄", Style::default().fg(bottom).bg(theme.panel)),
+        (None, None) => Span::styled(" ", Style::default().bg(theme.panel)),
+    }).collect::<Vec<_>>())).collect::<Vec<_>>();
+    f.render_widget(Paragraph::new(lines), area);
 }
 fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let Some(session) = app.tweaks.as_ref() else { needs_prefix(f, theme, area, "Tweaks", tr!("Tweaks edit its Fallout76Custom.ini and Fallout76Prefs.ini.")); return; };
@@ -1457,6 +1494,20 @@ mod tui_feature_tests {
         let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap();
         terminal.draw(|f| draw(f, app)).unwrap();
         terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn the_dashboard_health_box_shows_the_logo_in_its_corner_without_covering_text() {
+        let dir = Scratch::new("tui-logo");
+        let mut app = app_in(&dir, false);
+        app.page = Feature::Dashboard;
+        let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let halves = |terminal: &Terminal<TestBackend>| terminal.backend().buffer().content().iter().filter(|cell| cell.symbol() == "▀" || cell.symbol() == "▄").count();
+        assert!(halves(&terminal) > 100, "the logo is drawn");
+        app.health = (0..40).map(|n| health::Finding { level: health::Level::Warn, title: format!("item {n}"), detail: "x".repeat(140), goto: None }).collect();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        assert_eq!(halves(&terminal), 0, "a full list keeps its text and leaves the logo out");
     }
 
     #[test]

@@ -3,6 +3,16 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.32.0 (2026-11-26)
+
+### Added
+
+- The TUI Dashboard's health check box shows the app's logo (the GUI's
+  gear and 76 icon) in its bottom-right corner, drawn in half blocks. It
+  shrinks or steps aside when the list would run underneath it.
+- `make tui` and `make gui` build and install only one program; `make
+  install` still installs both.
+
 ## 0.31.0 (2026-11-26)
 
 ### Changed
