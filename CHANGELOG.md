@@ -3,6 +3,37 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.35.0 (2026-11-26)
+
+### Added
+
+- Profiles can be tied to Live or PTS (`b` on the TUI Profiles page, a list
+  on each GUI profile row). Loading a profile, or launching with it, switches
+  to its install first, so its mods are deployed there and that install
+  starts.
+- The Settings page is grouped (game install, Live, PTS, mods and deployment,
+  interface, upkeep) and has PTS game folder and prefix rows, which can be set
+  before the first switch, plus an Active install row that switches.
+- The TUI Mods page is a table with the GUI's columns and a panel for the
+  selected mod (source, INI list and alias, group, bundle, replace flag,
+  attached files, and its folders and overrides after Enter).
+
+### Changed
+
+- The GUI theme list fills the page: it takes the window's height and a
+  large share of its width, with bigger color swatches and full-width rows,
+  instead of a small box in the top-left corner.
+
+### Fixed
+
+- Renaming a profile in the GUI: Rename only worked after typing the new name
+  in the new-profile box, so it looked broken. It now edits the name on the
+  profile's row. Renaming or deleting a profile also updates the remembered
+  launch setup.
+- A BA2 rewritten at the same size within one timestamp tick (as editing a
+  text entry can do) could be read with the old archive's cached index. The
+  cache is now keyed on the file's inode and change time too.
+
 ## 0.34.0 (2026-11-26)
 
 ### Added

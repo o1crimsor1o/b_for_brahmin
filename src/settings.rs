@@ -6,29 +6,51 @@
 //! aliases it wrote into the old prefix's INI lists. Undeploy first, or use the Live/PTS switch, which keeps both records.
 
 use crate::tr;
-use crate::{activity, archive, i18n::{self, Language}, library, normalize_game_dir, shared_config, theme, State};
+use crate::{activity, archive, branches, i18n::{self, Language}, launch::Branch, library, normalize_game_dir, shared_config, theme, State};
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}};
 
 /// Deployment backups kept by [`Setting::PruneBackups`].
 pub const DEPLOY_BACKUPS_KEPT: usize = 10;
 
+/// The headings the Settings page is split into, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting { GameDir, Prefix, Library, Redetect, DeployMode, Language, SevenZip, Downloads, EmptyTrash, PruneBackups, ClearActivity, Reset }
+pub enum Group { Game, Live, Pts, Mods, Interface, Upkeep }
+impl Group {
+    pub fn label(self) -> &'static str {
+        match self { Self::Game => tr!("Game install"), Self::Live => tr!("Live"), Self::Pts => tr!("PTS (Public Test Server)"), Self::Mods => tr!("Mods and deployment"), Self::Interface => tr!("Interface"), Self::Upkeep => tr!("Upkeep") }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting { Branch, Redetect, GameDir, Prefix, PtsGameDir, PtsPrefix, Library, Downloads, DeployMode, SevenZip, Language, EmptyTrash, PruneBackups, ClearActivity, Reset }
 
 impl Setting {
-    pub const ALL: [Setting; 12] = [Setting::GameDir, Setting::Prefix, Setting::Library, Setting::Redetect, Setting::DeployMode, Setting::Language, Setting::SevenZip, Setting::Downloads, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
+    /// Every setting, grouped (see [`Setting::group`]) in page order.
+    pub const ALL: [Setting; 15] = [Setting::Branch, Setting::Redetect, Setting::GameDir, Setting::Prefix, Setting::PtsGameDir, Setting::PtsPrefix, Setting::Library, Setting::Downloads, Setting::DeployMode, Setting::SevenZip, Setting::Language, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
+    pub fn group(self) -> Group {
+        match self {
+            Self::Branch | Self::Redetect => Group::Game, Self::GameDir | Self::Prefix => Group::Live, Self::PtsGameDir | Self::PtsPrefix => Group::Pts,
+            Self::Library | Self::Downloads | Self::DeployMode | Self::SevenZip => Group::Mods, Self::Language => Group::Interface,
+            Self::EmptyTrash | Self::PruneBackups | Self::ClearActivity | Self::Reset => Group::Upkeep,
+        }
+    }
+    /// The install a path setting belongs to.
+    pub fn branch(self) -> Option<Branch> { match self { Self::GameDir | Self::Prefix => Some(Branch::Live), Self::PtsGameDir | Self::PtsPrefix => Some(Branch::Pts), _ => None } }
     pub fn label(self) -> &'static str {
         match self {
-            Self::GameDir => tr!("Game folder"), Self::Prefix => tr!("Proton/Wine prefix"), Self::Library => tr!("Mod library"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
+            Self::Branch => tr!("Active install"), Self::GameDir => tr!("Live game folder"), Self::Prefix => tr!("Live Proton prefix"), Self::PtsGameDir => tr!("PTS game folder"), Self::PtsPrefix => tr!("PTS Proton prefix"), Self::Library => tr!("Mod library"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
             Self::SevenZip => tr!("7-Zip program"), Self::Downloads => tr!("Downloads folder"), Self::EmptyTrash => tr!("Empty the Trash"), Self::PruneBackups => tr!("Remove old deployment backups"),
             Self::ClearActivity => tr!("Clear the activity log"), Self::Reset => tr!("Reset settings"),
         }
     }
     pub fn hint(self) -> &'static str {
         match self {
+            Self::Branch => tr!("The install the manager works on now. Enter switches between Live and PTS; each keeps its own folders, INI files and deployed mods"),
             Self::GameDir => tr!("The folder with Fallout76.exe and Data. Cannot change while files are deployed"),
             Self::Prefix => tr!("Where the INI files live (Documents/My Games/Fallout 76). Cannot change while files are deployed"),
+            Self::PtsGameDir => tr!("The Public Test Server's folder (Steam installs it as Fallout 76 Playtest). Blank finds it through Steam when you switch"),
+            Self::PtsPrefix => tr!("The PTS Proton prefix (steamapps/compatdata/1836200/pfx), with its own INI files. Start the PTS once through Steam to create it"),
             Self::Library => tr!("Where your mods are kept. Changing it moves them there and updates the game's links; files attached to mods go in its Data folder"),
             Self::Redetect => tr!("Find the game folder and prefix again through Steam and the other launchers"),
             Self::DeployMode => tr!("Symlinks into Data, or copies. Applies on the next deploy"),
@@ -42,7 +64,7 @@ impl Setting {
         }
     }
     /// A path is typed or picked for it.
-    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::Library | Self::SevenZip | Self::Downloads) }
+    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::PtsGameDir | Self::PtsPrefix | Self::Library | Self::SevenZip | Self::Downloads) }
     /// It deletes something or undoes choices, so the interfaces ask first.
     pub fn needs_confirmation(self) -> bool { matches!(self, Self::EmptyTrash | Self::PruneBackups | Self::ClearActivity | Self::Reset) }
 }
@@ -72,8 +94,16 @@ fn total_size(paths: &[PathBuf]) -> u64 { paths.iter().filter_map(|path| library
 pub fn values(state: &State, state_file: &Path) -> Vec<(Setting, String)> {
     let shown = |path: &Option<PathBuf>, none: &str| path.as_deref().map(|path| path.display().to_string()).unwrap_or_else(|| none.to_string());
     Setting::ALL.into_iter().map(|setting| (setting, match setting {
-        Setting::GameDir => shown(&state.game_dir, tr!("not set")),
-        Setting::Prefix => shown(&state.prefix, tr!("not set")),
+        Setting::Branch => match branches::active(state) { Ok(branch) => tr!("{name} (Enter switches to {other})", name = branch.name(), other = branches::other(branch).name()), Err(_) => tr!("not a Steam install").into() },
+        Setting::GameDir | Setting::Prefix | Setting::PtsGameDir | Setting::PtsPrefix => {
+            let branch = setting.branch().unwrap_or(Branch::Live);
+            let (game, prefix) = branches::paths(state, branch);
+            let active = branches::is_active(state, branch);
+            let path = if matches!(setting, Setting::GameDir | Setting::PtsGameDir) { game } else { prefix };
+            let none = if branch == Branch::Pts && !active { tr!("found through Steam when you switch") } else { tr!("not set") };
+            let shown = shown(&path, none);
+            if active { tr!("{path} (active)", path = shown) } else { shown }
+        }
         Setting::Library => library::mods_dir(state, state_file).display().to_string(),
         Setting::Redetect => String::new(),
         Setting::DeployMode => if state.virtual_mode { "symlinks".into() } else { "copies".into() },
@@ -109,8 +139,16 @@ pub fn set_path(state: &mut State, state_file: &Path, setting: Setting, path: Op
 }
 fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, path: Option<PathBuf>) -> Result<String> {
     let before = state.clone_for_settings();
+    // a path of the install that is not active goes into its parked record
+    if let Some(branch) = setting.branch().filter(|branch| !branches::is_active(state, *branch)) {
+        let is_game = matches!(setting, Setting::GameDir | Setting::PtsGameDir);
+        let path = match (&path, is_game) { (Some(path), true) => Some(normalize_game_dir(path).with_context(|| format!("{} has no Fallout76.exe or Data folder", path.display()))?), (Some(path), false) => { anyhow::ensure!(is_prefix(path), "{} does not look like a Wine prefix (no drive_c or Documents folder)", path.display()); Some(path.clone()) } (None, _) => None };
+        if is_game { branches::set_inactive_paths(state, branch, Some(path.clone()), None)?; } else { branches::set_inactive_paths(state, branch, None, Some(path.clone()))?; }
+        let message = match path { Some(path) => tr!("{setting} set to {path}", setting = setting.label(), path = path.display()).to_string(), None => tr!("{setting} cleared; it is found through Steam at the next switch", setting = setting.label()).to_string() };
+        return save(state, state_file, before, message);
+    }
     match setting {
-        Setting::GameDir => {
+        Setting::GameDir | Setting::PtsGameDir => {
             let path = path.context(tr!("choose the Fallout 76 folder"))?;
             let game = normalize_game_dir(&path).with_context(|| format!("{} has no Fallout76.exe or Data folder", path.display()))?;
             if state.game_dir.as_ref() == Some(&game) { return Ok(tr!("The game folder is already {game}", game = game.display())); }
@@ -118,7 +156,7 @@ fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, pat
             state.game_dir = Some(game.clone());
             save(state, state_file, before, tr!("Game folder set to {game}", game = game.display()))
         }
-        Setting::Prefix => {
+        Setting::Prefix | Setting::PtsPrefix => {
             let path = path.context(tr!("choose the Proton/Wine prefix"))?;
             anyhow::ensure!(is_prefix(&path), "{} does not look like a Wine prefix (no drive_c or Documents folder)", path.display());
             if state.prefix.as_ref() == Some(&path) { return Ok(tr!("The prefix is already {path}", path = path.display())); }
@@ -214,6 +252,10 @@ fn run_unlogged(state: &mut State, state_file: &Path, setting: Setting, discover
             if path.exists() { fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?; }
             Ok(tr!("Cleared the activity log").into())
         }
+        Setting::Branch => {
+            let from = branches::active(state).context(tr!("switching needs a Steam install of Fallout 76 as the game folder"))?;
+            branches::switch_here(state, state_file, branches::other(from))
+        }
         other => anyhow::bail!("{} takes a path; choose one", other.label()),
     }
 }
@@ -231,6 +273,36 @@ mod tests {
 
     fn setup(label: &str) -> (TempDir, State, PathBuf) { let dir = TempDir::new(label); let state_file = dir.path().join("state/state.json"); (dir, State::default(), state_file) }
     fn game(dir: &TempDir, at: &str) -> PathBuf { fs::create_dir_all(dir.path().join(at).join("Data")).unwrap(); dir.path().join(at) }
+
+    #[test]
+    fn settings_come_in_groups_and_the_pts_paths_are_kept_for_the_switch() {
+        let mut groups: Vec<Group> = Setting::ALL.iter().map(|setting| setting.group()).collect();
+        groups.dedup();
+        assert_eq!(groups, [Group::Game, Group::Live, Group::Pts, Group::Mods, Group::Interface, Group::Upkeep], "each group's settings sit together, in page order");
+        let (dir, mut state, state_file) = setup("settings-pts");
+        dir.write("steamapps/appmanifest_1151340.acf", b"\"AppState\"\n{\n\t\"installdir\"\t\t\"Fallout76\"\n}\n");
+        dir.write("steamapps/appmanifest_1836200.acf", b"\"AppState\"\n{\n\t\"installdir\"\t\t\"Fallout 76 Playtest\"\n}\n");
+        let (live, pts) = (game(&dir, "steamapps/common/Fallout76"), game(&dir, "steamapps/common/Fallout 76 Playtest"));
+        fs::create_dir_all(dir.path().join("pts-pfx/drive_c")).unwrap();
+        state.game_dir = Some(live.clone());
+        let value = |state: &State, setting| values(state, &state_file).into_iter().find(|(each, _)| *each == setting).unwrap().1;
+        assert!(value(&state, Setting::Branch).starts_with("Live (Enter switches to PTS)"));
+        assert!(value(&state, Setting::GameDir).ends_with("(active)"));
+        assert_eq!(value(&state, Setting::PtsGameDir), "found through Steam when you switch");
+        assert!(set_path(&mut state, &state_file, Setting::PtsGameDir, Some(live.clone())).unwrap_err().to_string().contains("is the Live install, not PTS"));
+        set_path(&mut state, &state_file, Setting::PtsGameDir, Some(pts.clone())).unwrap();
+        set_path(&mut state, &state_file, Setting::PtsPrefix, Some(dir.path().join("pts-pfx"))).unwrap();
+        assert_eq!(value(&state, Setting::PtsGameDir), pts.display().to_string());
+        assert_eq!(state.game_dir.as_ref(), Some(&live), "the active install is untouched");
+        let message = run(&mut state, &state_file, Setting::Branch).unwrap();
+        assert!(message.starts_with("Switched to PTS"), "{message}");
+        assert_eq!((state.game_dir.clone(), state.prefix.clone()), (Some(pts), Some(dir.path().join("pts-pfx"))), "the PTS paths set beforehand are used");
+        assert!(value(&state, Setting::PtsGameDir).ends_with("(active)") && !value(&state, Setting::GameDir).ends_with("(active)"));
+        // a blank path of the inactive install clears it (Steam finds it again at the next switch)
+        set_path(&mut state, &state_file, Setting::GameDir, None).unwrap();
+        set_path(&mut state, &state_file, Setting::Prefix, None).unwrap();
+        assert!(state.parked_branches.is_empty());
+    }
 
     #[test]
     fn the_language_cycles_through_automatic_and_every_language_and_takes_effect() {
@@ -310,7 +382,7 @@ mod tests {
         let (dir, mut state, state_file) = setup("settings-reset");
         let found = game(&dir, "found");
         state.virtual_mode = false; state.theme_id = "amber".into(); state.groups = vec!["Keep".into()];
-        state.profiles.push(crate::Profile { name: "Mine".into(), enabled: vec![], order: vec![], settings: None });
+        state.profiles.push(crate::Profile { name: "Mine".into(), enabled: vec![], order: vec![], settings: None, branch: None });
         let message = run_with(&mut state, &state_file, Setting::Reset, &|| (Some(found.clone()), None)).unwrap();
         assert!(message.starts_with("Settings reset:") && message.contains("prefix not found"), "{message}");
         assert!(state.virtual_mode && state.theme_id.is_empty() && state.game_dir == Some(found));

@@ -102,13 +102,18 @@ fn dds_header(width: u32, height: u32, mips: u32, dxgi: u32, cubemap: bool) -> V
 /// The archive's [`Index`], cached for as long as the file's size and modification time stay the same.
 pub fn index(path: &Path) -> Result<std::sync::Arc<Index>> {
     use std::{collections::HashMap, sync::{Arc, Mutex, OnceLock}, time::SystemTime};
-    type Cache = Mutex<HashMap<PathBuf, (u64, Option<SystemTime>, Arc<Index>)>>;
+    // Size and time alone cannot tell a rewritten archive from the old one when both fall in one timestamp tick (a repack that keeps
+    // the size does), so the inode and change time are part of the key: a repack is renamed into place as a new file.
+    type Stamp = (u64, Option<SystemTime>, u64, i64, i64);
+    type Cache = Mutex<HashMap<PathBuf, (Stamp, Arc<Index>)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let meta = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
-    let stamp = (meta.len(), meta.modified().ok());
-    if let Some((_, _, index)) = CACHE.get_or_init(Default::default).lock().ok().and_then(|cache| cache.get(path).filter(|(len, time, _)| (*len, *time) == stamp).cloned()) { return Ok(index); }
+    #[cfg(unix)] let (inode, changed, changed_ns) = { use std::os::unix::fs::MetadataExt; (meta.ino(), meta.ctime(), meta.ctime_nsec()) };
+    #[cfg(not(unix))] let (inode, changed, changed_ns) = (0, 0, 0);
+    let stamp: Stamp = (meta.len(), meta.modified().ok(), inode, changed, changed_ns);
+    if let Some((_, index)) = CACHE.get_or_init(Default::default).lock().ok().and_then(|cache| cache.get(path).filter(|(known, _)| *known == stamp).cloned()) { return Ok(index); }
     let index = Arc::new(read_index(path, meta.len()).with_context(|| format!("{} is an invalid or unsupported BA2 archive", path.display()))?);
-    if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() { cache.insert(path.to_path_buf(), (stamp.0, stamp.1, index.clone())); }
+    if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() { cache.insert(path.to_path_buf(), (stamp, index.clone())); }
     Ok(index)
 }
 
@@ -380,6 +385,29 @@ mod tests {
         assert_eq!(fs::read(target.join("sound/fx/boom.bin")).unwrap(), [0u8, 1, 2, 3, 255]);
         assert_eq!(fs::read(target.join("strings/empty.txt")).unwrap(), b"");
         assert!(!target.join("Interface").exists());
+    }
+
+    #[test]
+    fn a_same_size_archive_renamed_into_place_within_one_timestamp_tick_is_read_afresh() {
+        let dir = TempDir::new("ba2-index-cache");
+        let archive = dir.path().join("Pack.ba2");
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        fs::create_dir_all(one.join("Interface")).unwrap();
+        fs::create_dir_all(two.join("Interface")).unwrap();
+        // two archives of the same size whose entries have other names and sit at other offsets
+        fs::write(one.join("Interface/a.txt"), "x=1").unwrap();
+        fs::write(one.join("Interface/bb.txt"), "y").unwrap();
+        pack(&one, Some(&archive), None).unwrap();
+        assert_eq!(read_entry(&archive, "interface/a.txt").unwrap(), b"x=1");
+        fs::write(two.join("Interface/aa.txt"), "x").unwrap();
+        fs::write(two.join("Interface/b.txt"), "y=9").unwrap();
+        let next = dir.path().join("next.ba2");
+        pack(&two, Some(&next), None).unwrap();
+        assert_eq!(fs::metadata(&next).unwrap().len(), fs::metadata(&archive).unwrap().len());
+        let stamp = fs::metadata(&archive).unwrap().modified().unwrap();
+        fs::File::options().write(true).open(&next).unwrap().set_modified(stamp).unwrap();
+        fs::rename(&next, &archive).unwrap();
+        assert_eq!(read_entry(&archive, "interface/b.txt").unwrap(), b"y=9", "the cached index of the old file is not reused");
     }
 
     #[test]

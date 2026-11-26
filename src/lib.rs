@@ -61,6 +61,8 @@ pub struct Profile {
     #[serde(default)] pub order: Vec<String>,
     /// Tweak and Pip-Boy values saved with the profile. Absent in profiles made before settings were saved.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub settings: Option<profiles::ProfileSettings>,
+    /// The install the profile is for: loading or launching it switches to that branch first. `None` uses whichever is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub branch: Option<launch::Branch>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

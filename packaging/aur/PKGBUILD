@@ -1,6 +1,6 @@
 # Builds both programs from the release tag. After a new tag: set pkgver, run `updpkgsums`, then `makepkg --printsrcinfo > .SRCINFO`.
 pkgname=f76manager
-pkgver=0.34.0
+pkgver=0.35.0
 pkgrel=1
 pkgdesc="Fallout 76 mod manager for Steam Proton: terminal and desktop interfaces"
 arch=('x86_64')

@@ -3,7 +3,7 @@
 //! TUI and the GUI behave identically.
 
 use crate::tr;
-use crate::{pipboy::{PipboySession, Rgb, Target}, tweaks::{self, TweakSession, Value}, Profile, State};
+use crate::{launch::Branch, pipboy::{PipboySession, Rgb, Target}, tweaks::{self, TweakSession, Value}, Profile, State};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
@@ -67,6 +67,8 @@ pub fn save_profile(state: &mut State, name: &str, overwrite: bool) -> Result<Sa
         enabled: state.mods.iter().filter(|entry| entry.enabled).map(|entry| entry.name.clone()).collect(),
         order: state.mods.iter().map(|entry| entry.name.clone()).collect(),
         settings,
+        // an update keeps the install the profile is for
+        branch: existing.and_then(|index| state.profiles[index].branch),
     };
     let saved = Saved { name, replaced: existing.is_some(), enabled: profile.enabled.len(), tweaks: profile.settings.as_ref().map_or(0, |s| s.tweaks.len()), colors: profile.settings.as_ref().map_or(0, |s| s.pipboy.len()) };
     match existing { Some(index) => state.profiles[index] = profile, None => state.profiles.push(profile) }
@@ -84,14 +86,36 @@ pub fn rename_profile(state: &mut State, name: &str, new_name: &str) -> Result<(
     let index = position(state, name).with_context(|| format!("no profile named '{name}'"))?;
     let new_name = clean_name(new_name)?;
     anyhow::ensure!(position(state, &new_name).is_none_or(|other| other == index), tr!("a profile named '{new_name}' already exists"));
+    if state.launch_setup.as_deref() == Some(state.profiles[index].name.as_str()) { state.launch_setup = Some(new_name.clone()); }
     state.profiles[index].name = new_name;
     Ok(())
 }
 
 pub fn delete_profile(state: &mut State, name: &str) -> Result<()> {
     let index = position(state, name).with_context(|| format!("no profile named '{name}'"))?;
+    if state.launch_setup.as_deref() == Some(state.profiles[index].name.as_str()) { state.launch_setup = None; }
     state.profiles.remove(index);
     Ok(())
+}
+
+/// The install a profile is for, as shown: Live, PTS, or either.
+pub fn branch_label(branch: Option<Branch>) -> &'static str { match branch { Some(branch) => branch.name(), None => tr!("either install") } }
+/// The next choice when cycling a profile's install: either, Live, PTS.
+pub fn next_branch(branch: Option<Branch>) -> Option<Branch> { match branch { None => Some(Branch::Live), Some(Branch::Live) => Some(Branch::Pts), Some(Branch::Pts) => None } }
+/// Choose the install a profile is for (`None`: whichever is active when it is loaded).
+pub fn set_branch(state: &mut State, name: &str, branch: Option<Branch>) -> Result<String> {
+    let index = position(state, name).with_context(|| format!("no profile named '{name}'"))?;
+    state.profiles[index].branch = branch;
+    Ok(tr!("{name} is now for {install}", name = state.profiles[index].name, install = branch_label(branch)))
+}
+
+/// Before a profile is loaded: switch to the install it is for, if that is not the active one. Returns what the switch did.
+pub fn switch_for(state: &mut State, state_file: &Path, name: &str) -> Result<Option<String>> {
+    let index = position(state, name).with_context(|| format!("no profile named '{name}'"))?;
+    let Some(wanted) = state.profiles[index].branch else { return Ok(None) };
+    let active = crate::branches::active(state).with_context(|| tr!("{name} is for {install}, but the game folder is not a Steam install of Fallout 76", name, install = wanted.name()))?;
+    if active == wanted { return Ok(None); }
+    Ok(Some(crate::branches::switch_here(state, state_file, wanted)?))
 }
 
 #[derive(Debug, Default)]
@@ -195,28 +219,29 @@ pub fn describe(profile: &Profile) -> String {
         Some(settings) => tr!("{tweaks} tweak(s), {pipboy} Pip-Boy color(s)", tweaks = settings.tweaks.len(), pipboy = settings.pipboy.len()),
         None => "no settings".to_string(),
     };
-    tr!("{name} ({enabled} enabled, {settings})", settings, name = profile.name, enabled = profile.enabled.len())
+    let text = tr!("{name} ({enabled} enabled, {settings})", settings, name = profile.name, enabled = profile.enabled.len()).to_string();
+    match profile.branch { Some(branch) => format!("{text} • {}", branch.name()), None => text }
 }
 
 /// What the user asked for on the Profiles page. Both frontends build one of these and hand it to [`perform`].
 #[derive(Clone, Copy, Debug)]
-pub enum Action<'a> { SaveNew(&'a str), Update(&'a str), Rename(&'a str, &'a str), Delete(&'a str), Load { name: &'a str, mods_only: bool } }
+pub enum Action<'a> { SaveNew(&'a str), Update(&'a str), Rename(&'a str, &'a str), Delete(&'a str), Load { name: &'a str, mods_only: bool }, SetBranch(&'a str, Option<Branch>) }
 
 /// The kinds of profile action, for building UI. Frontends `match` on this without a wildcard arm, so a new kind cannot be forgotten.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActionKind { SaveNew, Update, Rename, Delete, Load, LoadModsOnly }
+pub enum ActionKind { SaveNew, Update, Rename, Delete, Load, LoadModsOnly, SetBranch }
 impl ActionKind {
-    pub const ALL: [ActionKind; 6] = [ActionKind::SaveNew, ActionKind::Update, ActionKind::Rename, ActionKind::Delete, ActionKind::Load, ActionKind::LoadModsOnly];
+    pub const ALL: [ActionKind; 7] = [ActionKind::SaveNew, ActionKind::Update, ActionKind::Rename, ActionKind::Delete, ActionKind::Load, ActionKind::LoadModsOnly, ActionKind::SetBranch];
     pub fn label(self) -> &'static str {
-        match self { Self::SaveNew => tr!("Save as new profile"), Self::Update => tr!("Update from current"), Self::Rename => tr!("Rename"), Self::Delete => tr!("Delete"), Self::Load => tr!("Load"), Self::LoadModsOnly => tr!("Load mods only") }
+        match self { Self::SaveNew => tr!("Save as new profile"), Self::Update => tr!("Update from current"), Self::Rename => tr!("Rename"), Self::Delete => tr!("Delete"), Self::Load => tr!("Load"), Self::LoadModsOnly => tr!("Load mods only"), Self::SetBranch => tr!("Live or PTS") }
     }
-    pub fn index(self) -> usize { match self { Self::SaveNew => 0, Self::Update => 1, Self::Rename => 2, Self::Delete => 3, Self::Load => 4, Self::LoadModsOnly => 5 } }
+    pub fn index(self) -> usize { match self { Self::SaveNew => 0, Self::Update => 1, Self::Rename => 2, Self::Delete => 3, Self::Load => 4, Self::LoadModsOnly => 5, Self::SetBranch => 6 } }
     /// Everything except saving a new profile works on an existing one.
     pub fn needs_existing_profile(self) -> bool { !matches!(self, Self::SaveNew) }
 }
 impl Action<'_> {
     pub fn kind(&self) -> ActionKind {
-        match self { Action::SaveNew(_) => ActionKind::SaveNew, Action::Update(_) => ActionKind::Update, Action::Rename(..) => ActionKind::Rename, Action::Delete(_) => ActionKind::Delete, Action::Load { mods_only: false, .. } => ActionKind::Load, Action::Load { mods_only: true, .. } => ActionKind::LoadModsOnly }
+        match self { Action::SaveNew(_) => ActionKind::SaveNew, Action::Update(_) => ActionKind::Update, Action::Rename(..) => ActionKind::Rename, Action::Delete(_) => ActionKind::Delete, Action::Load { mods_only: false, .. } => ActionKind::Load, Action::Load { mods_only: true, .. } => ActionKind::LoadModsOnly, Action::SetBranch(..) => ActionKind::SetBranch }
     }
 }
 
@@ -237,12 +262,31 @@ pub fn perform(state: &mut State, action: Action, backups_dir: &Path) -> Result<
         Action::Update(name) => done(update_profile(state, name)?.summary()),
         Action::Rename(name, new_name) => { rename_profile(state, name, new_name)?; done(tr!("Renamed profile '{name}' to '{new_name}'", name, new_name = new_name.trim())) }
         Action::Delete(name) => { delete_profile(state, name)?; done(tr!("Deleted profile '{name}'", name)) }
+        Action::SetBranch(name, branch) => done(set_branch(state, name, branch)?),
         Action::Load { name, mods_only } => {
             let report = load_profile(state, name, mods_only, backups_dir)?;
             let ini_changed = report.settings.as_ref().is_some_and(|settings| settings.tweaks + settings.colors > 0);
             Done { message: report.summary(), redeploy: report.redeploy, ini_changed }
         }
     })
+}
+
+/// [`perform`] for the frontends: loading a profile first switches to the install it is for (see [`switch_for`]); backups go to the
+/// state folder's `Backups`. Logged to the activity log.
+pub fn perform_here(state: &mut State, state_file: &Path, action: Action) -> Result<Done> {
+    let result = (|| -> Result<Done> {
+        let switched = match action { Action::Load { name, .. } => switch_for(state, state_file, name)?, _ => None };
+        let backups = state_file.parent().unwrap_or(Path::new(".")).join("Backups");
+        let mut done = perform(state, action, &backups)?;
+        if let Some(switched) = switched {
+            done.message = format!("{switched}. {}", done.message);
+            // another install has another prefix, so any open INI editor is stale; and its game folder needs this profile deployed
+            done.ini_changed = true;
+            done.redeploy = done.redeploy || state.deployment_pending;
+        }
+        Ok(done)
+    })();
+    crate::activity::logged(state_file, "Profile", result, |done| done.message.clone())
 }
 
 #[cfg(test)]
@@ -407,7 +451,7 @@ mod tests {
         let dir = TempDir::new("profile-colors");
         let mut state = state(&[("a", true)]);
         with_prefix(&dir, &mut state);
-        state.profiles.push(Profile { name: "Amber".into(), enabled: vec![], order: vec![], settings: Some(ProfileSettings { tweaks: BTreeMap::new(), pipboy: [("quickboy".to_string(), "#FFB642".to_string())].into() }) });
+        state.profiles.push(Profile { name: "Amber".into(), enabled: vec![], order: vec![], settings: Some(ProfileSettings { tweaks: BTreeMap::new(), pipboy: [("quickboy".to_string(), "#FFB642".to_string())].into() }), branch: None });
         let report = load_profile(&mut state, "Amber", false, &dir.path().join("Backups")).unwrap();
         assert_eq!(report.settings.unwrap().colors, 1);
         for file in ["Fallout76Custom.ini", "Fallout76Prefs.ini"] { assert!(ini(&dir, file).contains("fQuickBoyEffectColorR=1.000"), "{file}"); }
@@ -448,7 +492,7 @@ mod tests {
             tweaks: [("godrays".to_string(), Value::Bool(false)), ("removed_option".to_string(), Value::Bool(true)), ("shadows".to_string(), Value::choice("Insane")), ("treedist".to_string(), Value::Number(1))].into(),
             pipboy: [("pipboy".to_string(), "#GGGGGG".to_string()), ("hud".to_string(), "#FFFFFF".to_string())].into(),
         };
-        state.profiles.push(Profile { name: "Old".into(), enabled: vec![], order: vec![], settings: Some(settings) });
+        state.profiles.push(Profile { name: "Old".into(), enabled: vec![], order: vec![], settings: Some(settings), branch: None });
         let report = load_profile(&mut state, "Old", false, &dir.path().join("Backups")).unwrap();
         let outcome = report.settings.as_ref().unwrap();
         assert_eq!(outcome.tweaks, 1, "the valid option was still applied");
@@ -460,8 +504,8 @@ mod tests {
     #[test]
     fn settings_without_a_prefix_are_reported_not_lost_and_old_profiles_load_fine() {
         let mut state = state(&[("a", true)]);
-        state.profiles.push(Profile { name: "Has".into(), enabled: vec!["a".into()], order: vec![], settings: Some(ProfileSettings { tweaks: [("godrays".to_string(), Value::Bool(false))].into(), pipboy: BTreeMap::new() }) });
-        state.profiles.push(Profile { name: "Old".into(), enabled: vec!["a".into()], order: vec![], settings: None });
+        state.profiles.push(Profile { name: "Has".into(), enabled: vec!["a".into()], order: vec![], settings: Some(ProfileSettings { tweaks: [("godrays".to_string(), Value::Bool(false))].into(), pipboy: BTreeMap::new() }), branch: None });
+        state.profiles.push(Profile { name: "Old".into(), enabled: vec!["a".into()], order: vec![], settings: None, branch: None });
         let report = load_profile(&mut state, "Has", false, Path::new("/nonexistent")).unwrap();
         assert!(report.settings.is_none() && report.summary().contains("no Proton/Wine prefix"), "{}", report.summary());
         let old = load_profile(&mut state, "Old", false, Path::new("/nonexistent")).unwrap();
@@ -536,9 +580,36 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_for_pts_switches_to_pts_when_loaded_and_rename_follows_the_launch_choice() {
+        let dir = TempDir::new("profile-branch");
+        dir.write("steamapps/appmanifest_1151340.acf", b"\"AppState\"\n{\n\t\"installdir\"\t\t\"Fallout76\"\n}\n");
+        dir.write("steamapps/appmanifest_1836200.acf", b"\"AppState\"\n{\n\t\"installdir\"\t\t\"Fallout 76 Playtest\"\n}\n");
+        for at in ["steamapps/common/Fallout76/Data", "steamapps/common/Fallout 76 Playtest/Data"] { std::fs::create_dir_all(dir.path().join(at)).unwrap(); }
+        let state_file = dir.path().join("state/state.json");
+        let mut state = State { game_dir: Some(dir.path().join("steamapps/common/Fallout76")), ..state(&[("a", true)]) };
+        state.parked_branches.push(crate::branches::Parked { branch: Branch::Pts, game_dir: Some(dir.path().join("steamapps/common/Fallout 76 Playtest")), prefix: None, deployed_files: Vec::new(), managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), deployment_pending: false });
+        save_profile(&mut state, "Test", false).unwrap();
+        assert_eq!(set_branch(&mut state, "test", Some(Branch::Pts)).unwrap(), "Test is now for PTS");
+        assert!(describe(&state.profiles[0]).ends_with("• PTS"));
+        update_profile(&mut state, "Test").unwrap();
+        assert_eq!(state.profiles[0].branch, Some(Branch::Pts), "updating keeps the install");
+        let done = perform_here(&mut state, &state_file, Action::Load { name: "Test", mods_only: true }).unwrap();
+        assert_eq!(crate::branches::active(&state).unwrap(), Branch::Pts);
+        assert!(done.message.starts_with("Switched to PTS") && done.ini_changed, "{}", done.message);
+        assert!(perform_here(&mut state, &state_file, Action::Load { name: "Test", mods_only: true }).unwrap().message.starts_with("Loaded"), "already there: no switch");
+        state.launch_setup = Some("Test".into());
+        rename_profile(&mut state, "Test", "PTS run").unwrap();
+        assert_eq!(state.launch_setup.as_deref(), Some("PTS run"), "the launch choice follows a rename");
+        delete_profile(&mut state, "PTS run").unwrap();
+        assert_eq!(state.launch_setup, None);
+        assert_eq!(next_branch(None), Some(Branch::Live));
+        assert_eq!(next_branch(Some(Branch::Pts)), None);
+    }
+
+    #[test]
     fn every_action_kind_is_listed_once_and_matches_its_action() {
         for (position, kind) in ActionKind::ALL.into_iter().enumerate() { assert_eq!(kind.index(), position, "{kind:?}"); assert!(kind.label().is_ascii() && !kind.label().is_empty()); }
-        let actions = [Action::SaveNew("a"), Action::Update("a"), Action::Rename("a", "b"), Action::Delete("a"), Action::Load { name: "a", mods_only: false }, Action::Load { name: "a", mods_only: true }];
+        let actions = [Action::SaveNew("a"), Action::Update("a"), Action::Rename("a", "b"), Action::Delete("a"), Action::Load { name: "a", mods_only: false }, Action::Load { name: "a", mods_only: true }, Action::SetBranch("a", None)];
         assert_eq!(actions.map(|action| action.kind()), ActionKind::ALL);
         assert_eq!(ActionKind::ALL.iter().filter(|kind| !kind.needs_existing_profile()).count(), 1);
     }

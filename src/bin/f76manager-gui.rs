@@ -9,7 +9,8 @@ use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features:
 
 struct GuiApp {
     state: State, state_file: PathBuf, _state_lock: fs::File, page: Feature, notice: String,
-    group_name: String, profile_name: String, confirm_delete_profile: Option<String>, health: Vec<health::Finding>, drag_mod: Option<usize>, row_handles: Vec<egui::Pos2>, ini_text: String,
+    group_name: String, profile_name: String, confirm_delete_profile: Option<String>, /// The profile being renamed on its row, and the name typed.
+    renaming_profile: Option<(String, String)>, health: Vec<health::Finding>, drag_mod: Option<usize>, row_handles: Vec<egui::Pos2>, ini_text: String,
     rename_text: String, editing_group: Option<String>, ini_is_custom: bool,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
@@ -93,7 +94,7 @@ impl GuiApp {
     /// loading the real state; tests use it with a temporary one.
     fn with_state(state: State, state_file: PathBuf, state_lock: fs::File) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
-        Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
+        Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
             themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
@@ -1043,12 +1044,17 @@ impl GuiApp {
         enum Do { Path(Setting, Option<PathBuf>), Run(Setting), Ask(Setting), Language(Option<i18n::Language>), Cancel }
         let mut todo = None;
         egui::Grid::new("settings-grid").striped(true).num_columns(3).show(ui, |ui| {
+            let mut group = None;
             for (setting, value) in &self.settings {
+                if group != Some(setting.group()) {
+                    group = Some(setting.group());
+                    ui.label(RichText::new(setting.group().label()).heading().color(color32(self.active_theme().primary))); ui.end_row();
+                }
                 ui.label(RichText::new(setting.label()).strong()).on_hover_text(setting.hint());
                 ui.label(value);
                 ui.horizontal(|ui| {
                     match setting {
-                        Setting::GameDir | Setting::Prefix | Setting::Library => { if ui.button(tr!("Choose…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Path(*setting, Some(path))); } } }
+                        Setting::GameDir | Setting::Prefix | Setting::PtsGameDir | Setting::PtsPrefix | Setting::Library => { if ui.button(tr!("Choose…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Path(*setting, Some(path))); } } }
                         Setting::Language => {
                             let chosen = self.state.language.as_deref().and_then(i18n::Language::from_code);
                             egui::ComboBox::from_id_salt("language").selected_text(chosen.map_or(tr!("Automatic"), |language| language.native_name())).show_ui(ui, |ui| {
@@ -1069,7 +1075,7 @@ impl GuiApp {
                             if ui.button(tr!("Cancel")).clicked() { todo = Some(Do::Cancel); }
                         }
                         _ if setting.needs_confirmation() => { if ui.button(setting.label()).clicked() { todo = Some(Do::Ask(*setting)); } }
-                        _ => { if ui.button(if *setting == Setting::DeployMode { tr!("Switch") } else { tr!("Run") }).clicked() { todo = Some(Do::Run(*setting)); } }
+                        _ => { if ui.button(if matches!(setting, Setting::DeployMode | Setting::Branch) { tr!("Switch") } else { tr!("Run") }).clicked() { todo = Some(Do::Run(*setting)); } }
                     }
                     ui.label(RichText::new(setting.hint()).small().weak());
                 });
@@ -1079,7 +1085,13 @@ impl GuiApp {
         match todo {
             Some(Do::Path(setting, path)) => { let result = settings::set_path(&mut self.state, &self.state_file, setting, path); self.apply_setting(result); }
             Some(Do::Language(language)) => { let result = settings::set_language(&mut self.state, &self.state_file, language); self.apply_setting(result); }
-            Some(Do::Run(setting)) => { self.pending_setting = None; let result = settings::run(&mut self.state, &self.state_file, setting); self.apply_setting(result); }
+            Some(Do::Run(setting)) => {
+                self.pending_setting = None;
+                let result = settings::run(&mut self.state, &self.state_file, setting);
+                // another install has another prefix: the open INI editors are stale
+                if setting == Setting::Branch && result.is_ok() { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_text.clear(); }
+                self.apply_setting(result);
+            }
             Some(Do::Ask(setting)) => { self.pending_setting = Some(setting); self.notice = tr!("{setting}? {hint}. Press Confirm to go ahead", setting = setting.label(), hint = setting.hint()); }
             Some(Do::Cancel) => { self.pending_setting = None; self.notice = tr!("Cancelled").into(); }
             None => {}
@@ -1206,11 +1218,10 @@ impl GuiApp {
     }
     /// Run a profile action, then do what it asks of the frontend: save, refresh the editors, redeploy.
     fn profile_do(&mut self, action: Action) -> bool {
-        let backups = self.backups_dir();
-        match activity::logged(&self.state_file, "Profile", profiles::perform(&mut self.state, action, &backups), |done| done.message.clone()) {
+        match profiles::perform_here(&mut self.state, &self.state_file, action) {
             Ok(done) => {
                 self.save();
-                if done.ini_changed { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; } // the INI changed under any open editor
+                if done.ini_changed { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_text.clear(); } // the INI changed under any open editor
                 self.notice = done.message;
                 if done.redeploy { if let Err(error) = self.deploy() { self.notice = tr!("{notice}. Deployment update failed: {error}", error = format!("{error:#}"), notice = self.notice); } }
                 self.refresh_health(health::Scan::Cheap);
@@ -1221,7 +1232,7 @@ impl GuiApp {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        enum Act { Do(ActionKind, String), AskDelete(String), CancelDelete }
+        enum Act { Do(ActionKind, String), AskDelete(String), CancelDelete, Rename(String, String), Branch(String, Option<launch::Branch>) }
         ui.heading(tr!("Profiles"));
         ui.label(RichText::new(tr!("A profile saves which mods are enabled and their load order, plus the tweak and Pip-Boy settings that are set in your INI files. Loading one applies all of it. Settings a profile does not list are left alone.")).weak());
         let mut act: Option<Act> = None;
@@ -1233,6 +1244,14 @@ impl GuiApp {
         if self.state.profiles.is_empty() { ui.label(tr!("No profiles yet. Save the current setup to make one.")); }
         for profile in self.state.profiles.clone() {
             ui.horizontal(|ui| {
+                // renaming happens on the row itself
+                if let Some((renaming, typed)) = self.renaming_profile.as_mut().filter(|(renaming, _)| *renaming == profile.name) {
+                    let field = ui.add(egui::TextEdit::singleline(typed).desired_width(240.0));
+                    let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if ui.button(tr!("Save name")).clicked() || enter { act = Some(Act::Rename(renaming.clone(), typed.clone())); }
+                    if ui.button(tr!("Cancel")).clicked() { act = Some(Act::Rename(String::new(), String::new())); }
+                    return;
+                }
                 ui.label(profiles::describe(&profile));
                 for kind in ActionKind::ALL {
                     match kind {
@@ -1241,7 +1260,14 @@ impl GuiApp {
                             let hint = match kind { ActionKind::Load => tr!("Apply the mods, load order and settings"), ActionKind::LoadModsOnly => tr!("Apply only the mods and load order"), _ => tr!("Replace this profile with the current mods and settings"), };
                             if ui.button(kind.label()).on_hover_text(hint).clicked() { act = Some(Act::Do(kind, profile.name.clone())); }
                         }
-                        ActionKind::Rename => { if ui.add_enabled(!self.profile_name.trim().is_empty(), egui::Button::new(kind.label())).on_hover_text(tr!("Rename to the text in the name box")).clicked() { act = Some(Act::Do(kind, profile.name.clone())); } }
+                        ActionKind::Rename => { if ui.button(kind.label()).clicked() { self.renaming_profile = Some((profile.name.clone(), profile.name.clone())); } }
+                        ActionKind::SetBranch => {
+                            let mut chosen = profile.branch;
+                            egui::ComboBox::from_id_salt(("profile-branch", profile.name.clone())).selected_text(profiles::branch_label(chosen)).show_ui(ui, |ui| {
+                                for option in [None, Some(launch::Branch::Live), Some(launch::Branch::Pts)] { ui.selectable_value(&mut chosen, option, profiles::branch_label(option)); }
+                            }).response.on_hover_text(tr!("The install this profile is for. Loading or launching it switches to that install first"));
+                            if chosen != profile.branch { act = Some(Act::Branch(profile.name.clone(), chosen)); }
+                        }
                         ActionKind::Delete => {
                             if self.confirm_delete_profile.as_deref() == Some(profile.name.as_str()) {
                                 if ui.button(tr!("Confirm delete")).clicked() { act = Some(Act::Do(kind, profile.name.clone())); }
@@ -1256,12 +1282,18 @@ impl GuiApp {
             None => {}
             Some(Act::AskDelete(name)) => self.confirm_delete_profile = Some(name),
             Some(Act::CancelDelete) => self.confirm_delete_profile = None,
+            Some(Act::Rename(name, typed)) => {
+                // an empty name is Cancel; a failed rename keeps the field open with the error in the notice
+                if name.is_empty() || self.profile_do(Action::Rename(&name, &typed)) { self.renaming_profile = None; }
+            }
+            Some(Act::Branch(name, branch)) => { self.profile_do(Action::SetBranch(&name, branch)); }
             Some(Act::Do(kind, name)) => {
                 let typed = self.profile_name.clone();
                 let action = match kind {
                     ActionKind::SaveNew => Action::SaveNew(&name),
                     ActionKind::Update => Action::Update(&name),
                     ActionKind::Rename => Action::Rename(&name, &typed),
+                    ActionKind::SetBranch => Action::SetBranch(&name, profiles::next_branch(self.state.profiles.iter().find(|profile| profile.name == name).and_then(|profile| profile.branch))),
                     ActionKind::Delete => Action::Delete(&name),
                     ActionKind::Load => Action::Load { name: &name, mods_only: false },
                     ActionKind::LoadModsOnly => Action::Load { name: &name, mods_only: true },
@@ -1426,18 +1458,22 @@ impl GuiApp {
         let warn = self.warn_color();
         ui.heading(tr!("Themes"));
         ui.label(tr!("Pick a theme, or change any color below to make your own. Changes preview live and are only kept when you save them."));
-        ui.horizontal(|ui| {
+        // the list takes the page's height and a good share of its width, so every theme can be seen and picked at once
+        let list_width = (ui.available_width() * 0.42).clamp(320.0, 560.0);
+        let list_height = (ui.available_height() - 48.0).max(240.0);
+        ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_width(260.0);
-                egui::ScrollArea::vertical().id_salt("theme-list").max_height(420.0).show(ui, |ui| {
+                ui.set_width(list_width);
+                egui::ScrollArea::vertical().id_salt("theme-list").max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
                     for each in &self.themes {
                         ui.horizontal(|ui| {
                             for role in [Role::BackgroundDark, Role::Surface, Role::Primary, Role::Accent, Role::Text] {
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 16.0), egui::Sense::hover());
-                                ui.painter().rect_filled(rect, 2.0, solid(each.color(role), each.background));
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 24.0), egui::Sense::hover());
+                                ui.painter().rect_filled(rect, 3.0, solid(each.color(role), each.background));
                             }
                             let tag = if theme::is_builtin(&each.id) { "" } else { tr!(" (custom)") };
-                            if ui.selectable_label(each.id == selected_id, format!("{}{tag}", each.name)).clicked() { pick = Some(each.id.clone()); }
+                            let label = egui::SelectableLabel::new(each.id == selected_id, RichText::new(format!("{}{tag}", each.name)).size(17.0));
+                            if ui.add_sized([ui.available_width(), 28.0], label).clicked() { pick = Some(each.id.clone()); }
                         });
                     }
                 });
@@ -1709,11 +1745,33 @@ mod gui_feature_tests {
         fs::write(&file, "{\"a\": 1}").unwrap();
         app.attach = Some((0, vec![attached::Choice { path: PathBuf::from("x.json"), attached: true }]));
         app.config_edit = Some((file.clone(), configs::Kind::Json, "{\"a\": }".into()));
-        app.state.profiles.push(f76manager_tui::Profile { name: "No mods".into(), enabled: Vec::new(), order: Vec::new(), settings: None });
+        app.state.profiles.push(f76manager_tui::Profile { name: "No mods".into(), enabled: Vec::new(), order: Vec::new(), settings: None, branch: None });
         let ctx = egui::Context::default();
         for _ in 0..2 { let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::TopBottomPanel::top("nav").show(ctx, |ui| { let _ = &ui; }); app.attach_window(ctx); app.config_editor(ctx); }); }
         assert!(app.config_edit.is_some() && app.attach.is_some(), "both stay open until closed");
         assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\": 1}", "nothing is written by drawing");
+    }
+
+    #[test]
+    fn the_theme_list_fills_the_page_with_large_rows() {
+        let sandbox = Sandbox::new("theme-list");
+        let mut app = sandbox.app(&[]);
+        app.open(Feature::Themes);
+        let ctx = egui::Context::default();
+        let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
+        let _ = ctx.run(input(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Themes)); });
+        let output = ctx.run(input(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Themes)); });
+        let mut texts = Vec::new();
+        let mut widest_highlight: f32 = 0.0;
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Text(text) => texts.push((text.galley.text().to_string(), text.galley.rect.height())),
+                egui::Shape::Rect(rect) if rect.rect.height() >= 24.0 && rect.rect.height() <= 32.0 => widest_highlight = widest_highlight.max(rect.rect.width()),
+                _ => {}
+            }
+        }
+        for each in &app.themes { assert!(texts.iter().any(|(text, height)| text.starts_with(&each.name) && *height >= 17.0), "{} is listed in large text: {texts:?}", each.name); }
+        assert!(widest_highlight >= 300.0, "the selected row spans the wide list, not a narrow corner: {widest_highlight}");
     }
 
     #[test]
@@ -1863,7 +1921,7 @@ mod gui_feature_tests {
         let result = settings::set_path(&mut app.state, &app.state_file, Setting::GameDir, Some(sandbox.0.join("game")));
         app.apply_setting(result);
         assert!(app.notice.starts_with("Game folder set to"), "{}", app.notice);
-        assert!(app.settings.iter().any(|(setting, value)| *setting == Setting::GameDir && value.ends_with("game")));
+        assert!(app.settings.iter().any(|(setting, value)| *setting == Setting::GameDir && value.trim_end_matches(" (active)").ends_with("game")));
     }
 
     #[test]

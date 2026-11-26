@@ -92,6 +92,7 @@ fn launch_setup_with_path(state: &mut State, state_file: &Path, setup: Option<&s
     {
         state.launch_setup = setup.map(str::to_string);
         if let Some(name) = setup {
+            crate::profiles::switch_for(state, state_file, name)?;
             let backups = state_file.parent().context(tr!("state directory missing"))?.join("Backups");
             let loaded = crate::profiles::load_profile(state, name, false, &backups)?;
             if let Some(error) = loaded.settings_error { anyhow::bail!("{}", tr!("could not apply the settings of {name}: {error}", name, error)); }

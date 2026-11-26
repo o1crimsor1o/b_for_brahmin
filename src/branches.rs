@@ -41,6 +41,15 @@ impl Parked {
 /// The branch of the configured game folder, read from Steam's app manifests.
 pub fn active(state: &State) -> Result<Branch> { launch::detect_branch(&launch::install_root(state)?) }
 
+/// Whether `branch`'s paths are the ones in use (a game folder that is not a Steam install counts as Live).
+pub fn is_active(state: &State, branch: Branch) -> bool { active(state).map_or(branch == Branch::Live, |active| active == branch) }
+
+/// The game folder and prefix of `branch`: the ones in use when it is active, else its parked record (none until it was used or set).
+pub fn paths(state: &State, branch: Branch) -> (Option<PathBuf>, Option<PathBuf>) {
+    if is_active(state, branch) { return (state.game_dir.clone(), state.prefix.clone()); }
+    state.parked_branches.iter().find(|parked| parked.branch == branch).map_or((None, None), |parked| (parked.game_dir.clone(), parked.prefix.clone()))
+}
+
 /// The other branch: Live for PTS and PTS for Live.
 pub fn other(branch: Branch) -> Branch { match branch { Branch::Live => Branch::Pts, Branch::Pts => Branch::Live } }
 
@@ -55,6 +64,14 @@ fn switch_unlogged(state: &mut State, state_file: &Path, to: Branch, find: impl 
     if from == to { return Ok(tr!("Already on {name}", name = to.name())); }
     let before = state.clone_branch_fields();
     let incoming = match state.parked_branches.iter().position(|parked| parked.branch == to) {
+        // a record set up in Settings may lack the game folder (or the prefix): Steam fills in what is missing
+        Some(index) if state.parked_branches[index].game_dir.is_none() => {
+            let (game, prefix) = find(to.app_id()).with_context(|| format!("Fallout 76 {} is not installed in any Steam library", to.name()))?;
+            let mut parked = state.parked_branches.remove(index);
+            parked.game_dir = Some(game);
+            if parked.prefix.is_none() { parked.prefix = prefix; }
+            parked
+        }
         Some(index) => state.parked_branches.remove(index),
         None => {
             let (game, prefix) = find(to.app_id()).with_context(|| format!("Fallout 76 {} is not installed in any Steam library", to.name()))?;
@@ -70,6 +87,26 @@ fn switch_unlogged(state: &mut State, state_file: &Path, to: Branch, find: impl 
     let prefix = match &state.prefix { Some(prefix) => tr!("prefix {prefix}", prefix = prefix.display()), None => "no prefix yet (start the game once through Steam to create it)".into() };
     let deploy = if state.deployment_pending { tr!("; deploy to bring it in step with your enabled mods") } else { "" };
     Ok(tr!("Switched to {name} ({path}, {prefix}){deploy}", prefix, deploy, name = to.name(), path = state.game_dir.as_deref().map(|path| path.display().to_string()).unwrap_or_default()))
+}
+
+/// Set the game folder or prefix of the branch that is not active (its parked record is made if needed). The folder must be that
+/// branch's install; nothing may be deployed into it, since the manager would lose track of those files.
+pub fn set_inactive_paths(state: &mut State, branch: Branch, game_dir: Option<Option<PathBuf>>, prefix: Option<Option<PathBuf>>) -> Result<()> {
+    if let Some(Some(game)) = &game_dir {
+        let found = launch::detect_branch(game).with_context(|| tr!("{path} is not a Steam install of Fallout 76", path = game.display()))?;
+        anyhow::ensure!(found == branch, "{}", tr!("{path} is the {found} install, not {wanted}", path = game.display(), found = found.name(), wanted = branch.name()));
+    }
+    let index = match state.parked_branches.iter().position(|parked| parked.branch == branch) {
+        Some(index) => index,
+        None => { state.parked_branches.push(Parked { branch, game_dir: None, prefix: None, deployed_files: Vec::new(), managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), deployment_pending: false }); state.parked_branches.len() - 1 }
+    };
+    let parked = &mut state.parked_branches[index];
+    anyhow::ensure!(parked.deployed_files.is_empty(), "{}", tr!("{count} file(s) are deployed into the {name} install; switch to it and undeploy them first", count = parked.deployed_files.len(), name = branch.name()));
+    if let Some(game) = game_dir { parked.game_dir = game; }
+    if let Some(prefix) = prefix { parked.prefix = prefix; }
+    // a record with nothing in it is the same as none: found through Steam at the next switch
+    if parked.game_dir.is_none() && parked.prefix.is_none() { state.parked_branches.remove(index); }
+    Ok(())
 }
 
 /// Switch with Steam discovery on this machine.
