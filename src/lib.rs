@@ -7,6 +7,7 @@ use std::{collections::HashMap, fs, io::{Read, Write}, path::{Component, Path, P
 pub mod activity;
 pub mod archive;
 pub mod branches;
+pub mod bundles;
 pub mod ba2;
 pub mod conflicts;
 pub mod deploy;
@@ -92,6 +93,8 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub parked_branches: Vec<branches::Parked>,
     /// The 7-Zip program chosen in Settings; `None` looks for `7zz`, `7z` or `7za` on `PATH`.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub seven_zip: Option<PathBuf>,
+    /// Sets of loose-file mods packed into one shared BA2 (see [`bundles`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub bundles: Vec<bundles::Bundle>,
 }
 fn default_virtual_mode() -> bool { true }
 impl State {
@@ -101,7 +104,7 @@ impl State {
     pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, bundles: Vec::new() } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }
@@ -297,6 +300,17 @@ pub(crate) mod test_util {
         }
     }
     impl Drop for TempDir { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    /// The smallest valid DXT1 texture (4x4), so tests can pack real DX10 archives.
+    pub fn tiny_dds(fill: u8) -> Vec<u8> {
+        let mut header = [0u32; 31];
+        header[0] = 124; header[1] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000; header[2] = 4; header[3] = 4; header[4] = 8; header[6] = 1;
+        header[18] = 32; header[19] = 0x4; header[20] = u32::from_le_bytes(*b"DXT1"); header[26] = 0x1000;
+        let mut out = b"DDS ".to_vec();
+        out.extend(header.iter().flat_map(|word| word.to_le_bytes()));
+        out.extend([fill; 8]);
+        out
+    }
 }
 
 #[cfg(test)]

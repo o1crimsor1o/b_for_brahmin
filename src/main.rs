@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -33,8 +33,8 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
         warn: paint(theme.warning, theme.surface), ok: paint(theme.success, theme.surface), error: paint(theme.danger, theme.surface),
     }
 }
-#[derive(Clone, Copy)] enum InputMode { SettingPath, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
-struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>,
+#[derive(Clone, Copy)] enum InputMode { SettingPath, BundleName, BundleFiles, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -90,7 +90,7 @@ impl App {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
         App { state, state_file, page: Feature::Dashboard, selected: 0, notice: "F76 Manager - Linux TUI, press ? for keys".into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
-            health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None,
+            health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
             themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)) }
     }
@@ -105,6 +105,38 @@ impl App {
         self.notice = branches::switch_here(&mut self.state, &self.state_file, to)?;
         self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_path = None; self.ini_content.clear();
         self.refresh_health_quietly();
+        Ok(())
+    }
+    fn selected_bundle(&self) -> Option<&bundles::Bundle> { self.state.bundles.get(self.selected.min(self.state.bundles.len().saturating_sub(1))) }
+    /// `n` on Mods: put the selected mod in the typed bundle, or take it out of its bundle when the name is cleared.
+    fn bundle_assign(&mut self, name: &str) -> Result<()> {
+        let index = self.selected.min(self.state.mods.len().saturating_sub(1));
+        let mod_name = self.state.mods.get(index).context("no mod is selected")?.name.clone();
+        let result = if name.trim().is_empty() { bundles::remove_member(&mut self.state, &self.state_file, &mod_name) } else { bundles::add_member(&mut self.state, &self.state_file, name, index) };
+        self.notice = result?;
+        self.refresh_health_quietly();
+        Ok(())
+    }
+    fn bundle_build(&mut self) -> Result<()> {
+        let name = self.selected_bundle().context("there are no bundles yet; press n on the Mods page to put a mod in one")?.name.clone();
+        self.notice = bundles::build(&mut self.state, &self.state_file, &name)?;
+        self.mod_sizes.borrow_mut().clear();
+        self.refresh_health_quietly();
+        Ok(())
+    }
+    fn bundle_add_files(&mut self, input: &str) -> Result<()> {
+        let name = self.selected_bundle().context("no bundle is selected")?.name.clone();
+        let (path, into) = input.split_once('|').unwrap_or((input, ""));
+        anyhow::ensure!(!path.trim().is_empty(), "type the path of a file or folder to add");
+        self.notice = bundles::add_files(&mut self.state, &self.state_file, &name, &[PathBuf::from(path.trim())], Path::new(into.trim().trim_matches('/')))?;
+        self.refresh_health_quietly();
+        Ok(())
+    }
+    fn bundle_dissolve(&mut self, name: &str) -> Result<()> {
+        let result = bundles::dissolve(&mut self.state, &self.state_file, name);
+        self.selected = self.selected.min(self.state.bundles.len().saturating_sub(1));
+        self.refresh_health_quietly();
+        self.notice = result?;
         Ok(())
     }
     fn selected_setting(&self) -> Setting { Setting::ALL[self.selected.min(Setting::ALL.len() - 1)] }
@@ -268,6 +300,7 @@ impl App {
             Feature::Conflicts => { if let Err(e) = self.refresh_conflicts() { self.notice = format!("Conflict analysis failed: {e:#}"); } }
             Feature::Backups => { if let Err(e) = self.load_backups() { self.notice = format!("Could not list backups: {e:#}"); } }
             Feature::Activity => self.load_activity(),
+            Feature::Bundles => self.selected = self.selected.min(self.state.bundles.len().saturating_sub(1)),
             Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.selected = self.selected.min(Setting::ALL.len() - 1); }
             Feature::Groups => self.selected = self.selected.min(self.state.groups.len().saturating_sub(1)),
             Feature::Tweaks => { self.ensure_tweaks(); self.selected = self.selected.min(self.tweak_items().len().saturating_sub(1)); }
@@ -699,6 +732,14 @@ fn run(app: &mut App) -> Result<()> {
                     }
                     continue;
                 }
+                if let Some(name) = app.pending_dissolve.take() {
+                    match key.code {
+                        KeyCode::Char('y') => { let result = app.bundle_dissolve(&name); report(app, "Could not dissolve the bundle", result); }
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Cancelled".into(),
+                        _ => app.pending_dissolve = Some(name),
+                    }
+                    continue;
+                }
                 if let Some(setting) = app.pending_setting.take() {
                     match key.code {
                         KeyCode::Char('y') => { let result = app.setting_run(setting); report(app, setting.label(), result); }
@@ -730,6 +771,8 @@ fn run(app: &mut App) -> Result<()> {
                             let value = app.input.take().unwrap();
                             let result = match app.input_mode {
                                 InputMode::SettingPath => app.setting_path(&value),
+                                InputMode::BundleName => app.bundle_assign(&value),
+                                InputMode::BundleFiles => app.bundle_add_files(&value),
                                 InputMode::ImportFolder => app.import_folder(Path::new(&value)),
                                 InputMode::ImportArchive => app.import_archive(Path::new(&value)),
                                 InputMode::ImportBa2 => app.import_ba2(Path::new(&value)),
@@ -764,6 +807,11 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('r') if app.page == Feature::Dashboard => app.refresh_health(),
                     KeyCode::Char('r') if app.page == Feature::Activity => app.load_activity(),
                     KeyCode::Enter if app.page == Feature::Settings => app.setting_choose(),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => app.selected = (app.selected + 1).min(app.state.bundles.len() - 1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Bundles => app.selected = app.selected.saturating_sub(1),
+                    KeyCode::Char('p') | KeyCode::Enter if app.page == Feature::Bundles => { let result = app.bundle_build(); report(app, "Could not build the bundle", result); },
+                    KeyCode::Char('f') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => { app.input_mode = InputMode::BundleFiles; app.input = Some(String::new()); app.notice = "File or folder to add to the bundle, optionally |folder inside it (e.g. ~/rock.nif|Meshes/Rocks). Enter adds, Esc cancels".into(); },
+                    KeyCode::Char('D') if app.page == Feature::Bundles && !app.state.bundles.is_empty() => { let name = app.selected_bundle().map(|bundle| bundle.name.clone()).unwrap_or_default(); app.notice = format!("Dissolve {name}? Its archives go to the Trash and its members are enabled again. Press y to confirm or n to cancel"); app.pending_dissolve = Some(name); },
                     KeyCode::Char('b') if app.page == Feature::Dashboard => { let result = app.switch_branch(); report(app, "Could not switch branch", result); },
                     KeyCode::Char('R') if app.page == Feature::Mods => {
                         match bootstrap_ini_mods(&mut app.state, app.state_file.parent().unwrap_or(Path::new("."))) {
@@ -773,7 +821,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • A activity log • o settings • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -829,6 +877,12 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('v') if app.page == Feature::Mods => { if let Err(e) = app.open_selected_ba2() { app.notice = format!("Could not open BA2: {e:#}"); } },
                     KeyCode::Char('p') if app.page == Feature::Mods => { if let Err(e) = app.pack_selected_mod() { app.notice = format!("BA2 build failed: {e:#}"); } },
                     KeyCode::Char('L') if app.page == Feature::Mods && !app.state.mods.is_empty() => { if let Err(e) = app.toggle_selected_archive_list() { app.notice = format!("Could not switch archive list: {e:#}"); } },
+                    KeyCode::Char('n') if app.page == Feature::Mods && !app.state.mods.is_empty() => {
+                        let entry = &app.state.mods[app.selected.min(app.state.mods.len() - 1)];
+                        let current = bundles::bundle_of(&app.state, &entry.name).map(|bundle| bundle.name.clone());
+                        app.notice = match &current { Some(bundle) => format!("{} is in the bundle {bundle}. Clear the name and press Enter to take it out, Esc cancels", entry.name), None => format!("Bundle to put {} in (a new name creates it), then Enter. Esc cancels", entry.name) };
+                        app.input_mode = InputMode::BundleName; app.input = Some(current.unwrap_or_default());
+                    },
                     KeyCode::Char('X') if app.page == Feature::Mods => { app.input_mode = InputMode::ExportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Where to save the mod list (JSON), then Enter (Esc cancels)".into(); },
                     KeyCode::Char('O') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Mod list to apply: sets enabled mods, load order and groups, and disables mods it does not list. Enter applies, Esc cancels".into(); },
                     KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = "Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels".into(); },
@@ -899,14 +953,15 @@ fn draw(f: &mut Frame, app: &App) {
                     format!("  [{} • {}]", if m.archive_list == ArchiveList::Index { "Index" } else { "Archive2" }, ba2_alias_for(&app.state.mods, index).unwrap_or_else(|| "disabled".into()))
                 } else { String::new() };
                 let size = cached_mod_size(app, &m.source).map(library::format_size).unwrap_or_else(|| "size unavailable".into());
-                ListItem::new(format!("{:>3}  {}  {}  [{size}]{}{}", m.load_order, if m.enabled { "[x]" } else { "[ ]" }, m.name, m.group.as_ref().map(|group| format!("  <{group}>")).unwrap_or_default(), archive))
+                let bundle = bundles::bundle_of(&app.state, &m.name).map(|bundle| format!("  {{bundle: {}}}", bundle.name)).unwrap_or_default();
+                ListItem::new(format!("{:>3}  {}  {}  [{size}]{}{archive}{bundle}", m.load_order, if m.enabled { "[x]" } else { "[ ]" }, m.name, m.group.as_ref().map(|group| format!("  <{group}>")).unwrap_or_default()))
             }).collect() };
             let mode = if app.state.virtual_mode { "symlink" } else { "copy" };
             let index_chars = index_file_list_line_chars_for_prefix(app.state.prefix.as_deref());
             let pending = if app.state.deployment_pending { " • APPLY PENDING (d)" } else { "" };
             let order = order_help();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars"))
-                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • X/O export/import list • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • n bundle • X/O export/import list • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::Profiles => {
@@ -963,6 +1018,26 @@ fn draw(f: &mut Frame, app: &App) {
         }
         Feature::Pipboy => draw_pipboy(f, app, theme, chunks[1]),
         Feature::Themes => draw_themes(f, app, theme, chunks[1]),
+        Feature::Bundles => {
+            let parts = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(45), Constraint::Percentage(55)].as_ref()).split(chunks[1]);
+            let items = if app.state.bundles.is_empty() { vec![ListItem::new("No bundles yet. On the Mods page, select a loose-file mod and press n to put it in a new bundle.")] }
+                else { app.state.bundles.iter().map(|bundle| ListItem::new(bundle.describe()).style(Style::default().fg(if bundle.is_built() && !bundle.stale { theme.text } else { theme.warn }))).collect() };
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Bundles • j/k select • p build • f add files • D dissolve • n on Mods adds a mod")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            let mut list_state = ListState::default(); if !app.state.bundles.is_empty() { list_state.select(Some(app.selected.min(app.state.bundles.len() - 1))); } f.render_stateful_widget(list, parts[0], &mut list_state);
+            let mut lines: Vec<Line> = Vec::new();
+            if let Some(bundle) = app.selected_bundle() {
+                lines.push(Line::styled("Members (packed in load order; a later one wins a shared file):", Style::default().fg(theme.accent)));
+                for member in &bundle.members {
+                    let status = app.state.mods.iter().find(|entry| entry.name.eq_ignore_ascii_case(member)).map_or("missing from the library", |entry| if entry.enabled { "enabled" } else { "disabled" });
+                    lines.push(Line::raw(format!("  {member}  ({status})")));
+                }
+                lines.push(Line::styled("Archives:", Style::default().fg(theme.accent)));
+                if bundle.archives.is_empty() { lines.push(Line::raw("  not built yet; press p")); }
+                for archive in &bundle.archives { lines.push(Line::raw(format!("  {archive}"))); }
+                for problem in bundles::problems(&app.state).into_iter().filter(|problem| problem.contains(&bundle.name)) { lines.push(Line::styled(problem, Style::default().fg(theme.warn))); }
+            }
+            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("SELECTED BUNDLE")).wrap(Wrap { trim: false }), parts[1]);
+        }
         Feature::Settings => {
             let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(4), Constraint::Length(8)].as_ref()).split(chunks[1]);
             let items: Vec<ListItem> = app.settings.iter().map(|(setting, value)| {
@@ -981,7 +1056,7 @@ fn draw(f: &mut Frame, app: &App) {
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::SettingPath => format!(" {} (blank: {}): {s}_ ", app.editing_setting.map_or("Path", |setting| setting.label()), if app.editing_setting == Some(Setting::SevenZip) { "find on PATH" } else { "keep" }), InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::ExportList => format!(" Export mod list to: {s}_ "), InputMode::ImportList => format!(" Import mod list from: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::BundleName => format!(" Bundle name (blank: take it out): {s}_ "), InputMode::BundleFiles => format!(" File or folder[|folder inside the bundle]: {s}_ "), InputMode::SettingPath => format!(" {} (blank: {}): {s}_ ", app.editing_setting.map_or("Path", |setting| setting.label()), if app.editing_setting == Some(Setting::SevenZip) { "find on PATH" } else { "keep" }), InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::ExportList => format!(" Export mod list to: {s}_ "), InputMode::ImportList => format!(" Import mod list from: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
     f.render_widget(Paragraph::new(footer).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme)), chunks[2]);
 }
 /// Color for a health finding. No wildcard arm: a new [`health::Level`] must be given a color here.
@@ -991,17 +1066,17 @@ fn health_color(theme: UiTheme, level: health::Level) -> Color {
 fn nav_label(feature: Feature) -> &'static str {
     match feature {
         Feature::Dashboard => "Dash", Feature::Mods => "Mods", Feature::Groups => "Groups", Feature::Profiles => "Profiles", Feature::Tweaks => "Tweaks", Feature::Pipboy => "Pip-Boy",
-        Feature::Themes => "Themes", Feature::IniEditor => "INI", Feature::Archives => "BA2", Feature::Conflicts => "Conf", Feature::Backups => "Back", Feature::Activity => "Log", Feature::Settings => "Set",
+        Feature::Themes => "Themes", Feature::IniEditor => "INI", Feature::Archives => "BA2", Feature::Conflicts => "Conf", Feature::Backups => "Back", Feature::Activity => "Log", Feature::Settings => "Set", Feature::Bundles => "Bndl",
     }
 }
 /// Where the export and import prompts start: `f76-modlist.json` in the home folder.
 fn default_list_path() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("f76-modlist.json") }
-/// The key that opens each page. Digits keep their old meaning; `t` is Themes, `A` Activity and `o` Settings (options). No wildcard arm, so a new feature
+/// The key that opens each page. Digits keep their old meaning; `t` is Themes, `A` Activity, `o` Settings (options) and `B` Bundles. No wildcard arm, so a new feature
 /// cannot be forgotten.
 fn key_for_feature(feature: Feature) -> char {
     match feature {
         Feature::Dashboard => '1', Feature::Mods => '2', Feature::Profiles => '3', Feature::IniEditor => '4', Feature::Archives => '5', Feature::Conflicts => '6', Feature::Backups => '7',
-        Feature::Tweaks => '8', Feature::Groups => '9', Feature::Pipboy => '0', Feature::Themes => 't', Feature::Activity => 'A', Feature::Settings => 'o',
+        Feature::Tweaks => '8', Feature::Groups => '9', Feature::Pipboy => '0', Feature::Themes => 't', Feature::Activity => 'A', Feature::Settings => 'o', Feature::Bundles => 'B',
     }
 }
 /// The key for each reordering action on the Mods page. No wildcard arm: a new [`OrderAction`] must be given a key here.
@@ -1749,6 +1824,26 @@ mod tui_feature_tests {
         app.setting_run(Setting::EmptyTrash).unwrap();
         assert!(!dir.path().join("state/f76-manager-trash/Old-1").exists());
         assert_eq!(feature_for_key('o'), Some(Feature::Settings));
+    }
+
+    #[test]
+    fn mods_go_into_a_bundle_with_n_and_the_bundles_page_builds_it() {
+        let dir = Scratch::new("tui-bundles");
+        let mut app = app_with_game(&dir);
+        dir.write("in/Rocks/Meshes/rock.nif", "mesh");
+        app.import_folder(&dir.path().join("in/Rocks")).unwrap();
+        app.selected = 0;
+        app.bundle_assign("Scenery").unwrap();
+        assert!(app.notice.starts_with("Created it and added Rocks"), "{}", app.notice);
+        app.open_feature(Feature::Bundles);
+        assert!(rendered(&app).contains("Scenery • 1 member(s) • not built yet"));
+        app.bundle_build().unwrap();
+        assert!(app.notice.starts_with("Built the bundle Scenery"), "{}", app.notice);
+        assert!(app.state.mods.iter().any(|entry| entry.name == "Scenery - Bundle.ba2" && entry.enabled));
+        app.selected = 0;
+        app.bundle_dissolve("Scenery").unwrap();
+        assert!(app.state.bundles.is_empty() && app.state.mods[0].enabled);
+        assert_eq!(feature_for_key('B'), Some(Feature::Bundles));
     }
 
     #[test]

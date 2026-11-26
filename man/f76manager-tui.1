@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.17.0" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.18.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -55,6 +55,9 @@ Open Dashboard, Mods, Profiles, Configuration, BA2, Conflicts, Backups, Tweaks, 
 .TP
 .B t
 Open the Themes page.
+.TP
+.B B
+Open the Bundles page. A bundle packs several loose-file mods into one shared BA2: p builds the selected bundle (members merged in load order, a later one winning a shared file, into NAME - Bundle.ba2 and NAME - Bundle - Textures.ba2) and disables the members; f adds a file or folder to the bundle's extra-files member; D then y dissolves it, moving the archives to the Trash and enabling the members again. On the Mods page, n puts the selected loose-file mod in a bundle (a new name creates it; a cleared name takes it out).
 .TP
 .B o
 Open the Settings page. Enter changes the selected setting: the game folder, Proton/Wine prefix or 7-Zip program (type a path; blank 7-Zip uses PATH), detecting paths again, the deployment mode, and, after y, emptying the Trash, removing all but the 10 newest deployment backups, clearing the activity log or resetting the settings (mods, groups and profiles are kept). Paths cannot change while files are deployed. The page lists where the manager keeps its files.

@@ -3,6 +3,29 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.18.0 (2026-11-25)
+
+### Added
+
+- Bundles: several loose-file mods packed into one shared BA2, the largest
+  feature of the original app that was still missing. A new Bundles page
+  (`B` in the TUI) lists them; `n` on the TUI Mods page or the GUI Bundles
+  page puts a mod into one.
+  - Building merges the members in load order (a later member wins a file
+    two of them have, matched without letter case) and packs the result into
+    `<name> - Bundle.ba2`, plus `<name> - Bundle - Textures.ba2` when there
+    are textures. The archives join the mod list and the members are
+    disabled, so a deploy puts only the archive in the game folder.
+  - Rebuilding replaces the archives in place and keeps their load order. A
+    build that fails leaves the previous archives and the mod list as they
+    were, and leaves no staging files behind.
+  - Files added to a bundle go into its own `<name> - Extra files` member.
+  - Dissolving moves the archives to the Trash and enables the members again.
+  - Changing a member marks the bundle as needing a rebuild. Moving a member
+    to the Trash takes it out of its bundle. The health check warns about
+    stale bundles, members missing from the library, and members enabled next
+    to their built bundle (their files would be deployed twice).
+
 ## 0.17.0 (2026-11-25)
 
 ### Added

@@ -1130,15 +1130,7 @@ mod tests {
         assert!(conflicts.iter().all(|c| !c.mods.contains(&"Off".to_string())), "disabled mods are ignored");
     }
 
-    fn tiny_dds(fill: u8) -> Vec<u8> {
-        let mut header = [0u32; 31];
-        header[0] = 124; header[1] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000; header[2] = 4; header[3] = 4; header[4] = 8; header[6] = 1;
-        header[18] = 32; header[19] = 0x4; header[20] = u32::from_le_bytes(*b"DXT1"); header[26] = 0x1000;
-        let mut out = b"DDS ".to_vec();
-        out.extend(header.iter().flat_map(|word| word.to_le_bytes()));
-        out.extend([fill; 8]);
-        out
-    }
+    use crate::test_util::tiny_dds;
 
     fn status_of(conflicts: &[Conflict], path: &str) -> ConflictStatus { conflicts.iter().find(|c| c.path == path).unwrap_or_else(|| panic!("no {path} in {conflicts:?}")).status }
 

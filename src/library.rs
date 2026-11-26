@@ -330,6 +330,10 @@ fn add_files_unlogged(state: &mut State, state_file: &Path, index: usize, source
     let replaced = placed.iter().filter(|(_, replaced)| *replaced).count();
     let added = placed.len() - replaced;
     let message = format!("Added {added} and replaced {replaced} file(s) in {}{}", entry.name, if entry.enabled { ". Deploy to apply them." } else { "" });
+    if crate::bundles::bundle_of(state, &entry.name).is_some() {
+        crate::bundles::mark_changed(state, &entry.name);
+        state.save_to(state_file).context("the files were added, but marking the mod's bundle for a rebuild could not be saved")?;
+    }
     Ok(FilesAdded { added, replaced, message })
 }
 
@@ -360,11 +364,18 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
     fs::create_dir_all(&trash_root)?;
     let trash = trash_root.join(format!("{}-{}", entry.name, nanos()));
     fs::rename(&source, &trash).context("moving the mod into the Trash")?;
-    let before = state.mods.clone();
+    let before = (state.mods.clone(), state.bundles.clone());
     state.mods.remove(index);
     modorder::renumber(&mut state.mods);
+    // A trashed member leaves its bundle (which then needs a rebuild); a trashed bundle archive is no longer the bundle's.
+    for bundle in &mut state.bundles {
+        let before_members = bundle.members.len();
+        bundle.members.retain(|member| !member.eq_ignore_ascii_case(&entry.name));
+        if bundle.members.len() != before_members { bundle.stale = true; }
+        bundle.archives.retain(|archive| !archive.eq_ignore_ascii_case(&entry.name));
+    }
     if let Err(error) = state.save_to(state_file) {
-        state.mods = before;
+        (state.mods, state.bundles) = before;
         let _ = fs::rename(&trash, &source);
         return Err(error);
     }
@@ -564,6 +575,25 @@ mod tests {
         assert!(!mods_dir(&state_file).join("B").exists());
         let trashed: Vec<_> = fs::read_dir(trash_dir(&state_file)).unwrap().flatten().map(|entry| entry.path()).collect();
         assert!(trashed.len() == 1 && trashed[0].join("B.txt").is_file());
+    }
+
+    #[test]
+    fn trashing_or_changing_a_bundle_member_keeps_the_bundle_in_step() {
+        let (dir, mut state, state_file) = setup("lib-bundle-sync");
+        for name in ["A", "B"] { dir.write(&format!("in/{name}/Meshes/{name}.nif"), b"x"); import_folder(&mut state, &state_file, &dir.path().join(format!("in/{name}"))).unwrap(); }
+        crate::bundles::add_member(&mut state, &state_file, "Pack", 0).unwrap();
+        crate::bundles::add_member(&mut state, &state_file, "Pack", 1).unwrap();
+        crate::bundles::build(&mut state, &state_file, "Pack").unwrap();
+        let extra = dir.write("loose/c.nif", b"c");
+        add_files(&mut state, &state_file, 0, &[extra], Path::new("Meshes")).unwrap();
+        assert!(state.bundles[0].stale, "changing a member's files means the bundle needs a rebuild");
+        crate::bundles::build(&mut state, &state_file, "Pack").unwrap();
+        remove_mod(&mut state, &state_file, 1).unwrap();
+        assert_eq!((state.bundles[0].members.clone(), state.bundles[0].stale), (vec!["A".to_string()], true));
+        let archive = state.mods.iter().position(|entry| entry.name == "Pack - Bundle.ba2").unwrap();
+        state.mods[archive].enabled = false;
+        remove_mod(&mut state, &state_file, archive).unwrap();
+        assert!(state.bundles[0].archives.is_empty() && !state.bundles[0].is_built());
     }
 
     #[test]

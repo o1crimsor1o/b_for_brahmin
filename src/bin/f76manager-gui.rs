@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{activity, ba2, deploy::{self, BackupEntry, BackupKind}, branches, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, ba2, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -25,6 +25,8 @@ struct GuiApp {
     settings: Vec<(Setting, String)>,
     /// A setting that deletes or undoes something, waiting for Confirm.
     pending_setting: Option<Setting>,
+    /// Typed name for a new bundle, the loose mod chosen to add, and a bundle waiting for Confirm dissolve.
+    bundle_name: String, bundle_pick: Option<usize>, pending_dissolve: Option<String>,
 }
 
 impl GuiApp {
@@ -66,7 +68,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new() }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -268,6 +270,7 @@ impl GuiApp {
             Feature::Themes => self.reload_themes(),
             Feature::Activity => self.activity = activity::recent(&self.state_file, 500),
             Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.pending_setting = None; }
+            Feature::Bundles => self.pending_dissolve = None,
             Feature::Dashboard | Feature::Mods | Feature::Groups | Feature::Profiles | Feature::Archives => {}
         }
     }
@@ -279,6 +282,7 @@ impl GuiApp {
             Feature::IniEditor => self.ini(ui), Feature::Archives => self.archives(ui), Feature::Conflicts => self.conflicts(ui), Feature::Backups => self.backups(ui),
             Feature::Activity => self.activity_page(ui),
             Feature::Settings => self.settings_page(ui),
+            Feature::Bundles => self.bundles_page(ui),
         }
     }
     fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); }
@@ -489,7 +493,10 @@ impl GuiApp {
                             if let Placement::Row = order_placement(action) { if ui.small_button(row_button_text(action)).on_hover_text(action.hint()).clicked() { request = Some(Request::Action(action, index)); } }
                         }
                     });
-                    ui.label(&self.state.mods[index].name);
+                    match bundles::bundle_of(&self.state, &self.state.mods[index].name) {
+                        Some(bundle) => { ui.label(&self.state.mods[index].name).on_hover_text(format!("In the bundle {}", bundle.name)); }
+                        None => { ui.label(&self.state.mods[index].name); }
+                    }
                     let source = self.state.mods[index].source.clone();
                     let size = if let Some(size) = self.mod_sizes.get(&source) { *size } else { let size = library::size_on_disk(&source).ok(); self.mod_sizes.insert(source.clone(), size); size };
                     ui.label(size.map(library::format_size).unwrap_or_else(|| "—".into()));
@@ -651,6 +658,67 @@ impl GuiApp {
         if let Some((path, winner)) = promote { self.conflict_make_winner(&path, &winner); }
         if self.conflicts.all.is_empty() { ui.label("No path overlaps found. Press Refresh analysis after changing mod state."); }
         else if rows.is_empty() { ui.label("Nothing in this view."); }
+    }
+    fn bundle_result(&mut self, result: anyhow::Result<String>) {
+        self.notice = match result { Ok(message) => message, Err(error) => format!("{error:#}") };
+        self.mod_sizes.clear();
+        self.refresh_health(health::Scan::Cheap);
+    }
+    fn bundles_page(&mut self, ui: &mut egui::Ui) {
+        enum Do { Add(String, usize), TakeOut(String), Build(String), Files(String, Vec<PathBuf>), AskDissolve(String), Dissolve(String), Cancel }
+        let mut todo = None;
+        ui.heading("Bundles");
+        ui.label(RichText::new("A bundle packs several loose-file mods into one shared BA2. Members are packed in load order, so a later one wins a file both have; building disables them so only the archive is deployed. Dissolving moves the archives to the Trash and turns the members back on.").weak());
+        let free: Vec<(usize, String)> = self.state.mods.iter().enumerate().filter(|(_, entry)| entry.source.is_dir() && bundles::bundle_of(&self.state, &entry.name).is_none()).map(|(index, entry)| (index, entry.name.clone())).collect();
+        if self.bundle_pick.is_some_and(|pick| !free.iter().any(|(index, _)| *index == pick)) { self.bundle_pick = None; }
+        let pick_text = |pick: Option<usize>| free.iter().find(|(index, _)| Some(*index) == pick).map_or("Choose a loose-file mod".to_string(), |(_, name)| name.clone());
+        ui.horizontal(|ui| {
+            ui.label("New bundle:");
+            ui.add(egui::TextEdit::singleline(&mut self.bundle_name).hint_text("name").desired_width(180.0));
+            egui::ComboBox::from_id_salt("bundle-new-pick").selected_text(pick_text(self.bundle_pick)).show_ui(ui, |ui| { for (index, name) in &free { ui.selectable_value(&mut self.bundle_pick, Some(*index), name); } });
+            if ui.add_enabled(self.bundle_pick.is_some() && !self.bundle_name.trim().is_empty(), egui::Button::new("Create with this mod")).clicked() { if let Some(index) = self.bundle_pick { todo = Some(Do::Add(self.bundle_name.clone(), index)); } }
+        });
+        ui.separator();
+        if self.state.bundles.is_empty() { ui.label("No bundles yet."); }
+        let problems = bundles::problems(&self.state);
+        let warn = self.warn_color();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for bundle in self.state.bundles.clone() {
+                egui::CollapsingHeader::new(RichText::new(bundle.describe()).strong()).id_salt(("bundle", bundle.name.clone())).default_open(true).show(ui, |ui| {
+                    for member in &bundle.members {
+                        ui.horizontal(|ui| {
+                            let status = self.state.mods.iter().find(|entry| entry.name.eq_ignore_ascii_case(member)).map_or("missing from the library", |entry| if entry.enabled { "enabled" } else { "disabled" });
+                            ui.label(format!("{member} ({status})"));
+                            if ui.small_button("Take out").clicked() { todo = Some(Do::TakeOut(member.clone())); }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        let mut chosen = None;
+                        egui::ComboBox::from_id_salt(("bundle-add", bundle.name.clone())).selected_text("Add a mod…").show_ui(ui, |ui| { for (index, name) in &free { if ui.selectable_label(false, name).clicked() { chosen = Some(*index); } } });
+                        if let Some(index) = chosen { todo = Some(Do::Add(bundle.name.clone(), index)); }
+                        if ui.button(if bundle.is_built() { "Rebuild" } else { "Build" }).clicked() { todo = Some(Do::Build(bundle.name.clone())); }
+                        if ui.button("Add files…").on_hover_text("Copied into the bundle's own extra-files member").clicked() { if let Some(files) = rfd::FileDialog::new().pick_files() { todo = Some(Do::Files(bundle.name.clone(), files)); } }
+                        if ui.button("Add folder…").clicked() { if let Some(folder) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Files(bundle.name.clone(), vec![folder])); } }
+                        if self.pending_dissolve.as_deref() == Some(bundle.name.as_str()) {
+                            if ui.button(RichText::new("Confirm dissolve").color(warn)).clicked() { todo = Some(Do::Dissolve(bundle.name.clone())); }
+                            if ui.button("Cancel").clicked() { todo = Some(Do::Cancel); }
+                        } else if ui.button("Dissolve…").clicked() { todo = Some(Do::AskDissolve(bundle.name.clone())); }
+                    });
+                    if !bundle.archives.is_empty() { ui.label(RichText::new(format!("Archives: {}", bundle.archives.join(", "))).weak()); }
+                    for problem in problems.iter().filter(|problem| problem.contains(&bundle.name)) { ui.colored_label(warn, problem); }
+                });
+            }
+        });
+        match todo {
+            Some(Do::Add(name, index)) => { let result = bundles::add_member(&mut self.state, &self.state_file, &name, index); if result.is_ok() { self.bundle_pick = None; } self.bundle_result(result); }
+            Some(Do::TakeOut(member)) => { let result = bundles::remove_member(&mut self.state, &self.state_file, &member); self.bundle_result(result); }
+            Some(Do::Build(name)) => { let result = bundles::build(&mut self.state, &self.state_file, &name); self.bundle_result(result); }
+            Some(Do::Files(name, sources)) => { let into = PathBuf::from(self.add_into.trim().trim_matches('/')); let result = bundles::add_files(&mut self.state, &self.state_file, &name, &sources, &into); self.bundle_result(result); }
+            Some(Do::AskDissolve(name)) => { self.notice = format!("Dissolve {name}? Its archives go to the Trash and its members are enabled again. Press Confirm dissolve to go ahead"); self.pending_dissolve = Some(name); }
+            Some(Do::Dissolve(name)) => { self.pending_dissolve = None; let result = bundles::dissolve(&mut self.state, &self.state_file, &name); self.bundle_result(result); }
+            Some(Do::Cancel) => { self.pending_dissolve = None; self.notice = "Cancelled".into(); }
+            None => {}
+        }
     }
     fn apply_setting(&mut self, result: anyhow::Result<String>) {
         self.notice = match result { Ok(message) => message, Err(error) => format!("{error:#}") };
@@ -1301,6 +1369,26 @@ mod gui_feature_tests {
         app.apply_setting(result);
         assert!(app.notice.starts_with("Game folder set to"), "{}", app.notice);
         assert!(app.settings.iter().any(|(setting, value)| *setting == Setting::GameDir && value.ends_with("game")));
+    }
+
+    #[test]
+    fn the_bundles_page_lists_bundles_and_builds_them_through_the_shared_code() {
+        let sandbox = Sandbox::new("bundles");
+        let mut app = sandbox.app(&[]);
+        fs::create_dir_all(sandbox.0.join("in/Rocks/Meshes")).unwrap();
+        fs::write(sandbox.0.join("in/Rocks/Meshes/rock.nif"), "mesh").unwrap();
+        app.import_folder(&sandbox.0.join("in/Rocks")).unwrap();
+        let result = bundles::add_member(&mut app.state, &app.state_file, "Scenery", 0);
+        app.bundle_result(result);
+        assert!(app.notice.starts_with("Created it and added Rocks"), "{}", app.notice);
+        app.open(Feature::Bundles);
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Bundles)); });
+        let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
+        for expected in ["Scenery • 1 member(s) • not built yet", "Rocks (enabled)", "Build", "Dissolve…"] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
+        let result = bundles::build(&mut app.state, &app.state_file, "Scenery");
+        app.bundle_result(result);
+        assert!(app.notice.starts_with("Built the bundle Scenery"), "{}", app.notice);
     }
 
     #[test]
