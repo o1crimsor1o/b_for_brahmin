@@ -182,7 +182,7 @@ impl GuiApp {
         let archive = self.state.mods[self.listed_ba2_index()?].source.clone();
         match preview::kind_of(name) {
             preview::Kind::Texture => { let image = preview::texture(&archive, name)?; self.notice = format!("{name}: {}", image.description); self.ba2_preview = Some((name.to_string(), image)); self.preview_texture = None; self.ba2_mesh = None; self.ba2_anim = None; }
-            preview::Kind::Mesh => { let mesh = mesh::from_archive(&archive, name)?; self.notice = tr!("{name}: {description}. Drag to turn it, scroll to zoom", name, description = mesh.description); self.ba2_mesh = Some((name.to_string(), mesh, mesh::Camera::default())); self.mesh_texture = None; self.ba2_preview = None; self.ba2_anim = None; }
+            preview::Kind::Mesh => { let data = self.state.game_dir.as_ref().map(|game| game.join("Data")); let mesh = mesh::from_archive(&archive, name, data.as_deref())?; self.notice = tr!("{name}: {description}. Drag to turn it, scroll to zoom", name, description = mesh.description); self.ba2_mesh = Some((name.to_string(), mesh, mesh::Camera::default())); self.mesh_texture = None; self.ba2_preview = None; self.ba2_anim = None; }
             preview::Kind::Animation => {
                 let data = self.state.game_dir.as_ref().map(|game| game.join("Data"));
                 let animation = anim::from_archive(&archive, name, data.as_deref())?;

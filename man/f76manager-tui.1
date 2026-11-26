@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.28.0" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.29.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -110,7 +110,7 @@ On the Mods page, inspect the selected BA2 archive.
 On the BA2 page, extract the open archive as a loose-file mod.
 .TP
 .B p
-On the BA2 page, preview the selected entry. A .dds texture is drawn beside the list with half-block characters, two pixels per cell, at a smaller mip level when it is larger than 2048 pixels; it looks best in a terminal that sets COLORTERM to truecolor. A .nif mesh is drawn shaded (a skeleton as lines between its bones); H and L turn it, J and K tilt it, + and - zoom, and z resets the view. A .hkx animation plays on its skeleton, or on the actor's characterassets/skeleton.hkx from the same archive, the game's Data folder or its animation archives; Space pauses it and the same keys turn the view. Behavior graphs and Havok's lossless-compressed clips are named, not played. A .wav, .xwm or .fuz sound plays through mpv or ffplay; WAV can also use pw-play, paplay or aplay.
+On the BA2 page, preview the selected entry. A .dds texture is drawn beside the list with half-block characters, two pixels per cell, at a smaller mip level when it is larger than 2048 pixels; it looks best in a terminal that sets COLORTERM to truecolor. A .nif mesh is drawn shaded with its own textures, which are found through its materials in the same archive, its - Textures.ba2 sibling, the rest of the library or the game's Data folder and archives (a skeleton is drawn as lines between its bones); H and L turn it, J and K tilt it, + and - zoom, and z resets the view. A .hkx animation plays on its skeleton, or on the actor's characterassets/skeleton.hkx from the same archive, the game's Data folder or its animation archives; Space pauses it and the same keys turn the view. Behavior graphs and Havok's lossless-compressed clips are named, not played. A .wav, .xwm or .fuz sound plays through mpv or ffplay; WAV can also use pw-play, paplay or aplay.
 .TP
 .B a
 On the BA2 page, switch a previewed texture between its colors and its alpha channel.

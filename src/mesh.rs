@@ -1,10 +1,11 @@
 //! Mesh previews: reading the geometry of a Fallout 76 / Fallout 4 NIF (`BSTriShape` and its kin, with node transforms) and drawing
 //! it with a small software renderer into a [`preview::Image`], so both frontends show a mesh the way they show a texture. A NIF
-//! without geometry (a skeleton) is drawn as its bones. Ported from the original F76Manager's `NifMeshReader` (MIT); textures and
-//! skinning are left out.
+//! without geometry (a skeleton) is drawn as its bones. Each shape's diffuse texture is found through its material (`.bgsm`/`.bgem`) or
+//! texture set and looked up in the mesh's archive, its `- Textures.ba2` sibling, the rest of the library and the game's `Data`, then
+//! drawn on the triangles by their UVs. Ported from the original F76Manager's `NifMeshReader` (MIT); skinning is left out.
 
-use crate::{ba2, preview::Image};
-use std::path::Path;
+use crate::{ba2, preview::{self, Image}, tr};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc};
 use anyhow::{Context, Result};
 
 /// More vertices than this are not previewed.
@@ -22,7 +23,17 @@ pub struct Mesh {
     pub description: String,
     /// The center and radius to frame instead of the points' own, so an animation's frames are all framed alike.
     pub fixed_bounds: Option<([f32; 3], f32)>,
+    /// Texture coordinates for every position (zero where a shape has none).
+    pub uvs: Vec<[f32; 2]>,
+    /// The shape each triangle belongs to, and per shape where its texture may be found and the texture once loaded.
+    pub triangle_shape: Vec<u32>,
+    pub shape_textures: Vec<TextureRef>,
+    pub textures: Vec<Option<Arc<Image>>>,
 }
+
+/// What a shape's shader names: a material file and texture paths, the likely diffuse texture first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextureRef { pub material: Option<String>, pub textures: Vec<String> }
 
 /// How the mesh is looked at: turned by `yaw` around the up axis, tilted by `pitch`, and magnified by `zoom`. Angles in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,16 +96,14 @@ fn read_av_object(cursor: &mut Cursor) -> Result<Transform> {
     Ok(Transform { translation, rotation, scale, children: Vec::new(), is_node: false })
 }
 
-struct Shape { block: usize, positions: Vec<[f32; 3]>, triangles: Vec<[u32; 3]> }
+/// A shape as read: its own transform, vertex positions and UVs, triangles, and the block of its shader.
+struct Shape { block: usize, transform: Transform, positions: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, triangles: Vec<[u32; 3]>, shader: i32 }
 
-/// A shape's own transform, its vertex positions and its triangles.
-type ShapeParts = (Transform, Vec<[f32; 3]>, Vec<[u32; 3]>);
-
-fn read_shape(cursor: &mut Cursor, bs_version: u32, dynamic: bool) -> Result<ShapeParts> {
+fn read_shape(cursor: &mut Cursor, bs_version: u32, dynamic: bool) -> Result<Shape> {
     let transform = read_av_object(cursor)?;
     cursor.bytes(16)?; // bounding sphere
     if bs_version >= 155 { cursor.bytes(24)?; } // bounding box
-    cursor.i32()?; cursor.i32()?; cursor.i32()?; // skin, shader, alpha
+    cursor.i32()?; let shader = cursor.i32()?; cursor.i32()?; // skin, shader, alpha
     let desc = cursor.u64()?;
     let triangle_count = cursor.u32()? as usize;
     let vertex_count = usize::from(cursor.u16()?);
@@ -104,11 +113,14 @@ fn read_shape(cursor: &mut Cursor, bs_version: u32, dynamic: bool) -> Result<Sha
     anyhow::ensure!((6..=128).contains(&stride), "unsupported vertex layout");
     let full_precision = (desc >> 44) & 0x400 != 0;
     anyhow::ensure!(if full_precision { stride >= 12 } else { stride >= 6 }, "unsupported vertex layout");
-    let mut positions = Vec::with_capacity(vertex_count);
+    let uv_at = (((desc >> 8) & 0xf) * 4) as usize;
+    let has_uv = (desc >> 44) & 0x2 != 0 && uv_at + 4 <= stride;
+    let (mut positions, mut uvs) = (Vec::with_capacity(vertex_count), Vec::with_capacity(vertex_count));
     for _ in 0..vertex_count {
         let vertex = cursor.bytes(stride)?;
         let mut inner = Cursor { data: vertex, at: 0 };
         positions.push(if full_precision { [inner.f32()?, inner.f32()?, inner.f32()?] } else { [inner.half()?, inner.half()?, inner.half()?] });
+        uvs.push(if has_uv { let mut at = Cursor { data: vertex, at: uv_at }; [at.half()?, at.half()?] } else { [0.0; 2] });
     }
     let mut triangles = Vec::with_capacity(triangle_count);
     for _ in 0..triangle_count {
@@ -122,11 +134,93 @@ fn read_shape(cursor: &mut Cursor, bs_version: u32, dynamic: bool) -> Result<Sha
             positions = data.as_chunks::<16>().0.iter().map(|chunk| [0, 4, 8].map(|at| f32::from_le_bytes([chunk[at], chunk[at + 1], chunk[at + 2], chunk[at + 3]]))).collect();
         }
     }
-    Ok((transform, positions, triangles))
+    Ok(Shape { block: 0, transform, positions, uvs, triangles, shader })
 }
 
-/// Read the mesh entry `name` of `archive`.
-pub fn from_archive(archive: &Path, name: &str) -> Result<Mesh> { read_nif(&ba2::read_entry(archive, name)?).with_context(|| format!("reading {name}")) }
+/// Length-prefixed (u32) printable strings inside a block, as material and texture paths are stored.
+fn scan_strings(data: &[u8]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + 4 < data.len() {
+        let length = u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]) as usize;
+        if (2..=512).contains(&length) && at + 4 + length <= data.len() {
+            let text = &data[at + 4..at + 4 + length];
+            let text = text.strip_suffix(&[0]).unwrap_or(text);
+            if !text.is_empty() && text.iter().all(|byte| (32..=126).contains(byte)) {
+                found.push(String::from_utf8_lossy(text).replace('\\', "/"));
+                at += 4 + length;
+                continue;
+            }
+        }
+        at += 1;
+    }
+    found
+}
+fn ends_with(path: &str, extension: &str) -> bool { path.to_ascii_lowercase().ends_with(extension) }
+fn is_material(path: &str) -> bool { ends_with(path, ".bgsm") || ends_with(path, ".bgem") }
+/// `.dds` paths with the diffuse (`_d`) ones first.
+fn textures_diffuse_first(strings: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut textures: Vec<String> = Vec::new();
+    for text in strings { if ends_with(&text, ".dds") && !textures.iter().any(|known| known.eq_ignore_ascii_case(&text)) { textures.push(text); } }
+    textures.sort_by_key(|path| !path.to_ascii_lowercase().trim_end_matches(".dds").ends_with("_d"));
+    textures
+}
+
+/// Read the mesh entry `name` of `archive`, with its textures looked up next to it and in `game_data`.
+pub fn from_archive(archive: &Path, name: &str, game_data: Option<&Path>) -> Result<Mesh> {
+    let mut mesh = read_nif(&ba2::read_entry(archive, name)?).with_context(|| format!("reading {name}"))?;
+    mesh.load_textures(&Sources { archive: Some(archive), game_data });
+    Ok(mesh)
+}
+
+/// Where a mesh's textures and materials are looked for.
+pub struct Sources<'a> { pub archive: Option<&'a Path>, pub game_data: Option<&'a Path> }
+
+/// A texture or material path the way archives store it: lower case, forward slashes, under `textures/` or `materials/`.
+pub fn asset_key(path: &str) -> String {
+    let mut key = path.replace('\\', "/").trim().trim_start_matches('/').trim_start_matches("./").to_lowercase();
+    if let Some(cut) = ["materials/", "textures/"].iter().filter_map(|root| key.find(root)).min() { key = key[cut..].to_string(); }
+    if key.ends_with(".dds") && !key.starts_with("textures/") { key = format!("textures/{key}"); }
+    if (key.ends_with(".bgsm") || key.ends_with(".bgem")) && !key.starts_with("materials/") { key = format!("materials/{key}"); }
+    key
+}
+
+/// The archives to search, in order: the mesh's own, its `- Textures.ba2` sibling, the others in its folder, then the game's.
+fn search_archives(sources: &Sources) -> Vec<PathBuf> {
+    let mut archives: Vec<PathBuf> = Vec::new();
+    let ba2s_in = |dir: &Path| { let mut found: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_file() && crate::is_ba2_file(path)).collect(); found.sort(); found };
+    if let Some(archive) = sources.archive {
+        archives.push(archive.to_path_buf());
+        if let (Some(dir), Some(stem)) = (archive.parent(), archive.file_stem().map(|stem| stem.to_string_lossy().into_owned())) {
+            let base = stem.strip_suffix(" - Main").unwrap_or(&stem);
+            archives.push(dir.join(format!("{base} - Textures.ba2")));
+            archives.extend(ba2s_in(dir));
+        }
+    }
+    if let Some(data) = sources.game_data { archives.extend(ba2s_in(data)); }
+    let mut seen = std::collections::HashSet::new();
+    archives.retain(|path| path.is_file() && seen.insert(path.clone()));
+    archives
+}
+
+/// The bytes of the texture or material at `path`, from the first place that has it.
+fn find_asset(path: &str, sources: &Sources, archives: &[PathBuf]) -> Option<Vec<u8>> {
+    let key = asset_key(path);
+    if key.is_empty() { return None; }
+    if let Some(data) = sources.game_data { if let Ok(bytes) = std::fs::read(data.join(&key)) { return Some(bytes); } }
+    archives.iter().find(|archive| ba2::index(archive).is_ok_and(|index| index.contains(&key))).and_then(|archive| ba2::read_entry(archive, &key).ok())
+}
+
+/// The diffuse texture a material names, following its template material when it names none (at most three deep).
+fn material_diffuse(material: &str, sources: &Sources, archives: &[PathBuf], depth: usize) -> Option<String> {
+    let bytes = find_asset(material, sources, archives)?;
+    if !(bytes.starts_with(b"BGSM") || bytes.starts_with(b"BGEM")) { return None; }
+    let strings = scan_strings(bytes.get(8..)?);
+    let textures = textures_diffuse_first(strings.iter().cloned());
+    if let Some(texture) = textures.into_iter().next() { return Some(texture); }
+    let template = strings.into_iter().find(|text| is_material(text))?;
+    if depth < 3 { material_diffuse(&template, sources, archives, depth + 1) } else { None }
+}
 
 /// Read the drawable content of a NIF file.
 pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
@@ -152,7 +246,7 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
     let string_count = cursor.u32()? as usize;
     anyhow::ensure!(string_count <= 1_000_000, "implausible string count");
     cursor.u32()?;
-    for _ in 0..string_count { cursor.sized_string()?; }
+    let strings = (0..string_count).map(|_| cursor.sized_string()).collect::<Result<Vec<_>>>()?;
     let group_count = cursor.u32()? as usize;
     cursor.bytes(group_count.checked_mul(4).context("implausible group count")?)?;
 
@@ -160,6 +254,7 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
     let mut shapes = Vec::new();
     let mut skipped = 0;
     let mut offset = cursor.at;
+    let mut block_ranges = Vec::with_capacity(block_count);
     for block in 0..block_count {
         let end = offset.checked_add(sizes[block]).filter(|end| *end <= bytes.len()).context("a block runs past the end of the NIF")?;
         let kind = types.get(type_index[block]).map(String::as_str).unwrap_or_default();
@@ -173,12 +268,27 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
             }
         } else if GEOMETRY.contains(&kind) {
             match read_shape(&mut reader, bs_version, kind == "BSDynamicTriShape") {
-                Ok((transform, positions, triangles)) => { transforms[block] = Some(transform); shapes.push(Shape { block, positions, triangles }); }
+                Ok(shape) => { transforms[block] = Some(shape.transform.clone()); shapes.push(Shape { block, ..shape }); }
                 Err(_) => skipped += 1,
             }
         }
+        block_ranges.push(offset..end);
         offset = end;
     }
+    let kind_of = |block: usize| types.get(type_index[block]).map(String::as_str).unwrap_or_default();
+    // a shape's texture: the shader's name (a material or a .dds), then paths stored in the shader and in its texture set
+    let texture_ref = |shader: i32| -> TextureRef {
+        let Some(shader) = usize::try_from(shader).ok().filter(|shader| *shader < block_count && kind_of(*shader).contains("ShaderProperty")) else { return TextureRef::default() };
+        let data = &bytes[block_ranges[shader].clone()];
+        let name = data.get(..4).and_then(|raw| usize::try_from(i32::from_le_bytes(raw.try_into().ok()?)).ok()).and_then(|index| strings.get(index)).map(|name| name.replace('\\', "/")).unwrap_or_default();
+        let mut candidates = Vec::new();
+        if ends_with(&name, ".dds") { candidates.push(name.clone()); }
+        candidates.extend(scan_strings(data));
+        for reference in data.as_chunks::<4>().0.iter().filter_map(|raw| usize::try_from(i32::from_le_bytes(*raw)).ok()).chain([shader + 1]) {
+            if reference < block_count && kind_of(reference) == "BSShaderTextureSet" { candidates.extend(scan_strings(&bytes[block_ranges[reference].clone()])); }
+        }
+        TextureRef { material: is_material(&name).then_some(name), textures: textures_diffuse_first(candidates) }
+    };
     let mut parent = vec![None; block_count];
     for (block, transform) in transforms.iter().enumerate() {
         for child in transform.iter().flat_map(|transform| &transform.children) { if *child < block_count && parent[*child].is_none() { parent[*child] = Some(block); } }
@@ -194,25 +304,45 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
     };
 
     let mut mesh = Mesh::default();
-    for shape in &shapes {
+    for (index, shape) in shapes.iter().enumerate() {
         anyhow::ensure!(mesh.positions.len() + shape.positions.len() <= MAX_VERTICES, "the mesh has more than {MAX_VERTICES} vertices, too many to preview");
         let base = mesh.positions.len() as u32;
         mesh.positions.extend(shape.positions.iter().map(|point| to_world(shape.block, *point)));
+        mesh.uvs.extend(&shape.uvs);
         mesh.triangles.extend(shape.triangles.iter().map(|triangle| triangle.map(|index| index + base)));
+        mesh.triangle_shape.extend(std::iter::repeat_n(index as u32, shape.triangles.len()));
+        mesh.shape_textures.push(texture_ref(shape.shader));
     }
-    let skipped_note = if skipped > 0 { format!(", {skipped} shape{} not read", if skipped == 1 { "" } else { "s" }) } else { String::new() };
+    mesh.textures = vec![None; shapes.len()];
+    let skipped_note = if skipped > 0 { tr!(", {skipped} shape(s) not read", skipped) } else { String::new() };
     if !shapes.is_empty() {
-        mesh.description = format!("{} shape{}, {} vertices, {} triangles{skipped_note}", shapes.len(), if shapes.len() == 1 { "" } else { "s" }, mesh.positions.len(), mesh.triangles.len());
+        mesh.description = tr!("{shapes} shape(s), {vertices} vertices, {triangles} triangles{skipped}", shapes = shapes.len(), vertices = mesh.positions.len(), triangles = mesh.triangles.len(), skipped = skipped_note);
         return Ok(mesh);
     }
     let nodes: Vec<usize> = (0..block_count).filter(|block| transforms[*block].as_ref().is_some_and(|transform| transform.is_node)).collect();
-    anyhow::ensure!(!nodes.is_empty(), "the NIF has no shapes this preview can draw{skipped_note}");
+    anyhow::ensure!(!nodes.is_empty(), "{}", tr!("the NIF has no shapes this preview can draw{skipped}", skipped = skipped_note));
     mesh.bones = nodes.iter().map(|block| (to_world(*block, [0.0; 3]), parent[*block].and_then(|up| nodes.iter().position(|node| *node == up)))).collect();
-    mesh.description = format!("skeleton, {} bones{skipped_note}", mesh.bones.len());
+    mesh.description = tr!("skeleton, {bones} bones{skipped}", bones = mesh.bones.len(), skipped = skipped_note);
     Ok(mesh)
 }
 
 impl Mesh {
+    /// Find and decode each shape's diffuse texture (see [`Sources`]) and note in the description how many were found.
+    pub fn load_textures(&mut self, sources: &Sources) {
+        if self.shape_textures.iter().all(|reference| reference.material.is_none() && reference.textures.is_empty()) { return; }
+        let archives = search_archives(sources);
+        let mut decoded: HashMap<String, Option<Arc<Image>>> = HashMap::new();
+        for (shape, reference) in self.shape_textures.iter().enumerate() {
+            let from_material = reference.material.as_deref().and_then(|material| material_diffuse(material, sources, &archives, 0));
+            let image = from_material.iter().chain(&reference.textures).find_map(|path| {
+                decoded.entry(asset_key(path)).or_insert_with(|| find_asset(path, sources, &archives).and_then(|bytes| preview::decode_dds(&bytes).ok()).map(Arc::new)).clone()
+            });
+            self.textures[shape] = image;
+        }
+        let (found, total) = (self.textures.iter().filter(|texture| texture.is_some()).count(), self.textures.len());
+        self.description += &tr!(", textured {found} of {total} shape(s)", found, total);
+    }
+
     fn points(&self) -> impl Iterator<Item = &[f32; 3]> { self.positions.iter().chain(self.bones.iter().map(|(point, _)| point)) }
 
     /// Draw the mesh into a `width` x `height` image: lit triangles with a depth buffer, or bones as lines, over a dark background.
@@ -237,7 +367,7 @@ impl Mesh {
         };
         let projected: Vec<[f32; 3]> = self.positions.iter().map(view).collect();
         let light = { let length = (0.4f32 * 0.4 + 0.8 * 0.8 + 0.45 * 0.45).sqrt(); [-0.4 / length, -0.8 / length, 0.45 / length] };
-        for triangle in &self.triangles {
+        for (index, triangle) in self.triangles.iter().enumerate() {
             let [a, b, c] = triangle.map(|index| projected[index as usize]);
             // the normal in view space (x right, y away, z up) for two-sided Lambert shading
             let [ax, ay, az] = triangle.map(|index| self.positions[index as usize]).map(|point| { let v = view(&point); [v[0], v[2], -v[1]] });
@@ -247,6 +377,8 @@ impl Mesh {
             if length == 0.0 || !length.is_finite() { continue; }
             let shade = 0.25 + 0.75 * ((normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]) / length).abs();
             let color = [(200.0 * shade) as u8, (205.0 * shade) as u8, (215.0 * shade) as u8, 255];
+            let texture = self.triangle_shape.get(index).and_then(|shape| self.textures.get(*shape as usize)).and_then(Option::as_ref);
+            let uv = triangle.map(|vertex| self.uvs.get(vertex as usize).copied().unwrap_or_default());
             let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
             if area.abs() < 1e-6 { continue; }
             let (x0, x1) = (a[0].min(b[0]).min(c[0]).floor().max(0.0) as u32, a[0].max(b[0]).max(c[0]).ceil().min(width as f32 - 1.0).max(0.0) as u32);
@@ -259,7 +391,19 @@ impl Mesh {
                 if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 { continue; }
                 let z = w0 * a[2] + w1 * b[2] + w2 * c[2];
                 let at = (py * width + px) as usize;
-                if z < depth[at] { depth[at] = z; rgba[at * 4..at * 4 + 4].copy_from_slice(&color); }
+                if z < depth[at] {
+                    depth[at] = z;
+                    let pixel = match texture {
+                        // orthographic, so screen-space barycentrics interpolate the UVs exactly; the texture repeats outside 0..1
+                        Some(image) => {
+                            let (u, v) = (w0 * uv[0][0] + w1 * uv[1][0] + w2 * uv[2][0], w0 * uv[0][1] + w1 * uv[1][1] + w2 * uv[2][1]);
+                            let texel = image.rgb((u.rem_euclid(1.0) * image.width as f32) as u32, (v.rem_euclid(1.0) * image.height as f32) as u32, preview::View::Color);
+                            [(f32::from(texel[0]) * shade) as u8, (f32::from(texel[1]) * shade) as u8, (f32::from(texel[2]) * shade) as u8, 255]
+                        }
+                        None => color,
+                    };
+                    rgba[at * 4..at * 4 + 4].copy_from_slice(&pixel);
+                }
             } }
         }
         let mut plot = |x: f32, y: f32, color: [u8; 4]| { if x >= 0.0 && y >= 0.0 && (x as u32) < width && (y as u32) < height { let at = ((y as u32) * width + x as u32) as usize * 4; rgba[at..at + 4].copy_from_slice(&color); } };
@@ -319,7 +463,7 @@ mod tests {
         let mesh = read_nif(&nif(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 0.0, 10.0]], &[[0, 1, 2]], 5.0)).unwrap();
         assert_eq!(mesh.positions, vec![[0.0, 0.0, 5.0], [10.0, 0.0, 5.0], [0.0, 0.0, 15.0]]);
         assert_eq!(mesh.triangles, vec![[0, 1, 2]]);
-        assert_eq!(mesh.description, "1 shape, 3 vertices, 1 triangles");
+        assert_eq!(mesh.description, "1 shape(s), 3 vertices, 1 triangles");
     }
 
     #[test]
@@ -340,7 +484,44 @@ mod tests {
         cut.truncate(cut.len() - 10);
         assert!(read_nif(&cut).is_err());
         let skeleton = read_nif(&nif(&[[0.0; 3]], &[[0, 0, 5]], 0.0)).unwrap();
-        assert_eq!(skeleton.description, "skeleton, 1 bones, 1 shape not read", "a bad shape is skipped and the node is drawn as a bone");
+        assert_eq!(skeleton.description, "skeleton, 1 bones, 1 shape(s) not read", "a bad shape is skipped and the node is drawn as a bone");
+    }
+
+    #[test]
+    fn asset_paths_and_diffuse_preference() {
+        assert_eq!(asset_key("Data\\Textures\\Rock_D.DDS"), "textures/rock_d.dds");
+        assert_eq!(asset_key("rock.bgsm"), "materials/rock.bgsm");
+        assert_eq!(textures_diffuse_first(["a_n.dds".to_string(), "b.nif".into(), "a_d.dds".into(), "A_N.dds".into()]), vec!["a_d.dds".to_string(), "a_n.dds".into()]);
+        let mut block = 10u32.to_le_bytes().to_vec(); block.extend(b"x\\y_d.dds\0"); block.extend([1, 2]);
+        assert_eq!(scan_strings(&block), vec!["x/y_d.dds".to_string()]);
+    }
+
+    #[test]
+    fn a_material_in_the_main_archive_finds_its_texture_in_the_textures_archive_and_the_mesh_is_drawn_with_it() {
+        let dir = crate::test_util::TempDir::new("mesh-textures");
+        // a 4x4 BC1 texture of pure red, as the game stores diffuse maps
+        let mut dds = vec![0u8; 128];
+        dds[..4].copy_from_slice(b"DDS ");
+        for (at, value) in [(4, 124u32), (12, 4), (16, 4), (28, 1), (76, 32), (80, 4)] { dds[at..at + 4].copy_from_slice(&value.to_le_bytes()); }
+        dds[84..88].copy_from_slice(b"DXT1");
+        dds.extend([0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0]);
+        dir.write("tex/Textures/Rocks/rock_d.dds", &dds);
+        let mut material = b"BGSM".to_vec(); material.extend(2u32.to_le_bytes());
+        for path in ["Rocks\\rock_d.dds", "Rocks\\rock_n.dds"] { material.extend((path.len() as u32 + 1).to_le_bytes()); material.extend(path.as_bytes()); material.push(0); }
+        dir.write("main/Materials/Rocks/rock.bgsm", &material);
+        let library = dir.path().join("lib");
+        std::fs::create_dir_all(&library).unwrap();
+        ba2::pack(&dir.path().join("tex"), None, Some(&library.join("Pack - Textures.ba2"))).unwrap();
+        ba2::pack(&dir.path().join("main"), Some(&library.join("Pack - Main.ba2")), None).unwrap();
+        let mut mesh = read_nif(&nif(&[[-10.0, 0.0, -10.0], [10.0, 0.0, -10.0], [-10.0, 0.0, 10.0]], &[[0, 1, 2]], 0.0)).unwrap();
+        mesh.shape_textures[0] = TextureRef { material: Some("Rocks\\rock.bgsm".into()), textures: Vec::new() };
+        mesh.uvs = vec![[0.1, 0.1], [0.9, 0.1], [0.1, 0.9]];
+        mesh.load_textures(&Sources { archive: Some(&library.join("Pack - Main.ba2")), game_data: None });
+        assert!(mesh.textures[0].is_some(), "found through the material and the sibling archive");
+        assert!(mesh.description.ends_with("textured 1 of 1 shape(s)"), "{}", mesh.description);
+        let image = mesh.render(Camera { yaw: 0.0, pitch: 0.0, zoom: 1.0 }, 40, 40);
+        let reddest = image.rgba.chunks(4).map(|pixel| i32::from(pixel[0]) - i32::from(pixel[1])).max().unwrap();
+        assert!(reddest > 100, "the triangle shows the red texture");
     }
 
     #[test]

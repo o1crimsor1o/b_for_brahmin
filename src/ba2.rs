@@ -30,26 +30,139 @@ pub fn list(path: &Path) -> Result<(String, Vec<String>)> {
 }
 
 /// Read one entry of an archive. `name` is matched without letter case and with either slash. A texture (DX10) entry comes back as a
-/// complete DDS file.
+/// complete DDS file. Only the entry's own data is read (see [`index`]), so this is quick even for the game's 4 GiB archives.
 pub fn read_entry(path: &Path, name: &str) -> Result<Vec<u8>> {
-    let bytes = read_archive(path)?;
-    let archive = Archive::read(&bytes).context("invalid or unsupported BA2 archive")?;
-    let wanted = name.replace('\\', "/").to_lowercase();
-    let matches = |stored: &Option<String>| stored.as_deref().is_some_and(|stored| stored.replace('\\', "/").to_lowercase() == wanted);
-    let missing = || format!("{name} is not in {}", path.display());
-    match archive.entries() {
-        Entries::General(entries) => {
-            let entry = entries.iter().find(|entry| matches(&entry.path)).with_context(missing)?;
-            anyhow::ensure!(u64::from(entry.unpacked_size) <= MAX_ENTRY_BYTES, "{name} is too big to read");
-            archive.extract(entry).with_context(|| format!("extracting {name}"))
-        }
-        Entries::Texture(entries) => {
-            let entry = entries.iter().find(|entry| matches(&entry.path)).with_context(missing)?;
-            let size = entry.chunks.iter().map(|chunk| u64::from(chunk.unpacked_size)).sum::<u64>() + DDS_HEADER_BYTES;
-            anyhow::ensure!(size <= MAX_ENTRY_BYTES, "{name} is too big to read");
-            archive.extract_texture(entry).with_context(|| format!("extracting {name}"))
+    let index = index(path)?;
+    let record = index.find(name).with_context(|| format!("{name} is not in {}", path.display()))?;
+    index.read(path, record).with_context(|| format!("extracting {name}"))
+}
+
+/// Where one entry's data lives.
+#[derive(Clone, Debug)]
+enum Record {
+    General { offset: u64, packed: u32, unpacked: u32 },
+    Texture { width: u16, height: u16, mips: u8, format: u8, flags: u8, tile_mode: u8, chunks: Vec<(u64, u32, u32)> },
+}
+
+/// An archive's names and records, read without its data: the header, the record table and the name table.
+#[derive(Debug)]
+pub struct Index { general: bool, lz4: bool, names: Vec<String>, records: Vec<Record>, by_key: std::collections::HashMap<String, usize> }
+
+fn entry_key(name: &str) -> String { name.replace('\\', "/").to_lowercase() }
+
+impl Index {
+    /// The entry names as stored.
+    pub fn names(&self) -> &[String] { &self.names }
+    pub fn is_general(&self) -> bool { self.general }
+    pub fn contains(&self, name: &str) -> bool { self.by_key.contains_key(&entry_key(name)) }
+    fn find(&self, name: &str) -> Option<&Record> { self.by_key.get(&entry_key(name)).map(|at| &self.records[*at]) }
+
+    fn read(&self, path: &Path, record: &Record) -> Result<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = fs::File::open(path)?;
+        let mut chunk = |offset: u64, packed: u32, unpacked: u32| -> Result<Vec<u8>> {
+            anyhow::ensure!(u64::from(unpacked) <= MAX_ENTRY_BYTES && u64::from(packed) <= MAX_ENTRY_BYTES, "the entry is too big to read");
+            file.seek(SeekFrom::Start(offset))?;
+            let mut stored = vec![0u8; if packed == 0 { unpacked } else { packed } as usize];
+            file.read_exact(&mut stored).context("the entry runs past the end of the archive")?;
+            if packed == 0 { return Ok(stored); }
+            let out = if self.lz4 {
+                let mut out = vec![0u8; unpacked as usize];
+                let written = lz4_flex::block::decompress_into(&stored, &mut out).map_err(|_| anyhow::anyhow!("the entry's LZ4 data is damaged"))?;
+                out.truncate(written);
+                out
+            } else {
+                let mut out = Vec::with_capacity(unpacked as usize);
+                flate2::read::ZlibDecoder::new(&stored[..]).take(u64::from(unpacked) + 1).read_to_end(&mut out).context("the entry's zlib data is damaged")?;
+                out
+            };
+            anyhow::ensure!(out.len() == unpacked as usize, "the entry decompressed to the wrong size");
+            Ok(out)
+        };
+        match record {
+            Record::General { offset, packed, unpacked } => chunk(*offset, *packed, *unpacked),
+            Record::Texture { width, height, mips, format, flags, tile_mode, chunks } => {
+                anyhow::ensure!(*tile_mode == 8, "the texture uses a console tile layout");
+                anyhow::ensure!(*width > 0 && *height > 0 && !chunks.is_empty(), "the texture record is empty");
+                let total: u64 = chunks.iter().map(|(_, _, unpacked)| u64::from(*unpacked)).sum();
+                anyhow::ensure!(total + DDS_HEADER_BYTES <= MAX_ENTRY_BYTES, "the texture is too big to read");
+                let mut out = dds_header(u32::from(*width), u32::from(*height), u32::from(*mips), u32::from(*format), flags & 1 != 0);
+                for (offset, packed, unpacked) in chunks { out.extend(chunk(*offset, *packed, *unpacked)?); }
+                Ok(out)
+            }
         }
     }
+}
+
+/// A DDS header with the DX10 extension for a texture stored in a DX10 archive (what [`crate::preview::decode_dds`] reads).
+fn dds_header(width: u32, height: u32, mips: u32, dxgi: u32, cubemap: bool) -> Vec<u8> {
+    let mut out = vec![0u8; DDS_HEADER_BYTES as usize];
+    let mut put = |at: usize, value: u32| out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    put(0, 0x2053_4444); put(4, 124); put(8, 0x1 | 0x2 | 0x4 | 0x1000 | 0x2_0000); put(12, height); put(16, width); put(28, mips.max(1));
+    put(76, 32); put(80, 0x4); put(84, 0x3031_5844); put(108, 0x1000 | if mips > 1 { 0x40_0008 } else { 0 }); put(112, if cubemap { 0xfe00 } else { 0 });
+    put(128, dxgi); put(132, 3); put(136, if cubemap { 0x4 } else { 0 }); put(140, 1);
+    out
+}
+
+/// The archive's [`Index`], cached for as long as the file's size and modification time stay the same.
+pub fn index(path: &Path) -> Result<std::sync::Arc<Index>> {
+    use std::{collections::HashMap, sync::{Arc, Mutex, OnceLock}, time::SystemTime};
+    type Cache = Mutex<HashMap<PathBuf, (u64, Option<SystemTime>, Arc<Index>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let meta = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
+    let stamp = (meta.len(), meta.modified().ok());
+    if let Some((_, _, index)) = CACHE.get_or_init(Default::default).lock().ok().and_then(|cache| cache.get(path).filter(|(len, time, _)| (*len, *time) == stamp).cloned()) { return Ok(index); }
+    let index = Arc::new(read_index(path, meta.len()).with_context(|| format!("{} is not a readable BA2 archive", path.display()))?);
+    if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() { cache.insert(path.to_path_buf(), (stamp.0, stamp.1, index.clone())); }
+    Ok(index)
+}
+
+fn read_index(path: &Path, size: u64) -> Result<Index> {
+    use std::io::{BufReader, Read, Seek, SeekFrom};
+    let mut file = BufReader::new(fs::File::open(path)?);
+    let mut head = [0u8; 36];
+    let got = file.read(&mut head)?;
+    anyhow::ensure!(got >= 24 && &head[..4] == b"BTDX", "bad header");
+    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let version = u32_at(&head, 4);
+    let (header_size, lz4) = match version { 1 | 7 | 8 => (24, false), 2 => (32, false), 3 => (36, u32_at(&head, 32) == 3), other => anyhow::bail!("BA2 version {other} is not supported") };
+    let general = match &head[8..12] { b"GNRL" => true, b"DX10" => false, _ => anyhow::bail!("unknown archive type") };
+    let count = u32_at(&head, 12) as usize;
+    anyhow::ensure!(count <= 1_000_000, "implausible entry count");
+    let names_at = u64::from_le_bytes(head[16..24].try_into()?);
+    file.seek(SeekFrom::Start(header_size))?;
+    let mut records = Vec::with_capacity(count);
+    let mut buf = [0u8; 36];
+    for _ in 0..count {
+        if general {
+            file.read_exact(&mut buf)?;
+            records.push(Record::General { offset: u64::from_le_bytes(buf[16..24].try_into()?), packed: u32_at(&buf, 24), unpacked: u32_at(&buf, 28) });
+        } else {
+            file.read_exact(&mut buf[..24])?;
+            let chunk_count = usize::from(buf[13]);
+            let (height, width) = (u16::from_le_bytes([buf[16], buf[17]]), u16::from_le_bytes([buf[18], buf[19]]));
+            let (mips, format, flags, tile_mode) = (buf[20], buf[21], buf[22], buf[23]);
+            let mut chunks = Vec::with_capacity(chunk_count);
+            for _ in 0..chunk_count {
+                let mut c = [0u8; 24];
+                file.read_exact(&mut c)?;
+                chunks.push((u64::from_le_bytes(c[..8].try_into()?), u32_at(&c, 8), u32_at(&c, 12)));
+            }
+            records.push(Record::Texture { width, height, mips, format, flags, tile_mode, chunks });
+        }
+    }
+    anyhow::ensure!(names_at > 0 && names_at <= size, "the archive has no name table");
+    file.seek(SeekFrom::Start(names_at))?;
+    let mut table = Vec::new();
+    file.read_to_end(&mut table)?;
+    let (mut names, mut at) = (Vec::with_capacity(count), 0usize);
+    for _ in 0..count {
+        let length = usize::from(u16::from_le_bytes([*table.get(at).context("name table cut short")?, *table.get(at + 1).context("name table cut short")?]));
+        names.push(String::from_utf8_lossy(table.get(at + 2..at + 2 + length).context("name table cut short")?).into_owned());
+        at += 2 + length;
+    }
+    let by_key = names.iter().enumerate().map(|(at, name)| (entry_key(name), at)).collect();
+    Ok(Index { general, lz4, names, records, by_key })
 }
 
 /// What the conflict check needs to know about one entry of an archive.

@@ -282,7 +282,8 @@ impl App {
                 self.playing = Some(name);
             }
             preview::Kind::Mesh => {
-                let mesh = mesh::from_archive(&archive, &name)?;
+                let data = self.state.game_dir.as_ref().map(|game| game.join("Data"));
+                let mesh = mesh::from_archive(&archive, &name, data.as_deref())?;
                 self.notice = tr!("{name}: {description}. H/L turn, J/K tilt, +/- zoom, z resets the view", name, description = mesh.description);
                 self.ba2_mesh = Some((mesh, mesh::Camera::default())); self.ba2_preview = None; self.ba2_anim = None;
             }
@@ -1934,7 +1935,7 @@ mod tui_feature_tests {
         app.state.mods.push(ModEntry { name: "Pack - Main.ba2".into(), source: archive, enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
         app.open_selected_ba2().unwrap();
         app.preview_selected_ba2_entry().unwrap();
-        assert!(app.notice.contains("1 shape, 4 vertices, 2 triangles"), "{}", app.notice);
+        assert!(app.notice.contains("1 shape(s), 4 vertices, 2 triangles"), "{}", app.notice);
         app.truecolor = true;
         let lit = |app: &App| { let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap(); terminal.draw(|f| draw(f, app)).unwrap(); terminal.backend().buffer().content().iter().filter(|cell| cell.symbol() == "▀" && matches!(cell.fg, Color::Rgb(r, _, _) if r > 60)).count() };
         app.ba2_mesh.as_mut().unwrap().1 = mesh::Camera { yaw: 0.0, pitch: 0.0, zoom: 1.0 };

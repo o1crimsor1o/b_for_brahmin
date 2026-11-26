@@ -3,6 +3,25 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.29.0 (2026-11-26)
+
+### Added
+
+- Textured mesh previews. Each shape of a `.nif` is drawn with its diffuse
+  texture: its material (`.bgsm`/`.bgem`, following template materials) or
+  texture set names it, and it is looked up in the mesh's archive, the
+  `- Textures.ba2` next to it, the other archives in the mod library, the
+  game's loose `Data` and the game's archives. The caption says how many
+  shapes were textured. Against a sample of the game's meshes, 263 of 278
+  shapes found their texture.
+
+### Changed
+
+- Reading one entry from a BA2 no longer loads the whole archive: only the
+  header, records and name table are read (and cached), then the entry
+  itself. Previews from the game's 4 GiB archives are now quick, and finding
+  a texture across every game archive takes a fraction of a second.
+
 ## 0.28.0 (2026-11-26)
 
 ### Added
