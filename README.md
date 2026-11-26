@@ -13,7 +13,7 @@ make install # default prefix is /usr/local; use sudo when needed
 
 `make` builds both `f76manager-tui` and the native desktop app `f76manager-gui`. Both interfaces use the same state file and mod library, and an advisory lock prevents them from running at the same time. Mods live under the XDG application data directory in `f76manager-mods`; removed mods go to the sibling `f76-manager-trash` folder. Deployment defaults to managed symlinks. On first startup, the manager reads both BA2 lists in `Fallout76Custom.ini` and matches their filenames against `f76manager-mods`, preserving list membership and order. New BA2s default to `sResourceIndexFileList`; each mod can be switched to `sResourceArchive2List`. Enabled archives get short sequential links (`f76i1.ba2`, … for the index list; `f76a1.ba2`, … for Archive2), and deployment updates both INI lists while preserving source filenames in the library and UI.
 
-For a per-user install, use `make install PREFIX="$HOME/.local"`. `DESTDIR` is supported for staged/package installs, and `make uninstall` removes both executables, their man pages, and the GUI desktop entry. ZIP import is built in. 7z and RAR import require a 7-Zip CLI (`7zz`, `7z`, or `7za`) on `PATH`; RAR support depends on that build.
+For a per-user install, use `make install PREFIX="$HOME/.local"`. `DESTDIR` is supported for staged/package installs, `make install` also installs the GUI's desktop entry and its icon (into `share/icons/hicolor`), and `make uninstall` removes both executables, their man pages, the desktop entry and the icon. ZIP import is built in. 7z and RAR import require a 7-Zip CLI (`7zz`, `7z`, or `7za`) on `PATH`; RAR support depends on that build.
 
 To run from source with explicit Steam paths:
 

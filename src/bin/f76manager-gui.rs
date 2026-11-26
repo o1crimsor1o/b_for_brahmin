@@ -276,7 +276,7 @@ impl GuiApp {
 
 impl eframe::App for GuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.fonts_for != Some(i18n::current()) { install_fonts(ctx, i18n::current()); self.fonts_for = Some(i18n::current()); }
+        if self.fonts_for != Some(i18n::current()) { install_fonts(ctx, i18n::current()); ctx.style_mut(text_sizes); self.fonts_for = Some(i18n::current()); }
         self.handle_dropped_files(ctx);
         if matches!(self.page, Feature::Tweaks | Feature::Pipboy) { self.watch_ini(); ctx.request_repaint_after(f76manager_tui::ini_docs::WATCH_INTERVAL); }
         let active = self.active_theme();
@@ -303,7 +303,7 @@ fn order_placement(action: OrderAction) -> Placement {
     match action { OrderAction::Up | OrderAction::Down | OrderAction::ToTop | OrderAction::ToBottom => Placement::Row, OrderAction::EnabledToTop => Placement::Toolbar }
 }
 fn row_button_text(action: OrderAction) -> &'static str {
-    match action { OrderAction::Up => "↑", OrderAction::Down => "↓", OrderAction::ToTop => "Top", OrderAction::ToBottom => "End", OrderAction::EnabledToTop => "Enabled first" }
+    match action { OrderAction::Up => "⏶", OrderAction::Down => "⏷", OrderAction::ToTop => "Top", OrderAction::ToBottom => "End", OrderAction::EnabledToTop => "Enabled first" }
 }
 
 /// The pages shown in the navigation bar, from the list both frontends share.
@@ -339,7 +339,7 @@ impl GuiApp {
     fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); }
     fn backups_dir(&self) -> PathBuf { self.state_file.parent().unwrap_or(Path::new(".")).join("Backups") }
     fn active_theme(&self) -> Theme { self.edit_theme.clone().unwrap_or_else(|| theme::find_or_default(&self.themes, self.state.active_theme_id()).clone()) }
-    fn warn_color(&self) -> Color32 { color32(self.active_theme().warning) }
+    fn warn_color(&self) -> Color32 { let theme = self.active_theme(); readable(solid(theme.warning, theme.background), color32(theme.background), 3.0) }
     fn reload_themes(&mut self) {
         let (themes, warnings) = theme::load_all(&theme::themes_dir(&self.state_file));
         self.themes = themes; self.theme_warnings = warnings;
@@ -364,7 +364,8 @@ impl GuiApp {
 
 /// Color for a health finding. No wildcard arm: a new [`health::Level`] must be given a color here.
 fn health_color(theme: &Theme, level: health::Level) -> Color32 {
-    match level { health::Level::Ok => color32(theme.success), health::Level::Info => color32(theme.accent), health::Level::Warn => color32(theme.warning), health::Level::Error => color32(theme.danger) }
+    let color = match level { health::Level::Ok => theme.success, health::Level::Info => theme.accent, health::Level::Warn => theme.warning, health::Level::Error => theme.danger };
+    readable(solid(color, theme.background), color32(theme.background), 3.0)
 }
 fn color32(color: theme::Color) -> Color32 { Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a) }
 fn solid(color: theme::Color, behind: theme::Color) -> Color32 { let flat = color.over(behind); Color32::from_rgb(flat.r, flat.g, flat.b) }
@@ -378,11 +379,23 @@ fn readable_on(background: Color32) -> Color32 {
     if theme_color.contrast(theme::Color::rgb(0, 0, 0)) >= theme_color.contrast(theme::Color::rgb(255, 255, 255)) { Color32::BLACK } else { Color32::WHITE }
 }
 
+fn contrast(a: Color32, b: Color32) -> f64 { theme::Color::rgb(a.r(), a.g(), a.b()).contrast(theme::Color::rgb(b.r(), b.g(), b.b())) }
+/// `front` when it reads on `back` with at least `minimum` contrast, otherwise black or white, so no theme (built in or the
+/// user's own) can put text in a color that disappears into what is behind it.
+fn readable(front: Color32, back: Color32, minimum: f64) -> Color32 { if contrast(front, back) >= minimum { front } else { readable_on(back) } }
+/// `base` mixed toward `toward` as far as `text` stays readable on it (at most `percent`).
+fn tint_keeping_text(base: Color32, toward: Color32, percent: u16, text: Color32) -> Color32 {
+    (0..=percent).rev().step_by(2).map(|step| mix(base, toward, step)).find(|fill| contrast(text, *fill) >= 4.5).unwrap_or(base)
+}
+
 /// egui visuals for a shared theme.
 fn theme_visuals(theme: &Theme) -> egui::Visuals {
     let mut visuals = if theme.is_dark() { egui::Visuals::dark() } else { egui::Visuals::light() };
-    let (text, border) = (solid(theme.text, theme.surface), solid(theme.border, theme.surface));
-    let (primary, on_primary, raised) = (color32(theme.primary), color32(theme.on_primary), color32(theme.surface_light));
+    let (panel, raised) = (color32(theme.background), color32(theme.surface_light));
+    let lowest = [panel, color32(theme.surface), raised].into_iter().min_by(|a, b| contrast(solid(theme.text, theme.surface), *a).total_cmp(&contrast(solid(theme.text, theme.surface), *b))).unwrap_or(panel);
+    let (text, border) = (readable(solid(theme.text, theme.surface), lowest, 4.5), solid(theme.border, theme.surface));
+    let primary = color32(theme.primary);
+    let on_primary = readable(solid(theme.on_primary, theme.primary), primary, 4.5);
     let stroke = |color: Color32| egui::Stroke::new(1.0_f32, color);
     visuals.panel_fill = color32(theme.background);
     visuals.window_fill = color32(theme.surface);
@@ -390,18 +403,20 @@ fn theme_visuals(theme: &Theme) -> egui::Visuals {
     visuals.faint_bg_color = color32(theme.surface);
     visuals.code_bg_color = raised;
     visuals.window_stroke = stroke(border);
-    visuals.hyperlink_color = primary;
-    visuals.warn_fg_color = color32(theme.warning);
-    visuals.error_fg_color = color32(theme.danger);
+    visuals.hyperlink_color = readable(primary, panel, 3.0);
+    visuals.warn_fg_color = readable(solid(theme.warning, theme.background), panel, 3.0);
+    visuals.error_fg_color = readable(solid(theme.danger, theme.background), panel, 3.0);
     visuals.selection.bg_fill = primary;
     visuals.selection.stroke = stroke(on_primary);
     let widgets = &mut visuals.widgets;
     for (state, fill, outline, foreground) in [
         (&mut widgets.noninteractive, color32(theme.surface), border, text),
         (&mut widgets.inactive, raised, border, text),
-        (&mut widgets.hovered, mix(raised, primary, 22), primary, text),
-        (&mut widgets.active, primary, primary, on_primary),
-        (&mut widgets.open, mix(raised, primary, 12), border, text),
+        (&mut widgets.hovered, tint_keeping_text(raised, primary, 22, text), primary, text),
+        // egui draws strong text (headings, values) in the pressed-button color, so a pressed button keeps the normal text color
+        // on a primary tint it can be read on; with on_primary here, strong text came out black on dark themes
+        (&mut widgets.active, tint_keeping_text(raised, primary, 45, text), primary, text),
+        (&mut widgets.open, tint_keeping_text(raised, primary, 12, text), border, text),
     ] {
         state.bg_fill = fill; state.weak_bg_fill = fill; state.bg_stroke = stroke(outline); state.fg_stroke = stroke(foreground);
     }
@@ -518,7 +533,7 @@ impl GuiApp {
             ui.add(egui::TextEdit::singleline(&mut self.add_into).hint_text("top level, or e.g. Meshes/Rocks").desired_width(220.0));
         });
         ui.small(format!("Library: {}", self.mods_dir().display()));
-        ui.small("Drag the ≡ handle to reorder. The top loads first (lowest priority); the bottom loads last and wins conflicts.");
+        ui.small("Drag the ☰ handle to reorder. The top loads first (lowest priority); the bottom loads last and wins conflicts.");
         ui.separator();
         let index_list_chars = self.state.prefix.as_deref().and_then(|prefix| fs::read_to_string(custom_ini_path(prefix)).ok()).map(|contents| index_file_list_line_chars(&contents)).unwrap_or(0);
         ui.label(format!("Fallout76Custom.ini • sResourceIndexFileList line: {index_list_chars} characters (including key)"));
@@ -533,7 +548,7 @@ impl GuiApp {
             let grid = egui::Grid::new("mods_grid").striped(true).show(ui, |ui| {
                 ui.strong(""); ui.strong("On"); ui.strong("Load order"); ui.strong("Mod / original archive"); ui.strong("Size"); ui.strong("Group"); ui.strong("INI list"); ui.strong("Data alias"); ui.strong("Source"); ui.strong("Add files"); ui.strong("Game files"); ui.strong("Remove"); ui.end_row();
                 for index in 0..self.state.mods.len() {
-                    let handle = ui.add(egui::Label::new(RichText::new("≡").monospace().strong()).selectable(false).sense(egui::Sense::drag()))
+                    let handle = ui.add(egui::Label::new(RichText::new("☰").strong()).selectable(false).sense(egui::Sense::drag()))
                         .on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag to change the load order");
                     handles.push(handle.rect.center());
                     if handle.drag_started() { self.drag_mod = Some(index); }
@@ -939,7 +954,7 @@ impl GuiApp {
         });
         ui.separator();
         if self.activity.is_empty() { ui.label("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here."); }
-        let error = color32(self.active_theme().danger);
+        let error = ui.visuals().error_fg_color;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("activity-grid").striped(true).show(ui, |ui| {
                 for entry in &self.activity {
@@ -1189,7 +1204,7 @@ impl GuiApp {
         egui::Frame::none().fill(Color32::BLACK).inner_margin(18.0).rounding(6.0).show(ui, |ui| {
             ui.colored_label(swatch, RichText::new(format!("{}  *  76  *  2102", target.name().to_uppercase())).monospace().strong().size(18.0));
             ui.colored_label(swatch, RichText::new("STATUS  SPECIAL  PERKS  INV  DATA  MAP  RADIO").monospace());
-            ui.colored_label(swatch, RichText::new("HP ████████░░   AP ██████░░░░   LEVEL 76").monospace());
+            ui.colored_label(swatch, RichText::new("HP ■■■■■■■■▫▫   AP ■■■■■■▫▫▫▫   LEVEL 76").monospace());
             ui.colored_label(swatch, RichText::new(format!("{}   RGB({}, {}, {})", color.to_hex(), color.r, color.g, color.b)).monospace().small());
         });
         ui.add_space(8.0);
@@ -1333,12 +1348,24 @@ fn install_fonts(ctx: &egui::Context, language: i18n::Language) {
     ctx.set_fonts(fonts);
 }
 
+/// Text sizes about a fifth larger than egui's defaults, which are small on today's screens.
+fn text_sizes(style: &mut egui::Style) {
+    use egui::{FontFamily::{Monospace, Proportional}, FontId, TextStyle};
+    style.text_styles = [(TextStyle::Small, FontId::new(12.0, Proportional)), (TextStyle::Body, FontId::new(15.5, Proportional)), (TextStyle::Button, FontId::new(15.5, Proportional)),
+        (TextStyle::Monospace, FontId::new(14.5, Monospace)), (TextStyle::Heading, FontId::new(23.0, Proportional))].into();
+}
+
+/// The app icon (share/icons), built into the binary for the window.
+fn window_icon() -> egui::IconData { eframe::icon_data::from_png_bytes(include_bytes!("../../share/icons/f76manager-gui-256.png")).unwrap_or_default() }
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = directories::ProjectDirs::from("org", "F76Manager", "F76Manager").context("user data directory unavailable")?;
     fs::create_dir_all(data_dir.data_dir())?;
     let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
     state_lock.try_lock_exclusive().context("F76 Manager is already open; close the other GUI/TUI instance before starting this one")?;
-    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]).with_drag_and_drop(true), ..Default::default() };
+    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]).with_drag_and_drop(true)
+        // the app id matches the .desktop file so Wayland compositors show its icon; X11 takes the icon from the window itself
+        .with_app_id("f76manager-gui").with_icon(window_icon()), ..Default::default() };
     eframe::run_native("F76 Manager", options, Box::new(move |_cc| { let app = GuiApp::new(state_lock); i18n::apply(&app.state); Ok(Box::new(app)) }))?;
     Ok(())
 }
@@ -1780,9 +1807,40 @@ mod gui_feature_tests {
             assert_eq!(visuals.dark_mode, theme.is_dark(), "{}", theme.name);
             assert_eq!(visuals.panel_fill, color32(theme.background));
             assert_eq!(visuals.selection.bg_fill, color32(theme.primary));
-            assert_eq!(visuals.widgets.active.fg_stroke.color, color32(theme.on_primary), "pressed buttons use the on-primary text color");
+            let panels = [visuals.panel_fill, visuals.window_fill, visuals.extreme_bg_color, visuals.faint_bg_color];
+            for (what, front, minimum) in [("text", visuals.text_color(), 4.5), ("strong text", visuals.strong_text_color(), 4.5), ("weak text", visuals.weak_text_color(), 3.0),
+                ("warnings", visuals.warn_fg_color, 3.0), ("errors", visuals.error_fg_color, 3.0), ("links", visuals.hyperlink_color, 3.0)] {
+                for back in panels { let back = if back.a() == 255 { back } else { visuals.panel_fill }; let front = Color32::from_rgb(front.r(), front.g(), front.b()).lerp_to_gamma(back, 1.0 - f32::from(front.a()) / 255.0);
+                    assert!(contrast(front, back) >= minimum, "{}: {what} {front:?} on {back:?} is {:.1}:1", theme.name, contrast(front, back)); }
+            }
+            let widgets = &visuals.widgets;
+            for (what, state) in [("idle", &widgets.inactive), ("hovered", &widgets.hovered), ("pressed", &widgets.active), ("open", &widgets.open), ("static", &widgets.noninteractive)] {
+                assert!(contrast(state.fg_stroke.color, state.bg_fill) >= 4.5, "{}: {what} widget text is {:.1}:1", theme.name, contrast(state.fg_stroke.color, state.bg_fill));
+            }
+            assert!(contrast(visuals.selection.stroke.color, visuals.selection.bg_fill) >= 4.5, "{}: selected text", theme.name);
+            for level in health::Level::ALL { assert!(contrast(health_color(&theme, level), visuals.panel_fill) >= 3.0, "{}: {level:?} findings", theme.name); }
         }
+        // a theme made unreadable on purpose still gets readable text
+        let mut broken = theme::builtin_themes()[0].clone();
+        for role in [theme::Role::Text, theme::Role::Warning, theme::Role::Danger, theme::Role::OnPrimary, theme::Role::BackgroundDark, theme::Role::Surface, theme::Role::SurfaceLight] { broken.set_color(role, theme::Color::rgb(5, 5, 5)); }
+        let visuals = theme_visuals(&broken);
+        assert!(contrast(visuals.text_color(), visuals.panel_fill) >= 4.5 && contrast(visuals.strong_text_color(), visuals.panel_fill) >= 4.5 && contrast(visuals.warn_fg_color, visuals.panel_fill) >= 3.0);
         assert!(theme::find_or_default(&theme::builtin_themes(), "red-black").is_dark());
+    }
+
+    #[test]
+    fn every_symbol_the_interface_shows_exists_in_its_fonts() {
+        // a character missing from the fonts is drawn as an empty box, as the old move-up and move-down arrows were
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, i18n::Language::English);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let source = include_str!("f76manager-gui.rs");
+        let tests_start = source.find("#[cfg(test)]").unwrap_or(source.len());
+        let mut missing: Vec<char> = source[..tests_start].chars().filter(|c| !c.is_ascii()).collect();
+        missing.sort(); missing.dedup();
+        missing.retain(|c| ![egui::FontId::proportional(15.0), egui::FontId::monospace(15.0)].iter().all(|font| ctx.fonts(|fonts| fonts.has_glyph(font, *c))));
+        assert!(missing.is_empty(), "no glyph for {missing:?}");
+        for action in OrderAction::ALL { assert!(ctx.fonts(|fonts| fonts.has_glyphs(&egui::FontId::proportional(15.0), row_button_text(action))), "{action:?}"); }
     }
 
     #[test]

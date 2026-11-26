@@ -3,6 +3,34 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.26.0 (2026-11-26)
+
+### Added
+
+- An app icon: a vault-door cog with "76" (`share/icons`, SVG and PNG
+  sizes). The window carries it, the desktop entry names it, and
+  `make install` puts it in the hicolor icon theme. The window's app id now
+  matches the desktop entry, so Wayland desktops show the icon instead of a
+  generic one.
+
+### Changed
+
+- Larger text in the GUI, about a fifth bigger than before.
+
+### Fixed
+
+- Black text on a black background in the GUI. Bold text (Dashboard
+  headings and values, among others) used a theme's text-on-primary color,
+  which is black in themes with a bright primary color. Pressed buttons and
+  bold text now use the theme's text color, and every text color the GUI
+  draws (text, bold, faint, warnings, errors, links, health findings,
+  selected items) falls back to black or white when a theme, built in or
+  your own, would make it hard to read. A test checks every built-in theme.
+- The move up and move down buttons on each mod row, the drag handle and
+  the Pip-Boy preview bars showed empty boxes: their symbols are not in the
+  GUI's fonts. They use symbols the fonts have, and a test checks every
+  symbol the GUI shows.
+
 ## 0.25.0 (2026-11-26)
 
 ### Added
