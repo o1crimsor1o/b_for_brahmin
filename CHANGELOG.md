@@ -3,6 +3,16 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.7.1 (2026-11-26)
+
+### Added
+
+- A `.gitignore`. The project had none, so `git add -A` would have tried to
+  commit the whole `target/` build folder, which is several gigabytes. It now
+  ignores `target/`, editor and operating system files, and patch leftovers.
+  `Cargo.lock` is kept in the repository on purpose, since this is an
+  application and not a library.
+
 ## 0.7.0 (2026-11-25)
 
 ### Added
