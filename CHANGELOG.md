@@ -3,6 +3,21 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.14.0 (2026-11-25)
+
+### Added
+
+- Export and import of the mod list. `X` and `O` on the TUI Mods page, and
+  Export mod list… and Import mod list… in the GUI, save and apply a JSON
+  file with every mod's name, kind (loose or BA2), size, enabled state, load
+  order, group and INI list, plus the group names. It holds no mod files, so
+  it is small enough to share. Importing matches mods by name (ignoring
+  case): the ones in your library get the list's order and settings, the
+  ones the list does not name are disabled and placed after them, and the
+  status bar names the ones you still need to get. Files that are not mod
+  lists, or come from a newer version, are refused. A failed save leaves the
+  library as it was.
+
 ## 0.13.0 (2026-11-25)
 
 ### Added

@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{ba2, deploy::{self, BackupEntry, BackupKind}, health, launch, library, stats};
+use f76manager_tui::{ba2, deploy::{self, BackupEntry, BackupKind}, health, launch, library, modlist, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -96,6 +96,13 @@ impl GuiApp {
     }
     fn import_folder(&mut self, source: &Path) -> anyhow::Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> anyhow::Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); self.page = Feature::Mods; Ok(()) }
+    fn export_list(&mut self, path: &Path) { self.notice = modlist::export_to(&self.state, path).unwrap_or_else(|error| format!("Export failed: {error:#}")); }
+    fn import_list(&mut self, path: &Path) {
+        match modlist::import_from(&mut self.state, &self.state_file, path) {
+            Ok(applied) => { self.notice = applied.summary(); self.refresh_health(health::Scan::Cheap); }
+            Err(error) => self.notice = format!("Import failed: {error:#}"),
+        }
+    }
     /// Import what was dropped onto the window (folders, BA2s, ZIP/7z/RAR), and show a hint while files are dragged over it.
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let (hovering, dropped): (usize, Vec<PathBuf>) = ctx.input(|input| (input.raw.hovered_files.len(), input.raw.dropped_files.iter().filter_map(|file| file.path.clone()).collect()));
@@ -412,6 +419,12 @@ impl GuiApp {
             if ui.button("Import mod folder…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { if let Err(error) = self.import_folder(&path) { self.notice = format!("Import failed: {error:#}"); } } }
             if ui.button(if self.state.deployment_pending { "Apply queued changes / deploy" } else { "Deploy enabled mods" }).clicked() { if let Err(error) = self.deploy() { self.notice = format!("Deploy failed: {error:#}"); } }
             if ui.button("Undeploy tracked files").clicked() { if let Err(error) = self.undeploy() { self.notice = format!("Undeploy failed: {error:#}"); } }
+            if ui.button("Export mod list…").on_hover_text("Save the names, order, enabled state and groups of your mods to a JSON file").clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Mod list", &["json"]).set_file_name("f76-modlist.json").save_file() { self.export_list(&path); }
+            }
+            if ui.button("Import mod list…").on_hover_text("Apply a saved mod list: enabled mods, load order and groups. Mods it does not list are disabled").clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Mod list", &["json"]).pick_file() { self.import_list(&path); }
+            }
             for action in OrderAction::ALL {
                 if let Placement::Toolbar = order_placement(action) { if ui.button(action.label()).on_hover_text(action.hint()).clicked() { request = Some(Request::Action(action, 0)); } }
             }
@@ -1138,6 +1151,20 @@ mod gui_feature_tests {
         assert!(sandbox.0.join("state/f76manager-mods/Rocks/rock.nif").is_file());
         let _ = ctx.run(egui::RawInput { hovered_files: vec![egui::HoveredFile::default()], ..Default::default() }, |ctx| app.handle_dropped_files(ctx));
         assert_eq!(app.state.mods.len(), 1, "hovering imports nothing");
+    }
+
+    #[test]
+    fn the_mod_list_exports_and_imports_through_the_notice() {
+        let sandbox = Sandbox::new("modlist");
+        let mut app = sandbox.app(&["A", "B"]);
+        let path = sandbox.0.join("list.json");
+        app.export_list(&path);
+        assert!(app.notice.starts_with("Exported 2 mod(s)"), "{}", app.notice);
+        app.state.mods.reverse();
+        app.import_list(&path);
+        assert_eq!(order(&app), "A B");
+        app.import_list(&sandbox.0.join("missing.json"));
+        assert!(app.notice.starts_with("Import failed"), "{}", app.notice);
     }
 
     #[test]

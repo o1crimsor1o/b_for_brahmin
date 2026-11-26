@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch, library, stats};
+use f76manager_tui::{ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch, library, modlist, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -33,7 +33,7 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
         warn: paint(theme.warning, theme.surface), ok: paint(theme.success, theme.surface), error: paint(theme.danger, theme.surface),
     }
 }
-#[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, AddFiles, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+#[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
 struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
@@ -99,6 +99,13 @@ impl App {
     }
     fn import_folder(&mut self, source: &Path) -> Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
+    fn export_list(&mut self, path: &Path) -> Result<()> { self.notice = modlist::export_to(&self.state, path)?; Ok(()) }
+    fn import_list(&mut self, path: &Path) -> Result<()> {
+        let applied = modlist::import_from(&mut self.state, &self.state_file, path)?;
+        self.notice = applied.summary();
+        self.refresh_health_quietly();
+        Ok(())
+    }
     /// `path` or `path|folder inside the mod`: add a file or a folder's files to the selected mod.
     fn add_files_from_input(&mut self, input: &str) -> Result<()> {
         let (path, into) = input.split_once('|').unwrap_or((input, ""));
@@ -666,6 +673,8 @@ fn run(app: &mut App) -> Result<()> {
                                 InputMode::ImportArchive => app.import_archive(Path::new(&value)),
                                 InputMode::ImportBa2 => app.import_ba2(Path::new(&value)),
                                 InputMode::AddFiles => app.add_files_from_input(&value),
+                                InputMode::ExportList => app.export_list(Path::new(value.trim())),
+                                InputMode::ImportList => app.import_list(Path::new(value.trim())),
                                 InputMode::EditIni => app.edit_ini(&value),
                                 InputMode::SetModGroup => app.set_selected_mod_group(&value),
                                 InputMode::CreateGroup => app.create_group(&value),
@@ -700,7 +709,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -756,6 +765,8 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('v') if app.page == Feature::Mods => { if let Err(e) = app.open_selected_ba2() { app.notice = format!("Could not open BA2: {e:#}"); } },
                     KeyCode::Char('p') if app.page == Feature::Mods => { if let Err(e) = app.pack_selected_mod() { app.notice = format!("BA2 build failed: {e:#}"); } },
                     KeyCode::Char('L') if app.page == Feature::Mods && !app.state.mods.is_empty() => { if let Err(e) = app.toggle_selected_archive_list() { app.notice = format!("Could not switch archive list: {e:#}"); } },
+                    KeyCode::Char('X') if app.page == Feature::Mods => { app.input_mode = InputMode::ExportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Where to save the mod list (JSON), then Enter (Esc cancels)".into(); },
+                    KeyCode::Char('O') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportList; app.input = Some(default_list_path().display().to_string()); app.notice = "Mod list to apply: sets enabled mods, load order and groups, and disables mods it does not list. Enter applies, Esc cancels".into(); },
                     KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = "Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels".into(); },
                     KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = "Enter group name (blank removes group), then Enter".into(); },
                     KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = format!("Deployment mode: {} (applies next time you deploy)", if app.state.virtual_mode { "virtual symlinks" } else { "copy files" }); },
@@ -830,7 +841,7 @@ fn draw(f: &mut Frame, app: &App) {
             let pending = if app.state.deployment_pending { " • APPLY PENDING (d)" } else { "" };
             let order = order_help();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars"))
-                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • X/O export/import list • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::Profiles => {
@@ -888,7 +899,7 @@ fn draw(f: &mut Frame, app: &App) {
         Feature::Pipboy => draw_pipboy(f, app, theme, chunks[1]),
         Feature::Themes => draw_themes(f, app, theme, chunks[1]),
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::ExportList => format!(" Export mod list to: {s}_ "), InputMode::ImportList => format!(" Import mod list from: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
     f.render_widget(Paragraph::new(footer).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme)), chunks[2]);
 }
 /// Color for a health finding. No wildcard arm: a new [`health::Level`] must be given a color here.
@@ -902,6 +913,8 @@ fn nav_label(feature: Feature) -> &'static str {
     }
 }
 /// The key that opens each page. Digits keep their old meaning; `t` is Themes. No wildcard arm, so a new feature cannot be forgotten.
+/// Where the export and import prompts start: `f76-modlist.json` in the home folder.
+fn default_list_path() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("f76-modlist.json") }
 fn key_for_feature(feature: Feature) -> char {
     match feature {
         Feature::Dashboard => '1', Feature::Mods => '2', Feature::Profiles => '3', Feature::IniEditor => '4', Feature::Archives => '5', Feature::Conflicts => '6', Feature::Backups => '7',
@@ -1591,6 +1604,22 @@ mod tui_feature_tests {
         app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
         app.watch_ini();
         assert!(app.notice.starts_with("The INI files changed outside the manager; tweaks were read again"), "{}", app.notice);
+    }
+
+    #[test]
+    fn the_mod_list_exports_and_imports_through_the_notice() {
+        let dir = Scratch::new("tui-modlist");
+        let mut app = app_with_game(&dir);
+        add_folder_mod(&mut app, &dir, "Rocks", &[("a.txt", "a")]);
+        add_folder_mod(&mut app, &dir, "Trees", &[("b.txt", "b")]);
+        let path = dir.path().join("list.json");
+        app.export_list(&path).unwrap();
+        assert!(app.notice.starts_with("Exported 2 mod(s)"), "{}", app.notice);
+        app.state.mods.reverse();
+        app.state.mods[0].enabled = false;
+        app.import_list(&path).unwrap();
+        assert_eq!(app.state.mods.iter().map(|entry| (entry.name.as_str(), entry.enabled)).collect::<Vec<_>>(), [("Rocks", true), ("Trees", true)]);
+        assert!(app.notice.starts_with("Applied the mod list to 2 mod(s)"), "{}", app.notice);
     }
 
     #[test]
