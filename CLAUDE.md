@@ -1,0 +1,54 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A Rust Linux port of ModdedWolf/F76Manager, a Fallout 76 mod manager for Steam Proton. One crate (`f76manager-tui`) builds a library plus two binaries: the ratatui TUI (`src/main.rs`, bin `f76manager-tui`) and the eframe/egui desktop GUI (`src/bin/f76manager-gui.rs`). `docs/UPSTREAM.md` lists what the original app does that the port doesn't do yet.
+
+## Commands
+
+```sh
+make                     # cargo build --release --bins (both binaries)
+make test                # cargo test --all-targets (lib + TUI + GUI tests)
+cargo test <name>        # run tests whose name contains <name>
+cargo test --lib conflicts::        # tests in one library module
+cargo test --bin f76manager-tui <name>   # TUI-only tests (also --bin f76manager-gui)
+cargo run --release --bin f76manager-tui -- --game-dir <dir> --prefix <pfx>
+cargo run --release --bin f76manager-gui
+make install PREFIX="$HOME/.local"   # also installs man pages + .desktop entry
+```
+
+The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_DIR`, `F76_GAME_DIR`, `WINEPREFIX`, `PROTON_PREFIX`, `FALLOUT76_PREFIX`).
+
+## Architecture
+
+**The library holds all the logic; the two frontends only draw it.** Every module in `src/` except `main.rs` and `bin/` is shared, and each one has a `//!` header saying what it owns. If behavior would differ between TUI and GUI, it belongs in the library. Key modules:
+
+- `lib.rs`: the `State` model (persisted as `state.json`), `ModEntry`, INI read/write helpers (`ini_value`, `set_ini_value`, …), `atomic_write`, BA2 alias naming, and `test_util::TempDir`.
+- `deploy.rs`: deploy/undeploy into the game `Data` dir (copy or managed symlink), backups and restore. It works only on a `State` and a state-file path, so it can be tested against temp dirs.
+- `features.rs`: the parity mechanism (see below).
+- `health.rs`, `conflicts.rs`, `modorder.rs`, `profiles.rs`, `tweaks.rs`, `pipboy.rs`, `theme.rs`: each page's logic. Frontends drive session objects (`TweakSession`, `PipboySession`, `ConflictBrowser`) instead of keeping their own logic.
+- `ini_docs.rs`: the Custom.ini/Prefs.ini pair held in memory. Custom.ini overrides Prefs.ini in game, so most tweaks and Pip-Boy colors write to both.
+- `shared_config.rs`: Steam/Lutris/Heroic/Bottles/Wine discovery and `Fallout76Custom.ini` archive-list management.
+- `archive.rs` / `ba2.rs`: ZIP import through the `zip` crate, 7z/RAR through an external `7zz`/`7z`/`7za`, and BA2 (GNRL/DX10) listing, extraction and building, with path validation and size caps.
+
+**Keeping TUI and GUI in step (`src/features.rs`):** both frontends `match` on `Feature` with no wildcard arm, so adding a variant won't compile until both handle it. A feature left out of one frontend on purpose must go in `EXCEPTIONS` with a reason, and medium-only capabilities (GUI color picker, drag and drop, TUI truecolor preview) go in `MEDIUM_SPECIFIC`. Tests enforce both lists. Never add a `_ =>` arm on `Feature`.
+
+**Load order = list order.** Mods deploy first to last, so the bottom of the list wins conflicts. All reordering goes through `modorder.rs`. Reordering only queues a deploy, which the user applies explicitly.
+
+**BA2 deployment:** enabled archives are symlinked as short sequential aliases (`f76i1.ba2`… for `sResourceIndexFileList`, `f76a1.ba2`… for `sResourceArchive2List`) in enabled load order. Deploy rewrites both INI lists. Source filenames are kept in the library and the UI.
+
+**Safety rules that code must keep:**
+- Deploy refuses to overwrite unmanaged files or files changed outside the manager (it tracks hashes in `DeployedFile`).
+- INI files are backed up before every write, and only keys that changed are written.
+- Removed mods go to the `f76-manager-trash` folder, not deleted.
+- A non-UTF-8 INI is never overwritten.
+- TUI and GUI share one state file and take an exclusive `fs2` lock, so only one can run at a time.
+
+## Conventions
+
+- Code style is dense: long lines and many one-line `fn`/`match` bodies. Follow the style of the file you're editing.
+- Tests are inline `#[cfg(test)]` modules. Filesystem tests use `test_util::TempDir` (in `lib.rs`; it cleans up on drop) or the similar sandbox helpers in the binaries, never real game paths.
+- On a release, bump the version in `Cargo.toml` and in both man pages (`man/*.1`) together with a new `CHANGELOG.md` entry (newest first).
+- User-facing behavior changes usually need matching updates to `README.md` and the man pages.
