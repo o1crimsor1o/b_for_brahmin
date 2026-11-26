@@ -3,6 +3,38 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.9.1 (2026-11-25)
+
+### Fixed
+
+- Extracting a BA2 in the TUI dropped the archive's top folder when every
+  file sat under one folder (for example a texture archive whose paths all
+  start with `textures/`). The extracted mod then deployed its files to the
+  wrong place in `Data`. Extraction now keeps every path exactly as stored,
+  as the GUI already did.
+- Importing a folder in the TUI copied straight into the library, so a failed
+  copy left a half-copied mod behind, and symlinks inside the folder were
+  silently skipped. It now copies into a hidden staging folder first and
+  refuses symlinks, as the GUI did.
+- New mods in the GUI were placed after the number of mods instead of after
+  the highest load order, which could give two mods the same position.
+- Moving a mod to the Trash in the GUI now makes the same checks as the TUI
+  (no deployed files may still belong to it) and re-numbers deployed BA2
+  aliases afterwards. The TUI now closes the gap in the load order, as the
+  GUI did.
+- A mod imported, extracted or packed in either interface now marks the
+  deployment as queued, so the Deploy button and the health check show that
+  a deploy is needed.
+
+### Changed
+
+- Importing a folder, a ZIP/7z/RAR or a BA2, extracting a BA2, packing a mod
+  into BA2s and moving a mod to the Trash now live once, in the shared
+  library (`library.rs`). Both interfaces call it, so they can no longer
+  drift apart. A failed save takes the new mod back out again.
+- Packed BA2s are named after the mod's name in both interfaces and join the
+  source mod's group.
+
 ## 0.9.0 (2026-11-25)
 
 ### Added

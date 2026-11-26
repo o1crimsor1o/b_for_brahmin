@@ -30,6 +30,7 @@ The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_D
 - `features.rs`: the parity mechanism (see below).
 - `health.rs`, `conflicts.rs`, `modorder.rs`, `profiles.rs`, `tweaks.rs`, `pipboy.rs`, `theme.rs`: each page's logic. Frontends drive session objects (`TweakSession`, `PipboySession`, `ConflictBrowser`) instead of keeping their own logic.
 - `ini_docs.rs`: the Custom.ini/Prefs.ini pair held in memory. Custom.ini overrides Prefs.ini in game, so most tweaks and Pip-Boy colors write to both.
+- `library.rs`: the mod library: import folder/archive/BA2, extract a BA2, pack a mod into BA2s, move a mod to Trash. All stage in a hidden folder, then save, and roll back on failure. Frontends call these and only set the notice/selection.
 - `launch.rs`: deploy-if-needed then start the game through Steam; Live vs PTS comes from the `appmanifest_*.acf` whose `installdir` is the game folder. The program runner is injected so tests never start Steam.
 - `shared_config.rs`: Steam/Lutris/Heroic/Bottles/Wine discovery and `Fallout76Custom.ini` archive-list management.
 - `archive.rs` / `ba2.rs`: ZIP import through the `zip` crate, 7z/RAR through an external `7zz`/`7z`/`7za`, and BA2 (GNRL/DX10) listing, extraction and building, with path validation and size caps.

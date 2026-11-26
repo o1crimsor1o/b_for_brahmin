@@ -3,8 +3,8 @@ use clap::Parser;
 use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen}};
 use directories::ProjectDirs;
 use fs2::FileExt;
-use f76manager_tui::{atomic_write, backup_ini, fold_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{archive::{self}, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch};
+use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
+use f76manager_tui::{ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch, library};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -95,23 +95,14 @@ impl App {
     fn save(&self) -> Result<()> {
         atomic_write(&self.state_file, &serde_json::to_vec_pretty(&self.state)?)
     }
-    fn mods_dir(&self) -> PathBuf {
-        self.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods")
-    }
-    fn import_folder(&mut self, source: &Path) -> Result<()> {
-        let source = source.canonicalize().context("source folder not found")?;
-        anyhow::ensure!(source.is_dir(), "source must be a folder");
-        let name = source.file_name().context("folder has no name")?.to_string_lossy().to_string();
-        let target = self.mods_dir().join(&name);
-        anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
-        copy_tree(&source, &target)?;
-        self.register_import(name, target)
-    }
-    fn register_import(&mut self, name: String, target: PathBuf) -> Result<()> {
-        let load_order = self.state.mods.iter().map(|m| m.load_order).max().unwrap_or(0) + 1;
-        self.state.mods.push(ModEntry { name: name.clone(), source: target, enabled: true, load_order, group: None, deploy_name: None, archive_list: ArchiveList::Index });
-        self.notice = format!("Imported {name}. Press d on the Mods page to deploy enabled mods.");
-        self.save()
+    fn import_folder(&mut self, source: &Path) -> Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
+    fn import_archive(&mut self, path: &Path) -> Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
+    fn import_ba2(&mut self, path: &Path) -> Result<()> { let added = library::import_ba2(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
+    /// After the library added mods: select the first new one and say what happened.
+    fn after_add(&mut self, added: library::Added) {
+        if let Some(first) = added.names.first() { if let Some(index) = self.state.mods.iter().position(|entry| &entry.name == first) { self.selected = index; } }
+        self.notice = added.message;
+        self.refresh_health_quietly();
     }
     fn refresh_conflicts(&mut self) -> Result<()> {
         self.conflicts.load(deploy::analyze_conflicts(&self.state.mods)?);
@@ -142,20 +133,6 @@ impl App {
         self.health = health::check(&self.state, &self.state_file, scan);
         self.health_selected = self.health_selected.min(self.health.len().saturating_sub(1));
     }
-    fn import_ba2(&mut self, source: &Path) -> Result<()> {
-        let source = source.canonicalize().context("BA2 file not found")?;
-        anyhow::ensure!(source.is_file() && source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "select a .ba2 file");
-        let (kind, entries) = ba2::list(&source)?;
-        let name = source.file_name().context("BA2 file has no name")?.to_string_lossy().to_string();
-        let mods_dir = self.mods_dir();
-        fs::create_dir_all(&mods_dir)?;
-        let target = mods_dir.join(&name);
-        anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
-        fs::copy(&source, &target)?;
-        self.register_import(name.clone(), target)?;
-        self.notice = format!("Imported {kind} BA2 {name} ({} entries)", entries.len());
-        Ok(())
-    }
     fn open_selected_ba2(&mut self) -> Result<()> {
         let entry = self.state.mods.get(self.selected).context("no mod is selected")?;
         anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "select an imported BA2 file first");
@@ -171,77 +148,12 @@ impl App {
     }
     fn extract_open_ba2(&mut self) -> Result<()> {
         let archive = self.ba2_path.clone().context("open a BA2 archive first")?;
-        let base = archive.file_stem().context("BA2 filename missing")?.to_string_lossy();
-        let name = format!("{base} - Extracted");
-        let mods_dir = self.mods_dir();
-        fs::create_dir_all(&mods_dir)?;
-        let target = mods_dir.join(&name);
-        anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let temp = mods_dir.join(format!(".ba2-extract-{nonce}"));
-        fs::create_dir(&temp)?;
-        let result = ba2::extract(&archive, &temp);
-        let (kind, count) = match result { Ok(value) => value, Err(error) => { let _ = fs::remove_dir_all(&temp); return Err(error); } };
-        let roots = fs::read_dir(&temp)?.collect::<std::result::Result<Vec<_>, _>>()?;
-        if roots.len() == 1 && roots[0].file_type()?.is_dir() {
-            fs::rename(roots[0].path(), &target)?;
-            fs::remove_dir_all(&temp)?;
-        } else { fs::rename(&temp, &target)?; }
-        self.register_import(name, target)?;
-        self.selected = self.state.mods.len().saturating_sub(1);
-        self.notice = format!("Extracted {count} {kind} entries from {}", archive.display());
+        let added = library::extract_ba2(&mut self.state, &self.state_file, &archive)?;
+        self.after_add(added);
         self.page = Feature::Mods;
         Ok(())
     }
-    fn pack_selected_mod(&mut self) -> Result<()> {
-        let mod_entry = self.state.mods.get(self.selected).context("no mod is selected")?;
-        anyhow::ensure!(mod_entry.source.is_dir(), "select a loose-file mod folder to build a BA2");
-        let source = mod_entry.source.clone();
-        let name = source.file_name().context("mod folder has no name")?.to_string_lossy().to_string();
-        let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
-        let (has_general, has_textures) = ba2::source_kinds(&root)?;
-        let mods_dir = self.mods_dir();
-        let general_name = if has_general && has_textures { format!("{name} - Main.ba2") } else { format!("{name}.ba2") };
-        let texture_name = format!("{name} - Textures.ba2");
-        let general_target = has_general.then(|| mods_dir.join(&general_name));
-        let texture_target = has_textures.then(|| mods_dir.join(&texture_name));
-        if let Some(path) = &general_target { anyhow::ensure!(!path.exists(), "{} already exists", path.display()); }
-        if let Some(path) = &texture_target { anyhow::ensure!(!path.exists(), "{} already exists", path.display()); }
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let temp = mods_dir.join(format!(".ba2-build-{nonce}"));
-        fs::create_dir(&temp)?;
-        let general_temp = has_general.then(|| temp.join(&general_name));
-        let texture_temp = has_textures.then(|| temp.join(&texture_name));
-        let result = ba2::pack(&root, general_temp.as_deref(), texture_temp.as_deref());
-        let (general_count, texture_count) = match result { Ok(value) => value, Err(error) => { let _ = fs::remove_dir_all(&temp); return Err(error); } };
-        let mut added = Vec::new();
-        let moved = (|| -> Result<()> {
-            if let (Some(from), Some(to)) = (&general_temp, &general_target) { fs::rename(from, to)?; added.push((general_name, to.clone())); }
-            if let (Some(from), Some(to)) = (&texture_temp, &texture_target) { fs::rename(from, to)?; added.push((texture_name, to.clone())); }
-            fs::remove_dir_all(&temp)?;
-            Ok(())
-        })();
-        if let Err(error) = moved {
-            for (_, path) in &added { let _ = fs::remove_file(path); }
-            let _ = fs::remove_dir_all(&temp);
-            return Err(error);
-        }
-        let previous_len = self.state.mods.len();
-        for (index, (mod_name, path)) in added.iter().enumerate() {
-            self.state.mods.push(ModEntry { name: mod_name.clone(), source: path.clone(), enabled: true, load_order: previous_len + index + 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
-        }
-        if let Err(error) = self.save() {
-            self.state.mods.truncate(previous_len);
-            for (_, path) in &added { let _ = fs::remove_file(path); }
-            return Err(error);
-        }
-        self.notice = format!("Built BA2 archive(s): {general_count} general file(s), {texture_count} texture(s)");
-        Ok(())
-    }
-    fn import_archive(&mut self, archive_path: &Path) -> Result<()> {
-        let imported = archive::import_archive(archive_path, &self.mods_dir())?;
-        self.register_import(imported.name, imported.target)
-    }
+    fn pack_selected_mod(&mut self) -> Result<()> { let added = library::pack_mod(&mut self.state, &self.state_file, self.selected)?; self.after_add(added); Ok(()) }
     fn open_ini(&mut self, filename: &str) -> Result<()> {
         let dir = ini_dir(self).context("Proton Documents folder was not found; configure --prefix")?;
         let path = dir.join(filename);
@@ -603,37 +515,10 @@ impl App {
         Ok(())
     }
     fn remove_mod(&mut self, index: usize) -> Result<()> {
-        anyhow::ensure!(index < self.state.mods.len(), "no mod is selected");
-        let entry = self.state.mods[index].clone();
-        anyhow::ensure!(!entry.enabled, "disable this mod before removing it");
-        if !self.state.deployed_files.is_empty() { self.deploy()?; }
-        let source = entry.source.canonicalize().context("managed mod folder is missing")?;
-        let mods_root = self.mods_dir().canonicalize().context("managed mod library is missing")?;
-        anyhow::ensure!(source.starts_with(&mods_root), "refusing to remove a folder outside the manager library");
-        if !source.is_file() {
-            let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
-            for result in walkdir::WalkDir::new(&root).follow_links(false) {
-                let file = result?;
-                if !file.file_type().is_file() { continue; }
-                let relative = file.path().strip_prefix(&root)?;
-                let key = fold_path(relative);
-                anyhow::ensure!(!self.state.deployed_files.iter().any(|managed| fold_path(&managed.path) == key), "this mod may still own deployed files; undeploy first");
-            }
-        }
-        let trash_root = self.state_file.parent().context("state file has no parent")?.join("f76-manager-trash");
-        fs::create_dir_all(&trash_root)?;
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let trash = trash_root.join(format!("{}-{timestamp}", entry.name));
-        fs::rename(&source, &trash).context("moving mod into recoverable Trash")?;
-        self.state.mods.remove(index);
-        if let Err(error) = self.save() {
-            self.state.mods.insert(index, entry);
-            let _ = fs::rename(&trash, &source);
-            return Err(error);
-        }
+        let result = library::remove_mod(&mut self.state, &self.state_file, index);
         self.selected = self.selected.min(self.state.mods.len().saturating_sub(1));
-        self.notice = format!("Moved {} into {}", entry.name, trash.display());
-        if self.state.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) { self.deploy()?; }
+        self.refresh_health_quietly();
+        self.notice = result?;
         Ok(())
     }
 }

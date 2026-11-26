@@ -30,11 +30,6 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
   can replace vanilla files after backing them up.
 - The GPU frame limiter (NVIDIA registry, Windows only), Xbox and Game Pass paths, and the self-updater do not apply on Linux.
 
-## Gaps inside this port
-
-- Several smaller flows are still written twice, once per interface: packing a mod into a BA2, importing a BA2, importing a
-  folder, and moving a mod in the load order. They behave the same today but can drift.
-
 ## Not ported yet
 
 Ordered by how much they would help.
@@ -58,5 +53,5 @@ Ordered by how much they would help.
 
 ## Suggested order
 
-1. Move the flows that are still written twice (see Gaps inside this port) into the shared library.
+1. The small items first (add files to a mod, INI watcher, quick stats, drag and drop import).
 2. Bundles (item 1), once the smaller items are done, since it is the biggest.

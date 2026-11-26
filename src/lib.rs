@@ -12,6 +12,7 @@ pub mod features;
 pub mod health;
 pub mod ini_docs;
 pub mod launch;
+pub mod library;
 pub mod modorder;
 pub mod pipboy;
 pub mod profiles;
