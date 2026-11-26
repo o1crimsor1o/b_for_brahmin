@@ -29,7 +29,7 @@ impl Feature {
             Self::Pipboy => "True RGB colors for the Pip-Boy, Quick-Boy and Power Armor screens",
             Self::Themes => "Choose, import, copy and edit interface themes",
             Self::IniEditor => "Edit Fallout76Custom.ini and Fallout76Prefs.ini directly",
-            Self::Archives => "Inspect, extract and pack BA2 archives",
+            Self::Archives => "Inspect, extract and pack BA2 archives, and edit text files inside them",
             Self::Conflicts => "Files provided by more than one enabled mod",
             Self::Backups => "Restore INI and deployment backups",
             Self::Activity => "What the manager did, newest first",

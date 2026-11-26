@@ -3,6 +3,20 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.21.0 (2026-11-26)
+
+### Added
+
+- BA2 text editor. On the Archives page, `e` in the TUI opens the selected
+  text entry of an archive (`.ini`, `.json`, `.xml`, `.txt` and similar, up
+  to 4 MiB of UTF-8) in `$VISUAL` or `$EDITOR`; in the GUI an Edit button
+  beside each text entry opens it in a text box with Save and Cancel. Saving
+  a change repacks the archive in the library. The old archive is kept under
+  `Backups/ba2-edit-*`, the entry keeps its line endings, and a deploy is
+  queued when the mod is enabled. Archives that hold both general files and
+  textures are refused, since a repack would split them; extract those
+  instead.
+
 ## 0.20.0 (2026-11-25)
 
 ### Added

@@ -21,6 +21,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Mod groups | Groups page |
 | Backups and restore | Backups page |
 | Pack and extract BA2 files | Archives page |
+| BA2 text editor | Archives page: `e` on a text entry opens it in `$VISUAL`/`$EDITOR` (TUI), Edit opens a text box (GUI); saving repacks the archive after a backup |
 | Config health at a glance | Dashboard health check, including deployment sync, INI archive lists and INI structure |
 | Launch the game (Live or PTS) | `G` in the TUI, Launch game in the GUI: deploys if needed, then starts the branch the game folder belongs to through Steam |
 | Add files to a mod, with rollback | `f` in the TUI, Files… and Folder… on each mod row in the GUI; replaced files are put back if anything fails |
@@ -50,11 +51,9 @@ Ordered by how much they would help.
 
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
-| 1 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
-| 2 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
-| 3 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 1 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 2 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. The BA2 text editor (item 1).
-2. Previews, then translations.
+1. Previews (item 1), then translations.

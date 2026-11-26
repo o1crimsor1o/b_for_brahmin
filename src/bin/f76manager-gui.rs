@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{activity, ba2, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, ba2, ba2edit, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -16,6 +16,8 @@ struct GuiApp {
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_hex: String,
     themes: Vec<Theme>, theme_warnings: Vec<String>, edit_theme: Option<Theme>, theme_name: String, applied_theme: Option<Theme>,
     ba2_mod: Option<String>, ba2_entries: Vec<String>, pack_mod_index: usize,
+    /// The mod whose entries `ba2_entries` lists, and the text entry open in the editor (its name and the text being edited).
+    ba2_listed: Option<String>, ba2_edit: Option<(String, String)>,
     conflicts: ConflictBrowser, backup_entries: Vec<BackupEntry>, backup_index: usize,
     pending_restore: Option<usize>,
     mod_sizes: HashMap<PathBuf, Option<u64>>,
@@ -68,7 +70,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new() }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -157,8 +159,30 @@ impl GuiApp {
         let entry = self.state.mods.get(mod_index).context("select a mod first")?;
         anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "selected mod is not a BA2");
         let (kind, entries) = ba2::list(&entry.source)?;
-        self.ba2_mod = Some(entry.name.clone()); self.ba2_entries = entries;
+        self.ba2_mod = Some(entry.name.clone()); self.ba2_listed = Some(entry.name.clone()); self.ba2_entries = entries; self.ba2_edit = None;
         self.notice = format!("Opened {kind} BA2 with {} entries", self.ba2_entries.len());
+        Ok(())
+    }
+    fn listed_ba2_index(&self) -> anyhow::Result<usize> {
+        let name = self.ba2_listed.as_ref().context("inspect a BA2 first")?;
+        self.state.mods.iter().position(|entry| &entry.name == name).context("the BA2 mod was removed")
+    }
+    /// Open a text entry of the listed archive in the editor box.
+    fn open_ba2_text(&mut self, name: &str) -> anyhow::Result<()> {
+        let index = self.listed_ba2_index()?;
+        let text = ba2edit::read_text(&self.state.mods[index].source, name)?;
+        self.ba2_edit = Some((name.to_string(), text));
+        self.notice = format!("Editing {name}; Save repacks the archive");
+        Ok(())
+    }
+    /// Save the editor box into the archive (see [`ba2edit::save_text`]) and list the repacked archive again.
+    fn save_ba2_text(&mut self) -> anyhow::Result<()> {
+        let index = self.listed_ba2_index()?;
+        let (name, text) = self.ba2_edit.clone().context("no text file is open")?;
+        let message = ba2edit::save_text(&mut self.state, &self.state_file, index, &name, &text)?;
+        self.inspect_ba2(index)?;
+        self.notice = message;
+        self.refresh_health(health::Scan::Cheap);
         Ok(())
     }
     fn extract_selected_ba2(&mut self) -> anyhow::Result<()> {
@@ -614,10 +638,34 @@ impl GuiApp {
             if ui.button("Build GNRL / DX10 BA2").clicked() { if let Err(error) = self.pack_selected_mod(self.pack_mod_index) { self.notice = format!("BA2 build failed: {error:#}"); } }
         });
         ui.separator();
-        ui.label(format!("{} BA2 entries", self.ba2_entries.len()));
-        egui::ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
-            for name in &self.ba2_entries { ui.monospace(name); }
+        if let Some((name, mut text)) = self.ba2_edit.take() {
+            enum Act { None, Save, Cancel }
+            let mut act = Act::None;
+            ui.horizontal(|ui| {
+                ui.strong(format!("{name} in {}", self.ba2_listed.as_deref().unwrap_or_default()));
+                if ui.button("Save").clicked() { act = Act::Save; }
+                if ui.button("Cancel").clicked() { act = Act::Cancel; }
+            });
+            egui::ScrollArea::vertical().id_salt("ba2-edit").max_height(380.0).show(ui, |ui| { ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_width(f32::INFINITY).desired_rows(18)); });
+            self.ba2_edit = Some((name, text));
+            match act {
+                Act::None => {}
+                Act::Save => if let Err(error) = self.save_ba2_text() { self.notice = format!("BA2 edit failed: {error:#}"); },
+                Act::Cancel => { self.ba2_edit = None; self.notice = "Edit cancelled; the archive is unchanged".into(); }
+            }
+            ui.separator();
+        }
+        ui.label(format!("{} BA2 entries{}", self.ba2_entries.len(), self.ba2_listed.as_ref().map(|name| format!(" in {name}; Edit opens a text file")).unwrap_or_default()));
+        let mut open = None;
+        egui::ScrollArea::vertical().id_salt("ba2-entries").max_height(430.0).show(ui, |ui| {
+            for name in &self.ba2_entries {
+                ui.horizontal(|ui| {
+                    if ba2edit::is_text_entry(name) && ui.small_button("Edit").clicked() { open = Some(name.clone()); }
+                    ui.monospace(name);
+                });
+            }
         });
+        if let Some(name) = open { if let Err(error) = self.open_ba2_text(&name) { self.notice = format!("Could not open {name}: {error:#}"); } }
     }
     /// Make `winner` load after the other mods of the overlap at `path`, save, and scan again.
     fn conflict_make_winner(&mut self, path: &str, winner: &str) {
@@ -1237,6 +1285,32 @@ mod gui_feature_tests {
         }
     }
     impl Drop for Sandbox { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+    #[test]
+    fn the_archives_page_edits_a_text_entry_and_lists_the_repacked_archive() {
+        let sandbox = Sandbox::new("ba2edit");
+        let mut app = sandbox.app(&[]);
+        fs::create_dir_all(sandbox.0.join("src/Interface")).unwrap();
+        fs::write(sandbox.0.join("src/Interface/Settings.ini"), "[A]\r\nx=1\r\n").unwrap();
+        fs::write(sandbox.0.join("src/rock.nif"), "mesh").unwrap();
+        let archive = app.mods_dir().join("Pack.ba2");
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        ba2::pack(&sandbox.0.join("src"), Some(&archive), None).unwrap();
+        app.state.mods.push(ModEntry { name: "Pack.ba2".into(), source: archive.clone(), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        app.inspect_ba2(0).unwrap();
+        let name = app.ba2_entries.iter().find(|entry| entry.ends_with("settings.ini")).unwrap().clone();
+        assert!(app.open_ba2_text("rock.nif").is_err(), "only text entries open");
+        app.open_ba2_text(&name).unwrap();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        assert!(app.ba2_edit.is_some(), "drawing the page keeps the open text");
+        app.ba2_edit.as_mut().unwrap().1 = "[A]\nx=2\n".into();
+        app.save_ba2_text().unwrap();
+        assert!(app.notice.ends_with("Deploy to apply it"), "{}", app.notice);
+        assert!(app.ba2_edit.is_none() && app.ba2_entries.contains(&name), "the repacked archive is listed again");
+        assert_eq!(ba2edit::read_text(&archive, &name).unwrap(), "[A]\r\nx=2\r\n");
+        assert!(app.state.deployment_pending);
+    }
+
     fn order(app: &GuiApp) -> String { app.state.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(" ") }
 
     fn laid_out(names: &[&str], sandbox: &Sandbox) -> (GuiApp, Headless) {

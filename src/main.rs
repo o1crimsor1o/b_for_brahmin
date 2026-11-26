@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -255,6 +255,25 @@ impl App {
         let added = library::extract_ba2(&mut self.state, &self.state_file, &archive)?;
         self.after_add(added);
         self.page = Feature::Mods;
+        Ok(())
+    }
+    /// The library mod of the open archive and the selected entry, when that entry is a text file the editor opens.
+    fn selected_ba2_text_entry(&self) -> Result<(usize, String)> {
+        let archive = self.ba2_path.as_ref().context("open a BA2 archive first")?;
+        let index = self.state.mods.iter().position(|entry| &entry.source == archive).context("the open archive is no longer in the library")?;
+        let name = self.ba2_entries.get(self.ba2_selected).context("the archive has no entries")?.clone();
+        anyhow::ensure!(ba2edit::is_text_entry(&name), "{name} is not a text file; e edits .ini, .json, .xml, .txt and similar entries");
+        Ok((index, name))
+    }
+    /// Save an edited entry (see [`ba2edit::save_text`]), list the repacked archive again and keep the same entry selected.
+    fn save_ba2_text(&mut self, index: usize, name: &str, text: &str) -> Result<()> {
+        let message = ba2edit::save_text(&mut self.state, &self.state_file, index, name, text)?;
+        let (kind, entries) = ba2::list(&self.state.mods[index].source)?;
+        let wanted = name.replace('\\', "/").to_lowercase();
+        self.ba2_selected = entries.iter().position(|entry| entry.replace('\\', "/").to_lowercase() == wanted).unwrap_or(0);
+        self.ba2_type = kind; self.ba2_entries = entries;
+        self.notice = message;
+        self.refresh_health_quietly();
         Ok(())
     }
     fn pack_selected_mod(&mut self) -> Result<()> { let added = library::pack_mod(&mut self.state, &self.state_file, self.selected)?; self.after_add(added); Ok(()) }
@@ -685,15 +704,17 @@ fn ini_dir(app: &App) -> Option<PathBuf> {
     }
     direct.first().cloned()
 }
-fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
-    let _ = app.ini_path.as_ref().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
+/// Hand `text` to `$VISUAL`/`$EDITOR` (vi when neither is set) in a temporary file named with `extension`, and return what the editor
+/// saved. The terminal leaves the alternate screen while the editor runs.
+fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal: &mut Terminal<B>, text: &str, extension: &str) -> Result<String> {
     let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
     let mut parts = editor.split_whitespace();
     let executable = parts.next().context("VISUAL/EDITOR is empty")?;
     let args = parts.collect::<Vec<_>>();
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let temp = app.state_file.parent().context("state directory missing")?.join(format!(".f76manager-edit-{nonce}.ini"));
-    fs::write(&temp, &app.ini_content)?;
+    let temp = app.state_file.parent().context("state directory missing")?.join(format!(".f76manager-edit-{nonce}.{extension}"));
+    fs::create_dir_all(temp.parent().context("state directory missing")?)?;
+    fs::write(&temp, text)?;
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
@@ -702,6 +723,7 @@ fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, te
         enable_raw_mode()?;
         execute!(terminal.backend_mut(), EnterAlternateScreen)?;
         terminal.hide_cursor()?;
+        terminal.clear()?;
         Ok(())
     })();
     restore_result?;
@@ -709,9 +731,22 @@ fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, te
     if !status.success() { let _ = fs::remove_file(&temp); anyhow::bail!("editor exited with status {status}"); }
     let edited = fs::read_to_string(&temp);
     let _ = fs::remove_file(&temp);
-    let contents = edited.context("editor removed its temporary file")?;
+    edited.context("editor removed its temporary file")
+}
+fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
+    let _ = app.ini_path.as_ref().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
+    let contents = edit_externally(app, terminal, &app.ini_content.clone(), "ini")?;
     if contents != app.ini_content { app.save_ini_contents(&contents, "Saved full-file INI edit") }
     else { app.notice = "INI file unchanged".into(); Ok(()) }
+}
+/// `e` on the BA2 page: open the selected text entry in the external editor and repack the archive with the result.
+fn edit_ba2_entry_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
+    let (index, name) = app.selected_ba2_text_entry()?;
+    let text = ba2edit::read_text(&app.state.mods[index].source, &name)?;
+    let extension = Path::new(&name.replace('\\', "/")).extension().map(|ext| ext.to_string_lossy().to_lowercase()).unwrap_or_else(|| "txt".into());
+    let edited = edit_externally(app, terminal, &text, &extension)?;
+    if edited == text { app.notice = format!("{name} unchanged"); return Ok(()); }
+    app.save_ba2_text(index, &name, &edited)
 }
 fn run(app: &mut App) -> Result<()> {
     enable_raw_mode()?;
@@ -828,7 +863,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -896,6 +931,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = "Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels".into(); },
                     KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = "Enter group name (blank removes group), then Enter".into(); },
                     KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = format!("Deployment mode: {} (applies next time you deploy)", if app.state.virtual_mode { "virtual symlinks" } else { "copy files" }); },
+                    KeyCode::Char('e') if app.page == Feature::Archives => { if let Err(e) = edit_ba2_entry_external(app, &mut terminal) { app.notice = format!("BA2 edit failed: {e:#}"); } },
                     KeyCode::Char('x') if app.page == Feature::Archives => { if let Err(e) = app.extract_open_ba2() { app.notice = format!("BA2 extraction failed: {e:#}"); } },
                     KeyCode::Char('r') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let index = app.selected.min(app.state.mods.len()-1); app.pending_remove = Some(index); app.notice = format!("Remove {} to recoverable Trash? Press y to confirm or n to cancel", app.state.mods[index].name); },
                     KeyCode::Char(' ') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let i = app.selected.min(app.state.mods.len()-1); app.state.mods[i].enabled = !app.state.mods[i].enabled; app.state.deployment_pending = true; app.save()?; app.notice = "Mod selection saved; press d once to apply deployment changes".into(); },
@@ -986,7 +1022,7 @@ fn draw(f: &mut Frame, app: &App) {
         Feature::Archives => {
             let title = app.ba2_path.as_ref().map(|p| format!("{} • {}", p.display(), app.ba2_type)).unwrap_or_else(|| "No archive open".into());
             let items = app.ba2_entries.iter().map(|entry| ListItem::new(entry.clone())).collect::<Vec<_>>();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("BA2 contents • {title} • x extract as loose mod • 2 back"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("BA2 contents • {title} • e edit text file • x extract as loose mod • 2 back"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut list_state = ListState::default(); if !app.ba2_entries.is_empty() { list_state.select(Some(app.ba2_selected.min(app.ba2_entries.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Conflicts => {
@@ -1719,6 +1755,29 @@ mod tui_feature_tests {
         for (relative, contents) in files { dir.write(&format!("lib/{name}/{relative}"), contents); }
         let order = app.state.mods.len() + 1;
         app.state.mods.push(ModEntry { name: name.into(), source: dir.path().join("lib").join(name), enabled: true, load_order: order, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+    }
+
+    #[test]
+    fn the_ba2_page_edits_only_text_entries_and_keeps_the_edited_entry_selected() {
+        let dir = Scratch::new("tui-ba2edit");
+        let mut app = app_in(&dir, false);
+        dir.write("src/Interface/Settings.ini", "[A]\nx=1\n");
+        dir.write("src/Meshes/rock.nif", "mesh");
+        let archive = library::mods_dir(&app.state_file).join("Pack.ba2");
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        ba2::pack(&dir.path().join("src"), Some(&archive), None).unwrap();
+        app.state.mods.push(ModEntry { name: "Pack.ba2".into(), source: archive.clone(), enabled: false, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        app.open_selected_ba2().unwrap();
+        let ini = app.ba2_entries.iter().position(|entry| entry.ends_with("settings.ini")).unwrap();
+        app.ba2_selected = 1 - ini;
+        assert!(app.selected_ba2_text_entry().unwrap_err().to_string().contains("not a text file"));
+        app.ba2_selected = ini;
+        let (index, name) = app.selected_ba2_text_entry().unwrap();
+        app.save_ba2_text(index, &name, "[A]\nx=2\n").unwrap();
+        assert!(app.notice.starts_with("Saved"), "{}", app.notice);
+        assert!(app.ba2_entries[app.ba2_selected].ends_with("settings.ini"));
+        assert_eq!(ba2edit::read_text(&archive, &name).unwrap(), "[A]\nx=2\n");
+        assert!(!app.state.deployment_pending, "a disabled mod needs no deploy");
     }
 
     fn app_with_game(dir: &Scratch) -> App {
