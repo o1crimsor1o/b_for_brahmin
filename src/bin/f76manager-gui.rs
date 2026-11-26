@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{activity, ba2, ba2edit, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, ba2, ba2edit, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -18,6 +18,8 @@ struct GuiApp {
     ba2_mod: Option<String>, ba2_entries: Vec<String>, pack_mod_index: usize,
     /// The mod whose entries `ba2_entries` lists, and the text entry open in the editor (its name and the text being edited).
     ba2_listed: Option<String>, ba2_edit: Option<(String, String)>,
+    /// The previewed texture, its uploaded copy for the current view, how it is shown, and the sound player.
+    ba2_preview: Option<(String, preview::Image)>, preview_texture: Option<(preview::View, egui::TextureHandle)>, preview_view: preview::View, audio: preview::AudioPlayer,
     conflicts: ConflictBrowser, backup_entries: Vec<BackupEntry>, backup_index: usize,
     pending_restore: Option<usize>,
     mod_sizes: HashMap<PathBuf, Option<u64>>,
@@ -70,7 +72,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new() }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -159,13 +161,23 @@ impl GuiApp {
         let entry = self.state.mods.get(mod_index).context("select a mod first")?;
         anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "selected mod is not a BA2");
         let (kind, entries) = ba2::list(&entry.source)?;
-        self.ba2_mod = Some(entry.name.clone()); self.ba2_listed = Some(entry.name.clone()); self.ba2_entries = entries; self.ba2_edit = None;
+        self.ba2_mod = Some(entry.name.clone()); self.ba2_listed = Some(entry.name.clone()); self.ba2_entries = entries; self.ba2_edit = None; self.ba2_preview = None; self.preview_texture = None;
         self.notice = format!("Opened {kind} BA2 with {} entries", self.ba2_entries.len());
         Ok(())
     }
     fn listed_ba2_index(&self) -> anyhow::Result<usize> {
         let name = self.ba2_listed.as_ref().context("inspect a BA2 first")?;
         self.state.mods.iter().position(|entry| &entry.name == name).context("the BA2 mod was removed")
+    }
+    /// Show a texture of the listed archive above the entries, or play a sound.
+    fn preview_ba2_entry(&mut self, name: &str) -> anyhow::Result<()> {
+        let archive = self.state.mods[self.listed_ba2_index()?].source.clone();
+        match preview::kind_of(name) {
+            preview::Kind::Texture => { let image = preview::texture(&archive, name)?; self.notice = format!("{name}: {}", image.description); self.ba2_preview = Some((name.to_string(), image)); self.preview_texture = None; }
+            preview::Kind::Audio => { let temp = self.state_file.parent().context("state directory missing")?.to_path_buf(); self.notice = self.audio.play(&archive, name, &temp)?; }
+            preview::Kind::None => anyhow::bail!("{name} has no preview"),
+        }
+        Ok(())
     }
     /// Open a text entry of the listed archive in the editor box.
     fn open_ba2_text(&mut self, name: &str) -> anyhow::Result<()> {
@@ -655,16 +667,45 @@ impl GuiApp {
             }
             ui.separator();
         }
-        ui.label(format!("{} BA2 entries{}", self.ba2_entries.len(), self.ba2_listed.as_ref().map(|name| format!(" in {name}; Edit opens a text file")).unwrap_or_default()));
+        if let Some(playing) = self.audio.now_playing().map(str::to_string) {
+            ui.horizontal(|ui| { ui.label(format!("Playing {playing}")); if ui.button("Stop").clicked() { self.audio.stop(); self.notice = format!("Stopped {playing}"); } });
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        if let Some((name, image)) = &self.ba2_preview {
+            let mut close = false;
+            ui.horizontal(|ui| {
+                ui.strong(name.as_str()); ui.label(&image.description);
+                ui.selectable_value(&mut self.preview_view, preview::View::Color, "Color"); ui.selectable_value(&mut self.preview_view, preview::View::Alpha, "Alpha");
+                if ui.button("Close").clicked() { close = true; }
+            });
+            if self.preview_texture.as_ref().is_none_or(|(view, _)| *view != self.preview_view) {
+                let pixels = egui::ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.view_rgba(self.preview_view));
+                self.preview_texture = Some((self.preview_view, ui.ctx().load_texture("ba2-preview", pixels, egui::TextureOptions::LINEAR)));
+            }
+            if let Some((_, texture)) = &self.preview_texture {
+                let scale = (512.0 / image.width.max(image.height) as f32).min(4.0);
+                ui.image((texture.id(), egui::vec2(image.width as f32 * scale, image.height as f32 * scale)));
+            }
+            if close { self.ba2_preview = None; self.preview_texture = None; }
+            ui.separator();
+        }
+        ui.label(format!("{} BA2 entries{}", self.ba2_entries.len(), self.ba2_listed.as_ref().map(|name| format!(" in {name}; Edit opens a text file, Preview shows a texture, Play plays a sound")).unwrap_or_default()));
         let mut open = None;
+        let mut show = None;
         egui::ScrollArea::vertical().id_salt("ba2-entries").max_height(430.0).show(ui, |ui| {
             for name in &self.ba2_entries {
                 ui.horizontal(|ui| {
                     if ba2edit::is_text_entry(name) && ui.small_button("Edit").clicked() { open = Some(name.clone()); }
+                    match preview::kind_of(name) {
+                        preview::Kind::Texture => if ui.small_button("Preview").clicked() { show = Some(name.clone()); },
+                        preview::Kind::Audio => if ui.small_button("Play").clicked() { show = Some(name.clone()); },
+                        preview::Kind::None => {}
+                    }
                     ui.monospace(name);
                 });
             }
         });
+        if let Some(name) = show { if let Err(error) = self.preview_ba2_entry(&name) { self.notice = format!("Could not preview {name}: {error:#}"); } }
         if let Some(name) = open { if let Err(error) = self.open_ba2_text(&name) { self.notice = format!("Could not open {name}: {error:#}"); } }
     }
     /// Make `winner` load after the other mods of the overlap at `path`, save, and scan again.
@@ -1309,6 +1350,33 @@ mod gui_feature_tests {
         assert!(app.ba2_edit.is_none() && app.ba2_entries.contains(&name), "the repacked archive is listed again");
         assert_eq!(ba2edit::read_text(&archive, &name).unwrap(), "[A]\r\nx=2\r\n");
         assert!(app.state.deployment_pending);
+    }
+
+    #[test]
+    fn the_archives_page_previews_a_texture_and_switches_to_its_alpha() {
+        let sandbox = Sandbox::new("preview");
+        let mut app = sandbox.app(&[]);
+        let mut dds = vec![0u8; 128];
+        dds[..4].copy_from_slice(b"DDS ");
+        for (at, value) in [(4, 124u32), (12, 4), (16, 4), (28, 1), (76, 32), (80, 4)] { dds[at..at + 4].copy_from_slice(&value.to_le_bytes()); }
+        dds[84..88].copy_from_slice(b"DXT1");
+        dds.extend_from_slice(&[0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0]);
+        fs::create_dir_all(sandbox.0.join("src/Textures")).unwrap();
+        fs::write(sandbox.0.join("src/Textures/red_d.dds"), dds).unwrap();
+        let archive = app.mods_dir().join("Pack - Textures.ba2");
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        ba2::pack(&sandbox.0.join("src"), None, Some(&archive)).unwrap();
+        app.state.mods.push(ModEntry { name: "Pack - Textures.ba2".into(), source: archive, enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        app.inspect_ba2(0).unwrap();
+        let name = app.ba2_entries[0].clone();
+        app.preview_ba2_entry(&name).unwrap();
+        assert!(app.notice.contains("BC1 4x4"), "{}", app.notice);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        assert_eq!(app.preview_texture.as_ref().map(|(view, _)| *view), Some(preview::View::Color), "the texture is uploaded when drawn");
+        app.preview_view = preview::View::Alpha;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        assert_eq!(app.preview_texture.as_ref().map(|(view, _)| *view), Some(preview::View::Alpha), "switching the view uploads it again");
     }
 
     fn order(app: &GuiApp) -> String { app.state.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(" ") }

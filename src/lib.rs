@@ -20,6 +20,7 @@ pub mod library;
 pub mod merge;
 pub mod modlist;
 pub mod modorder;
+pub mod preview;
 pub mod pipboy;
 pub mod profiles;
 pub mod theme;

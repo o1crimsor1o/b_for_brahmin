@@ -21,6 +21,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Mod groups | Groups page |
 | Backups and restore | Backups page |
 | Pack and extract BA2 files | Archives page |
+| Previews | Archives page: textures (DDS, BC1-BC7 and common uncompressed formats) are drawn in the GUI and as half-block characters in the TUI, with a color/alpha switch; sounds (WAV, xWMA, FUZ voice files) play through mpv or ffplay. Meshes and animations are not previewed (see below) |
 | BA2 text editor | Archives page: `e` on a text entry opens it in `$VISUAL`/`$EDITOR` (TUI), Edit opens a text box (GUI); saving repacks the archive after a backup |
 | Config health at a glance | Dashboard health check, including deployment sync, INI archive lists and INI structure |
 | Launch the game (Live or PTS) | `G` in the TUI, Launch game in the GUI: deploys if needed, then starts the branch the game folder belongs to through Steam |
@@ -51,9 +52,9 @@ Ordered by how much they would help.
 
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
-| 1 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 1 | Mesh and animation previews | Shows meshes (NIF) and animations (HKX) from a BA2. Textures and sounds are done | L |
 | 2 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. Previews (item 1), then translations.
+1. Translations (item 2), then mesh previews.

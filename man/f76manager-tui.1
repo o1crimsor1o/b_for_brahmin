@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.21.0" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.22.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -108,6 +108,15 @@ On the Mods page, inspect the selected BA2 archive.
 .TP
 .B x
 On the BA2 page, extract the open archive as a loose-file mod.
+.TP
+.B p
+On the BA2 page, preview the selected entry. A .dds texture is drawn beside the list with half-block characters, two pixels per cell, at a smaller mip level when it is larger than 2048 pixels; it looks best in a terminal that sets COLORTERM to truecolor. A .wav, .xwm or .fuz sound plays through mpv or ffplay; WAV can also use pw-play, paplay or aplay.
+.TP
+.B a
+On the BA2 page, switch a previewed texture between its colors and its alpha channel.
+.TP
+.B s
+On the BA2 page, stop the sound that is playing.
 .TP
 .B e
 On the BA2 page, open the selected text entry (.ini, .json, .xml, .txt and similar, up to 4 MiB of UTF-8) in $VISUAL or $EDITOR, or vi when neither is set. When the editor saves a change the archive is repacked in the library: the previous archive is kept under Backups/ba2-edit-*, the entry keeps its line endings, and a deploy is queued when the mod is enabled. Archives holding both general files and textures are refused; extract them instead.

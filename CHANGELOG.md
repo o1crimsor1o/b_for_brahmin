@@ -3,6 +3,20 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.22.0 (2026-11-26)
+
+### Added
+
+- Texture and sound previews on the Archives page. `p` in the TUI, or the
+  Preview and Play buttons in the GUI, show a `.dds` texture (BC1 to BC7 and
+  the common uncompressed formats; first face of a cubemap, and a smaller mip
+  level for textures over 2048 pixels) or play a `.wav`, `.xwm` or `.fuz`
+  sound. The GUI draws the texture at full size; the TUI draws it with
+  half-block characters, two pixels per cell. Both switch between the colors
+  and the alpha channel (`a` in the TUI). Sounds play through `mpv` or
+  `ffplay` (WAV also through `pw-play`, `paplay` or `aplay`); `s` or Stop
+  ends them. Meshes and animations are not previewed.
+
 ## 0.21.0 (2026-11-26)
 
 ### Added

@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -39,7 +39,9 @@ struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, 
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_channel: Channel,
-    themes: Vec<Theme>, theme_warnings: Vec<String>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool }
+    themes: Vec<Theme>, theme_warnings: Vec<String>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool,
+    /// The decoded texture shown beside the BA2 entries, how it is shown, the sound playing and its entry name.
+    ba2_preview: Option<preview::Image>, preview_view: preview::View, audio: preview::AudioPlayer, playing: Option<String> }
 fn main() -> Result<()> {
     let args = Args::parse();
     let dirs = ProjectDirs::from("org", "F76Manager", "F76Manager").context("cannot determine data directory")?;
@@ -92,7 +94,7 @@ impl App {
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
-            themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)) }
+            themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
     }
     fn save(&self) -> Result<()> {
         atomic_write(&self.state_file, &serde_json::to_vec_pretty(&self.state)?)
@@ -246,6 +248,7 @@ impl App {
         self.ba2_type = kind;
         self.ba2_entries = entries;
         self.ba2_selected = 0;
+        self.ba2_preview = None;
         self.page = Feature::Archives;
         self.notice = format!("{} entries in {}", self.ba2_entries.len(), path.display());
         Ok(())
@@ -257,6 +260,26 @@ impl App {
         self.page = Feature::Mods;
         Ok(())
     }
+    /// `p` on the BA2 page: show the selected texture beside the list, or play the selected sound.
+    fn preview_selected_ba2_entry(&mut self) -> Result<()> {
+        let archive = self.ba2_path.clone().context("open a BA2 archive first")?;
+        let name = self.ba2_entries.get(self.ba2_selected).context("the archive has no entries")?.clone();
+        match preview::kind_of(&name) {
+            preview::Kind::Texture => {
+                let image = preview::texture(&archive, &name)?;
+                self.notice = format!("{name}: {}{}", image.description, if self.truecolor { "" } else { " (no 24-bit color in this terminal, so colors are approximate)" });
+                self.ba2_preview = Some(image);
+            }
+            preview::Kind::Audio => {
+                let temp = self.state_file.parent().context("state directory missing")?.to_path_buf();
+                self.notice = format!("{}; s stops it", self.audio.play(&archive, &name, &temp)?);
+                self.playing = Some(name);
+            }
+            preview::Kind::None => anyhow::bail!("{name} has no preview; p shows .dds textures and plays .wav, .xwm and .fuz sounds"),
+        }
+        Ok(())
+    }
+    fn stop_audio(&mut self) { self.audio.stop(); self.notice = match self.playing.take() { Some(name) => format!("Stopped {name}"), None => "Nothing is playing".into() }; }
     /// The library mod of the open archive and the selected entry, when that entry is a text file the editor opens.
     fn selected_ba2_text_entry(&self) -> Result<(usize, String)> {
         let archive = self.ba2_path.as_ref().context("open a BA2 archive first")?;
@@ -754,6 +777,7 @@ fn run(app: &mut App) -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     let result = loop {
         app.watch_ini();
+        app.playing = app.audio.now_playing().map(str::to_string);
         terminal.draw(|f| draw(f, app))?;
         if event::poll(Duration::from_millis(200))? {
             if let Event::Key(key) = event::read()? {
@@ -863,7 +887,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: p preview a texture or play a sound, s stop, a color/alpha, e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -931,6 +955,9 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = "Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels".into(); },
                     KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = "Enter group name (blank removes group), then Enter".into(); },
                     KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = format!("Deployment mode: {} (applies next time you deploy)", if app.state.virtual_mode { "virtual symlinks" } else { "copy files" }); },
+                    KeyCode::Char('p') if app.page == Feature::Archives => { let result = app.preview_selected_ba2_entry(); report(app, "Preview failed", result); },
+                    KeyCode::Char('s') if app.page == Feature::Archives => app.stop_audio(),
+                    KeyCode::Char('a') if app.page == Feature::Archives && app.ba2_preview.is_some() => { app.preview_view = app.preview_view.toggled(); app.notice = format!("Showing the texture's {}", app.preview_view.label()); },
                     KeyCode::Char('e') if app.page == Feature::Archives => { if let Err(e) = edit_ba2_entry_external(app, &mut terminal) { app.notice = format!("BA2 edit failed: {e:#}"); } },
                     KeyCode::Char('x') if app.page == Feature::Archives => { if let Err(e) = app.extract_open_ba2() { app.notice = format!("BA2 extraction failed: {e:#}"); } },
                     KeyCode::Char('r') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let index = app.selected.min(app.state.mods.len()-1); app.pending_remove = Some(index); app.notice = format!("Remove {} to recoverable Trash? Press y to confirm or n to cancel", app.state.mods[index].name); },
@@ -1021,9 +1048,18 @@ fn draw(f: &mut Frame, app: &App) {
         }
         Feature::Archives => {
             let title = app.ba2_path.as_ref().map(|p| format!("{} • {}", p.display(), app.ba2_type)).unwrap_or_else(|| "No archive open".into());
+            let playing = app.playing.as_ref().map(|name| format!(" • ♪ {name} (s stops)")).unwrap_or_default();
             let items = app.ba2_entries.iter().map(|entry| ListItem::new(entry.clone())).collect::<Vec<_>>();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("BA2 contents • {title} • e edit text file • x extract as loose mod • 2 back"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let mut list_state = ListState::default(); if !app.ba2_entries.is_empty() { list_state.select(Some(app.ba2_selected.min(app.ba2_entries.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("BA2 contents • {title} • p preview/play • e edit text • x extract as loose mod{playing}"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let area = match &app.ba2_preview {
+                Some(image) => {
+                    let halves = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(45), Constraint::Percentage(55)]).split(chunks[1]);
+                    draw_texture(f, app, theme, image, halves[1]);
+                    halves[0]
+                }
+                None => chunks[1],
+            };
+            let mut list_state = ListState::default(); if !app.ba2_entries.is_empty() { list_state.select(Some(app.ba2_selected.min(app.ba2_entries.len()-1))); } f.render_stateful_widget(list, area, &mut list_state);
         }
         Feature::Conflicts => {
             let visible = app.conflicts.visible();
@@ -1148,6 +1184,20 @@ fn needs_prefix(f: &mut Frame, theme: UiTheme, area: Rect, title: &str, what: &s
     f.render_widget(Paragraph::new(format!("Set the Proton/Wine prefix first: start with --prefix PATH, or let the Dashboard find one. {what}")).style(plain(theme)).block(themed_block(theme).title(title.to_string())).wrap(Wrap { trim: true }), area);
 }
 
+/// A texture drawn with half blocks: each cell shows two pixels, the upper one as `▀` and the lower one as its background.
+fn draw_texture(f: &mut Frame, app: &App, theme: UiTheme, image: &preview::Image, area: Rect) {
+    let block = themed_block(theme).title(format!("{} • {} • a {}", image.description, app.preview_view.label(), app.preview_view.toggled().label()));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let (columns, rows, cells) = image.grid(u32::from(inner.width), u32::from(inner.height) * 2, 1.0, app.preview_view);
+    let color = |cell: [u8; 3]| rgb_color(Rgb { r: cell[0], g: cell[1], b: cell[2] }, app.truecolor);
+    let lines = (0..rows.div_ceil(2)).map(|row| Line::from((0..columns).map(|column| {
+        let top = cells[(row * 2 * columns + column) as usize];
+        let bottom = cells.get(((row * 2 + 1) * columns + column) as usize).filter(|_| row * 2 + 1 < rows).copied();
+        Span::styled("▀", Style::default().fg(color(top)).bg(bottom.map_or(theme.panel, color)))
+    }).collect::<Vec<_>>())).collect::<Vec<_>>();
+    f.render_widget(Paragraph::new(lines).style(Style::default().bg(theme.panel)), inner);
+}
 fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let Some(session) = app.tweaks.as_ref() else { needs_prefix(f, theme, area, "Tweaks", "Tweaks edit its Fallout76Custom.ini and Fallout76Prefs.ini."); return; };
     let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(5), Constraint::Min(5)].as_ref()).split(area);
@@ -1778,6 +1828,41 @@ mod tui_feature_tests {
         assert!(app.ba2_entries[app.ba2_selected].ends_with("settings.ini"));
         assert_eq!(ba2edit::read_text(&archive, &name).unwrap(), "[A]\nx=2\n");
         assert!(!app.state.deployment_pending, "a disabled mod needs no deploy");
+    }
+
+    #[test]
+    fn the_ba2_page_previews_a_texture_beside_the_list_and_refuses_meshes() {
+        let dir = Scratch::new("tui-preview");
+        let mut app = app_in(&dir, false);
+        // an 8x4 BC1 texture whose blocks are pure red
+        let mut dds = vec![0u8; 128];
+        dds[..4].copy_from_slice(b"DDS ");
+        for (at, value) in [(4, 124u32), (12, 4), (16, 8), (28, 1), (76, 32), (80, 4)] { dds[at..at + 4].copy_from_slice(&value.to_le_bytes()); }
+        dds[84..88].copy_from_slice(b"DXT1");
+        dds.extend_from_slice(&[0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0].repeat(2));
+        let source = dir.path().join("src/Textures/red_d.dds");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, dds).unwrap();
+        dir.write("src/Meshes/rock.nif", "mesh");
+        let general = dir.path().join("lib/Pack - Main.ba2");
+        let textures = dir.path().join("lib/Pack - Textures.ba2");
+        fs::create_dir_all(general.parent().unwrap()).unwrap();
+        ba2::pack(&dir.path().join("src"), Some(&general), Some(&textures)).unwrap();
+        for (order, source) in [general, textures].into_iter().enumerate() { app.state.mods.push(ModEntry { name: source.file_name().unwrap().to_string_lossy().into(), source, enabled: true, load_order: order + 1, group: None, deploy_name: None, archive_list: ArchiveList::Index }); }
+        app.selected = 0;
+        app.open_selected_ba2().unwrap();
+        assert!(app.preview_selected_ba2_entry().unwrap_err().to_string().contains("has no preview"));
+        app.selected = 1;
+        app.open_selected_ba2().unwrap();
+        app.preview_selected_ba2_entry().unwrap();
+        assert!(app.notice.contains("BC1 8x4"), "{}", app.notice);
+        app.truecolor = true;
+        let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let red = terminal.backend().buffer().content().iter().filter(|cell| cell.symbol() == "▀" && cell.fg == Color::Rgb(255, 0, 0)).count();
+        assert!(red > 100, "the texture is drawn in red half blocks ({red} cells)");
+        app.open_selected_ba2().unwrap();
+        assert!(app.ba2_preview.is_none(), "opening an archive again clears the old preview");
     }
 
     fn app_with_game(dir: &Scratch) -> App {

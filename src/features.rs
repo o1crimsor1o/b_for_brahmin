@@ -29,7 +29,7 @@ impl Feature {
             Self::Pipboy => "True RGB colors for the Pip-Boy, Quick-Boy and Power Armor screens",
             Self::Themes => "Choose, import, copy and edit interface themes",
             Self::IniEditor => "Edit Fallout76Custom.ini and Fallout76Prefs.ini directly",
-            Self::Archives => "Inspect, extract and pack BA2 archives, and edit text files inside them",
+            Self::Archives => "Inspect, extract and pack BA2 archives, preview textures and sounds, and edit text files",
             Self::Conflicts => "Files provided by more than one enabled mod",
             Self::Backups => "Restore INI and deployment backups",
             Self::Activity => "What the manager did, newest first",
@@ -59,6 +59,7 @@ pub const MEDIUM_SPECIFIC: &[(&str, Frontend, &str)] = &[
     ("Themes: per-color picker", Frontend::Gui, "the TUI edits any color with a `role=#hex` command"),
     ("Mods: drag and drop reordering with the mouse", Frontend::Gui, "the TUI reorders with the move, top, bottom and enabled-first keys"),
     ("Mods: importing by dropping folders and archives onto the window", Frontend::Gui, "the TUI imports the same kinds with i, a and b and a typed path"),
+    ("Archives: texture preview at full resolution", Frontend::Gui, "the TUI draws the texture with half-block characters, two pixels per cell"),
     ("Pip-Boy and theme live preview in 24-bit color", Frontend::Tui, "needs a truecolor terminal; the TUI says so when it is missing"),
 ];
 
