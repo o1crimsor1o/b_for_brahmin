@@ -3,6 +3,17 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.33.1 (2026-11-26)
+
+### Fixed
+
+- In copy mode, a library file edited to the same size within the same
+  timestamp tick as the last deploy (common on filesystems with coarse
+  timestamps) was copied into the game with its old hash recorded, so the
+  next deploy or restore refused it as "modified outside the manager". A
+  file changed in the last few seconds is now always hashed again. This is
+  also what made the 0.33.0 release build fail.
+
 ## 0.33.0 (2026-11-26)
 
 ### Added

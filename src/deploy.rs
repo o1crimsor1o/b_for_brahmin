@@ -1403,7 +1403,11 @@ mod tests {
         f.state.virtual_mode = false;
         f.add_loose("A", &[("a.txt", "version one")]);
         f.deploy().unwrap();
-        fs::write(f.dir.path().join("lib/A/a.txt"), "version two").unwrap();
+        // the same size and the same timestamp, as on a filesystem with coarse timestamps (this failed on GitHub's runners)
+        let source = f.dir.path().join("lib/A/a.txt");
+        let stamp = fs::metadata(&source).unwrap().modified().unwrap();
+        fs::write(&source, "version two").unwrap();
+        fs::File::options().write(true).open(&source).unwrap().set_modified(stamp).unwrap();
         f.deploy().unwrap();
         assert_eq!(f.read("a.txt"), "version two");
         let backups = list_backups(&f.state_file, None).unwrap();

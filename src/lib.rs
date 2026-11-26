@@ -300,7 +300,10 @@ pub fn deployment_source_info(source: &Path, previous: &[DeployedFile]) -> Resul
     let metadata = fs::metadata(source)?;
     let canonical = source.canonicalize()?;
     let modified = metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|duration| duration.as_nanos());
-    let reusable = modified.and_then(|mtime| previous.iter().find(|entry| entry.source_path.as_ref() == Some(&canonical) && entry.source_size == Some(metadata.len()) && entry.source_mtime_ns == Some(mtime)).map(|entry| entry.sha256.clone()));
+    // A file changed in the last few seconds is hashed again even when its size and time match: on filesystems with coarse timestamps
+    // a same-size edit right after the last deploy keeps both, and the old hash would then be recorded for the new contents.
+    let settled = modified.filter(|mtime| SystemTime::now().duration_since(UNIX_EPOCH).is_ok_and(|now| now.as_nanos().saturating_sub(*mtime) > 3_000_000_000));
+    let reusable = settled.and_then(|mtime| previous.iter().find(|entry| entry.source_path.as_ref() == Some(&canonical) && entry.source_size == Some(metadata.len()) && entry.source_mtime_ns == Some(mtime)).map(|entry| entry.sha256.clone()));
     let digest = match reusable { Some(value) => value, None => hash_file(source)? };
     Ok((digest, canonical, metadata.len(), modified))
 }
@@ -464,7 +467,12 @@ mod tests {
         let (digest, canonical, size, mtime) = deployment_source_info(&path, &[]).unwrap();
         assert_eq!(size, 3);
         let cached = DeployedFile { path: PathBuf::from("f76i1.ba2"), sha256: "cached-hash".into(), symlink_target: None, source_path: Some(canonical.clone()), source_size: Some(size), source_mtime_ns: mtime, original: None, original_build: None };
-        assert_eq!(deployment_source_info(&path, std::slice::from_ref(&cached)).unwrap().0, "cached-hash");
+        assert_eq!(deployment_source_info(&path, std::slice::from_ref(&cached)).unwrap().0, digest, "a file changed moments ago is hashed again: a same-size edit may share its timestamp");
+        let old = SystemTime::now() - std::time::Duration::from_secs(60);
+        fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let mtime = Some(old.duration_since(UNIX_EPOCH).unwrap().as_nanos());
+        let cached = DeployedFile { source_mtime_ns: mtime, ..cached };
+        assert_eq!(deployment_source_info(&path, std::slice::from_ref(&cached)).unwrap().0, "cached-hash", "a settled file with the same size and time keeps its hash");
         fs::write(&path, b"abcdef").unwrap();
         let (fresh, _, new_size, _) = deployment_source_info(&path, &[cached]).unwrap();
         assert_eq!(new_size, 6);
