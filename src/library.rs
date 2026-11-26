@@ -135,6 +135,45 @@ pub fn import_ba2(state: &mut State, state_file: &Path, path: &Path) -> Result<A
     Ok(Added { names, message: format!("Imported {kind} BA2 {name} ({} entries). Deploy to apply it.", entries.len()) })
 }
 
+/// Import one path by what it is: a folder as a loose-file mod, a `.ba2` as an archive mod, a `.zip`, `.7z` or `.rar` by unpacking it.
+pub fn import_any(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
+    let extension = path.extension().map(|ext| ext.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if path.is_dir() { return import_folder(state, state_file, path); }
+    match extension.as_str() {
+        "ba2" => import_ba2(state, state_file, path),
+        "zip" | "7z" | "rar" => import_archive(state, state_file, path),
+        _ => anyhow::bail!("not a mod folder, .ba2, .zip, .7z or .rar"),
+    }
+}
+
+/// The result of importing several paths at once, such as files dropped onto the window.
+#[derive(Debug)]
+pub struct Imports { pub imported: Vec<String>, pub failed: Vec<(String, String)> }
+impl Imports {
+    pub fn summary(&self) -> String {
+        let failed = self.failed.iter().map(|(name, error)| format!("{name}: {error}")).collect::<Vec<_>>().join("; ");
+        match (self.imported.len(), self.failed.len()) {
+            (0, 0) => "Nothing to import".into(),
+            (_, 0) => format!("Imported {}. Deploy to apply.", self.imported.join(", ")),
+            (0, _) => format!("Nothing was imported. {failed}"),
+            _ => format!("Imported {}. Not imported: {failed}", self.imported.join(", ")),
+        }
+    }
+}
+
+/// Import each path with [`import_any`]. One that fails does not stop the others; each import is complete or not there at all.
+pub fn import_paths(state: &mut State, state_file: &Path, paths: &[PathBuf]) -> Imports {
+    let mut result = Imports { imported: Vec::new(), failed: Vec::new() };
+    for path in paths {
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+        match import_any(state, state_file, path) {
+            Ok(added) => result.imported.extend(added.names),
+            Err(error) => result.failed.push((name, format!("{error:#}"))),
+        }
+    }
+    result
+}
+
 /// Extract a BA2 into a new loose-file mod called `<archive name> - Extracted`. The paths inside the archive are kept exactly, top
 /// folder included, because they are the paths the files need under `Data`.
 pub fn extract_ba2(state: &mut State, state_file: &Path, archive: &Path) -> Result<Added> {
@@ -319,6 +358,24 @@ mod tests {
     fn saved(state_file: &Path) -> State { serde_json::from_slice(&fs::read(state_file).unwrap()).unwrap() }
     fn leftovers(state_file: &Path) -> Vec<String> {
         fs::read_dir(mods_dir(state_file)).map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn several_paths_import_by_kind_and_one_failure_does_not_stop_the_rest() {
+        let (dir, mut state, state_file) = setup("lib-import-paths");
+        dir.write("drop/Rocks/Meshes/rock.nif", b"mesh");
+        let notes = dir.write("drop/notes.txt", b"x");
+        import_folder(&mut state, &state_file, &dir.path().join("drop/Rocks")).unwrap();
+        pack_mod(&mut state, &state_file, 0).unwrap();
+        let archive = dir.path().join("drop/Pack.ba2");
+        fs::copy(mods_dir(&state_file).join("Rocks.ba2"), &archive).unwrap();
+        dir.write("drop/Trees/tree.nif", b"tree");
+        let result = import_paths(&mut state, &state_file, &[dir.path().join("drop/Trees"), notes, archive, dir.path().join("drop/Rocks")]);
+        assert_eq!(result.imported, ["Trees", "Pack.ba2"]);
+        assert_eq!(result.failed.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["notes.txt", "Rocks"]);
+        let summary = result.summary();
+        assert!(summary.starts_with("Imported Trees, Pack.ba2. Not imported: notes.txt: not a mod folder") && summary.contains("Rocks: a mod named 'Rocks' already exists"), "{summary}");
+        assert_eq!(import_paths(&mut state, &state_file, &[]).summary(), "Nothing to import");
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub const MEDIUM_SPECIFIC: &[(&str, Frontend, &str)] = &[
     ("Pip-Boy colors: graphical color picker and hex entry", Frontend::Gui, "the TUI edits the same three RGB channels with keys and a typed hex code"),
     ("Themes: per-color picker", Frontend::Gui, "the TUI edits any color with a `role=#hex` command"),
     ("Mods: drag and drop reordering with the mouse", Frontend::Gui, "the TUI reorders with the move, top, bottom and enabled-first keys"),
+    ("Mods: importing by dropping folders and archives onto the window", Frontend::Gui, "the TUI imports the same kinds with i, a and b and a typed path"),
     ("Pip-Boy and theme live preview in 24-bit color", Frontend::Tui, "needs a truecolor terminal; the TUI says so when it is missing"),
 ];
 

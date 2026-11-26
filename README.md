@@ -75,7 +75,7 @@ The list order is the load order. Mods are deployed first to last and a later mo
 - jump a mod to the top or the bottom of the whole list;
 - move all enabled mods to the top, keeping their order, with the disabled mods following in theirs. This does not change which mod wins any conflict, because the enabled mods keep their order relative to each other.
 
-In the GUI you can also drag a mod by its handle (the three bars at the start of its row) and drop it anywhere in the list. A line shows where it will land and a label shows the load order it will get. The list scrolls when you drag near its top or bottom edge, and Escape cancels the drag. Dropping a mod where it already is changes nothing.
+In the GUI you can also drop mod folders, `.ba2` files and ZIP/7z/RAR archives from a file manager anywhere onto the window to import them; each one is imported on its own, so one bad file does not stop the rest. You can also drag a mod by its handle (the three bars at the start of its row) and drop it anywhere in the list. A line shows where it will land and a label shows the load order it will get. The list scrolls when you drag near its top or bottom edge, and Escape cancels the drag. Dropping a mod where it already is changes nothing.
 
 Reordering only queues a deployment. Apply it once, from the Deploy button or the `d` key, after you have made all your changes.
 

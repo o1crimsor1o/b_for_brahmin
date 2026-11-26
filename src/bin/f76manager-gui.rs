@@ -96,6 +96,20 @@ impl GuiApp {
     }
     fn import_folder(&mut self, source: &Path) -> anyhow::Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> anyhow::Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); self.page = Feature::Mods; Ok(()) }
+    /// Import what was dropped onto the window (folders, BA2s, ZIP/7z/RAR), and show a hint while files are dragged over it.
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let (hovering, dropped): (usize, Vec<PathBuf>) = ctx.input(|input| (input.raw.hovered_files.len(), input.raw.dropped_files.iter().filter_map(|file| file.path.clone()).collect()));
+        if hovering > 0 {
+            let screen = ctx.screen_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-hint")));
+            painter.rect_filled(screen, 0.0, Color32::from_black_alpha(170));
+            painter.text(screen.center(), egui::Align2::CENTER_CENTER, format!("Drop to import {} into the mod library\n(folders, .ba2, .zip, .7z, .rar)", if hovering == 1 { "it".to_string() } else { format!("these {hovering}") }), egui::FontId::proportional(22.0), Color32::WHITE);
+        }
+        if dropped.is_empty() { return; }
+        let result = library::import_paths(&mut self.state, &self.state_file, &dropped);
+        self.notice = result.summary();
+        if !result.imported.is_empty() { self.page = Feature::Mods; self.refresh_health(health::Scan::Cheap); }
+    }
     /// While the Tweaks or Pip-Boy page is open, re-read the INI files when they were edited outside the manager (at most once per
     /// [`WATCH_INTERVAL`](f76manager_tui::ini_docs::WATCH_INTERVAL)).
     fn watch_ini(&mut self) {
@@ -191,6 +205,7 @@ impl GuiApp {
 
 impl eframe::App for GuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_dropped_files(ctx);
         if matches!(self.page, Feature::Tweaks | Feature::Pipboy) { self.watch_ini(); ctx.request_repaint_after(f76manager_tui::ini_docs::WATCH_INTERVAL); }
         let active = self.active_theme();
         if self.applied_theme.as_ref() != Some(&active) { ctx.set_visuals(theme_visuals(&active)); self.applied_theme = Some(active); }
@@ -968,7 +983,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(data_dir.data_dir())?;
     let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
     state_lock.try_lock_exclusive().context("F76 Manager is already open; close the other GUI/TUI instance before starting this one")?;
-    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]), ..Default::default() };
+    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]).with_drag_and_drop(true), ..Default::default() };
     eframe::run_native("F76 Manager", options, Box::new(move |_cc| Ok(Box::new(GuiApp::new(state_lock)))))?;
     Ok(())
 }
@@ -1106,6 +1121,23 @@ mod gui_feature_tests {
         let output = ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Dashboard)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         for expected in ["1 of 2 enabled", "Open Mods", "Open Groups", "Open Profiles"] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
+    }
+
+    #[test]
+    fn dropping_folders_and_files_onto_the_window_imports_them() {
+        let sandbox = Sandbox::new("drop");
+        let mut app = sandbox.app(&[]);
+        fs::create_dir_all(sandbox.0.join("drop/Rocks")).unwrap();
+        fs::write(sandbox.0.join("drop/Rocks/rock.nif"), "mesh").unwrap();
+        fs::write(sandbox.0.join("drop/readme.txt"), "x").unwrap();
+        let ctx = egui::Context::default();
+        let dropped = ["drop/Rocks", "drop/readme.txt"].map(|path| egui::DroppedFile { path: Some(sandbox.0.join(path)), ..Default::default() }).to_vec();
+        let _ = ctx.run(egui::RawInput { dropped_files: dropped, ..Default::default() }, |ctx| app.handle_dropped_files(ctx));
+        assert!(app.notice.starts_with("Imported Rocks. Not imported: readme.txt"), "{}", app.notice);
+        assert_eq!(app.page, Feature::Mods);
+        assert!(sandbox.0.join("state/f76manager-mods/Rocks/rock.nif").is_file());
+        let _ = ctx.run(egui::RawInput { hovered_files: vec![egui::HoveredFile::default()], ..Default::default() }, |ctx| app.handle_dropped_files(ctx));
+        assert_eq!(app.state.mods.len(), 1, "hovering imports nothing");
     }
 
     #[test]

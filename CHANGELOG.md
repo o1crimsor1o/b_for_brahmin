@@ -3,6 +3,20 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.13.0 (2026-11-25)
+
+### Added
+
+- Drag and drop import in the GUI. Drop mod folders, `.ba2` files and
+  ZIP/7z/RAR archives from a file manager onto the window to import them. A
+  hint covers the window while files are dragged over it. Each dropped item
+  is imported on its own, so one that fails (an unsupported file, a name
+  already in the library) does not stop the others, and the status bar says
+  which ones were not imported and why. The Mods page opens afterwards.
+- The import-by-kind logic is shared (`library::import_any` and
+  `library::import_paths`). Drag and drop is recorded as GUI-only in
+  `features.rs`, since the TUI imports the same kinds with `i`, `a` and `b`.
+
 ## 0.12.0 (2026-11-25)
 
 ### Added
