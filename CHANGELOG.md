@@ -3,6 +3,22 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.25.0 (2026-11-26)
+
+### Added
+
+- Animation previews on the Archives page. An `.hkx` animation (a Havok
+  tagfile with a spline-compressed clip, as Fallout 76 ships them) plays in
+  a loop on its skeleton, drawn as bones. When the clip has no skeleton of
+  its own, the actor's `characterassets/skeleton.hkx` is looked up in the
+  same archive, the game's `Data` folder and its animation archives;
+  first-person clips use the first-person skeleton and human-based actors
+  the human one. A skeleton file shows its rest pose. The TUI pauses with
+  `Space` and turns the view with the mesh keys; the GUI has Pause and turns
+  the view by dragging. Behavior graphs, character and project files, older
+  packfiles and Havok's lossless-compressed clips are named instead of
+  played. The reader is a port of the original F76Manager's.
+
 ## 0.24.0 (2026-11-26)
 
 ### Added
