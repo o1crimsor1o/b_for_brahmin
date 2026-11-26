@@ -4,7 +4,7 @@
 //! folder and in the game's animation archives. Ported from the original F76Manager's `HkxAnimationReader` (MIT). Old binary
 //! packfiles and uncompressed clips are not read.
 
-use crate::{ba2, mesh::{Camera, Mesh}, preview::Image};
+use crate::{ba2, mesh::{self, Camera, Mesh}, preview::Image, tr};
 use anyhow::{Context, Result};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}};
 
@@ -423,7 +423,10 @@ fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     [ix * qw + iw * -qx + iy * -qz - iz * -qy, iy * qw + iw * -qy + iz * -qx - ix * -qz, iz * qw + iw * -qz + ix * -qy - iy * -qx]
 }
 /// World positions of every bone for one frame's local poses.
-fn world_positions(skeleton: &Skeleton, locals: &[Pose]) -> Vec<[f32; 3]> {
+#[cfg(test)]
+fn world_positions(skeleton: &Skeleton, locals: &[Pose]) -> Vec<[f32; 3]> { world_poses(skeleton, locals).into_iter().map(|pose| pose.t).collect() }
+/// World transforms of every bone for one frame's local poses.
+fn world_poses(skeleton: &Skeleton, locals: &[Pose]) -> Vec<Pose> {
     let mut world: Vec<Pose> = Vec::with_capacity(locals.len());
     for (bone, local) in locals.iter().enumerate() {
         let pose = match skeleton.parents[bone].filter(|parent| *parent < bone) {
@@ -433,14 +436,48 @@ fn world_positions(skeleton: &Skeleton, locals: &[Pose]) -> Vec<[f32; 3]> {
         };
         world.push(pose);
     }
-    world.into_iter().map(|pose| pose.t).collect()
+    world
 }
+
+/// A 3x4 affine matrix, rows of (x, y, z, translation).
+type Affine = [[f32; 4]; 3];
+fn affine(pose: &Pose) -> Affine {
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| rotate(pose.r, axis));
+    let mut out = [[0.0; 4]; 3];
+    for row in 0..3 { for column in 0..3 { out[row][column] = axes[column][row] * pose.s[column]; } out[row][3] = pose.t[row]; }
+    out
+}
+fn compose(a: &Affine, b: &Affine) -> Affine {
+    let mut out = [[0.0; 4]; 3];
+    for row in 0..3 { for column in 0..4 {
+        out[row][column] = (0..3).map(|k| a[row][k] * b[k][column]).sum::<f32>() + if column == 3 { a[row][3] } else { 0.0 };
+    } }
+    out
+}
+fn invert(m: &Affine) -> Affine {
+    let [a, b, c] = [m[0][0], m[0][1], m[0][2]]; let [d, e, f] = [m[1][0], m[1][1], m[1][2]]; let [g, h, i] = [m[2][0], m[2][1], m[2][2]];
+    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    if det.abs() < 1e-12 { return [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]; }
+    let r = [[(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det], [(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det], [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det]];
+    let t = [m[0][3], m[1][3], m[2][3]];
+    let mut out = [[0.0; 4]; 3];
+    for row in 0..3 { for column in 0..3 { out[row][column] = r[row][column]; } out[row][3] = -(0..3).map(|k| r[row][k] * t[k]).sum::<f32>(); }
+    out
+}
+fn apply(m: &Affine, p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|row| m[row][0] * p[0] + m[row][1] * p[1] + m[row][2] * p[2] + m[row][3]) }
 
 // ---- the public part
 
 /// A posed skeleton over time: bone positions for every frame.
 #[derive(Clone, Debug)]
-pub struct Animation { parents: Vec<Option<usize>>, frames: Vec<Vec<[f32; 3]>>, pub duration: f32, pub description: String, bounds: ([f32; 3], f32) }
+pub struct Animation {
+    parents: Vec<Option<usize>>, frames: Vec<Vec<[f32; 3]>>, pub duration: f32, pub description: String, bounds: ([f32; 3], f32),
+    /// Bone world transforms per frame and the inverse of each bone's rest (reference) transform, for posing a body.
+    world: Vec<Vec<Pose>>, inverse_rest: Vec<Affine>, names: Vec<String>,
+    /// The actor's body; each of its skin bones is mapped to the skeleton bone it follows, with the constant part of its skin matrix
+    /// (see [`attach_body`]).
+    body: Option<(Mesh, Vec<Option<usize>>, Vec<Affine>)>,
+}
 
 impl Animation {
     pub fn frame_count(&self) -> usize { self.frames.len() }
@@ -449,8 +486,38 @@ impl Animation {
         if self.frames.len() <= 1 || self.duration <= 0.0 { return 0; }
         ((seconds.rem_euclid(self.duration) / self.duration) * (self.frames.len() - 1) as f32).round() as usize
     }
-    /// Draw frame `frame` as bones. Every frame is framed the same way, so the skeleton moves instead of the view.
+    /// Skin bones of the posed body that no skeleton bone matches (they keep their rest position).
+    #[doc(hidden)]
+    pub fn unmatched_body_bones(&self) -> Vec<String> {
+        self.body.as_ref().and_then(|(body, map, _)| body.skin.as_ref().map(|skin| skin.bones.iter().zip(map).filter(|(_, bone)| bone.is_none()).map(|(name, _)| name.clone()).collect())).unwrap_or_default()
+    }
+    /// Whether a body mesh is posed (otherwise the bones are drawn).
+    pub fn has_body(&self) -> bool { self.body.is_some() }
+    /// The body posed at `frame`: each vertex moved by its bones' change from the rest pose, weighted. Unskinned shapes are left out.
+    fn posed_body(&self, frame: usize) -> Option<Mesh> {
+        let (body, map, fixed) = self.body.as_ref()?;
+        let skin = body.skin.as_ref()?;
+        let world = &self.world[frame.min(self.world.len() - 1)];
+        let matrices: Vec<Option<Affine>> = map.iter().zip(fixed).map(|(bone, fixed)| bone.map(|bone| compose(&affine(&world[bone]), fixed))).collect();
+        let positions: Vec<[f32; 3]> = skin.rest.iter().enumerate().map(|(vertex, rest)| {
+            let (mut sum, mut total) = ([0.0f32; 3], 0.0f32);
+            for k in 0..4 {
+                let weight = skin.weights[vertex][k];
+                let Some(Some(matrix)) = matrices.get(usize::from(skin.joints[vertex][k])) else { continue };
+                if weight <= 0.0 { continue; }
+                let moved = apply(matrix, *rest);
+                for axis in 0..3 { sum[axis] += moved[axis] * weight; }
+                total += weight;
+            }
+            if total > 0.0 { sum.map(|value| value / total) } else { *rest }
+        }).collect();
+        let keep: Vec<usize> = (0..body.triangles.len()).filter(|triangle| body.triangle_shape.get(*triangle).and_then(|shape| skin.skinned_shape.get(*shape as usize)).copied().unwrap_or(false)).collect();
+        Some(Mesh { positions, triangles: keep.iter().map(|at| body.triangles[*at]).collect(), triangle_shape: keep.iter().map(|at| body.triangle_shape[*at]).collect(), uvs: body.uvs.clone(), textures: body.textures.clone(), fixed_bounds: Some(self.bounds), ..Mesh::default() })
+    }
+    /// Draw frame `frame`: the posed body when there is one, otherwise the bones. Every frame is framed the same way, so the actor moves
+    /// instead of the view.
     pub fn render(&self, frame: usize, camera: Camera, width: u32, height: u32) -> Image {
+        if let Some(body) = self.posed_body(frame) { return body.render(camera, width, height); }
         let positions = &self.frames[frame.min(self.frames.len() - 1)];
         let mesh = Mesh { bones: positions.iter().zip(&self.parents).map(|(point, parent)| (*point, *parent)).collect(), description: self.description.clone(), fixed_bounds: Some(self.bounds), ..Mesh::default() };
         mesh.render(camera, width, height)
@@ -527,10 +594,10 @@ pub fn read_hkx(bytes: &[u8], name: &str, sources: &Sources) -> Result<Animation
         let kinds: Vec<String> = doc.list(&doc.field(&container, "animations")).iter().map(|animation| doc.type_name(animation).to_string()).collect();
         if let Some(kind) = kinds.iter().find(|kind| !kind.is_empty()) { anyhow::bail!("{name} is stored as {kind}; only spline-compressed animations can be previewed"); }
         let skeleton = own.context("the file has neither an animation nor a skeleton")?;
-        return Ok(build(&skeleton, vec![skeleton.reference.clone()], 0.0, format!("skeleton, {} bones, rest pose", skeleton.names.len())));
+        return Ok(build(&skeleton, vec![skeleton.reference.clone()], 0.0, tr!("skeleton, {bones} bones, rest pose", bones = skeleton.names.len())));
     };
     let (skeleton, from) = match own {
-        Some(skeleton) => (Arc::new(skeleton), "its own skeleton".to_string()),
+        Some(skeleton) => (Arc::new(skeleton), tr!("its own skeleton").to_string()),
         None => find_skeleton(name, sources).context("the animation has no skeleton and none was found for its actor (meshes/actors/<name>/characterassets/skeleton.hkx in this archive or the game's)")?,
     };
     let (tracks, authored) = decompress(&clip);
@@ -554,22 +621,146 @@ pub fn read_hkx(bytes: &[u8], name: &str, sources: &Sources) -> Result<Animation
         }
         locals
     }).collect();
-    let description = format!("{:.1} s, {} frames, {} bones from {from}", duration, poses.len(), skeleton.names.len());
+    let description = tr!("{seconds} s, {frames} frames, {bones} bones from {from}", seconds = format!("{duration:.1}"), frames = poses.len(), bones = skeleton.names.len(), from);
     Ok(build(&skeleton, poses, duration, description))
 }
 
 fn build(skeleton: &Skeleton, poses: Vec<Vec<Pose>>, duration: f32, description: String) -> Animation {
-    let frames: Vec<Vec<[f32; 3]>> = poses.iter().map(|locals| world_positions(skeleton, locals)).collect();
+    let world: Vec<Vec<Pose>> = poses.iter().map(|locals| world_poses(skeleton, locals)).collect();
+    let frames: Vec<Vec<[f32; 3]>> = world.iter().map(|frame| frame.iter().map(|pose| pose.t).collect()).collect();
+    let inverse_rest = world_poses(skeleton, &skeleton.reference).iter().map(|pose| invert(&affine(pose))).collect();
     let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
     for point in frames.iter().flatten() { for axis in 0..3 { low[axis] = low[axis].min(point[axis]); high[axis] = high[axis].max(point[axis]); } }
     let center = [0, 1, 2].map(|axis| if low[axis] <= high[axis] { (low[axis] + high[axis]) / 2.0 } else { 0.0 });
     let radius = frames.iter().flatten().map(|point| (0..3).map(|axis| (point[axis] - center[axis]).powi(2)).sum::<f32>().sqrt()).fold(0.0f32, f32::max).max(1e-3);
-    Animation { parents: skeleton.parents.iter().enumerate().map(|(bone, parent)| parent.filter(|parent| *parent < bone)).collect(), frames, duration, description, bounds: (center, radius) }
+    Animation { parents: skeleton.parents.iter().enumerate().map(|(bone, parent)| parent.filter(|parent| *parent < bone)).collect(), frames, duration, description, bounds: (center, radius), world, inverse_rest, names: skeleton.names.clone(), body: None }
 }
 
-/// Read the HKX entry `name` of `archive`.
+/// How likely a NIF under the actor's folder is to be its body (after the original F76Manager's ranking).
+fn body_rank(path: &str, actor: &str) -> i32 {
+    let lower = path.to_lowercase();
+    let name = Path::new(&lower).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut rank = ["body", "skin", "naked", "base"].iter().filter(|hint| name.contains(*hint)).count() as i32 * 100;
+    if name == actor { rank += 80; }
+    if lower.contains("/characterassets/") { rank += 20; }
+    for (word, penalty) in [("replace", 40), ("armour", 30), ("armor", 30), ("helmet", 30), ("hair", 30), ("fx", 50), ("particle", 50)] { if name.contains(word) { rank -= penalty; } }
+    if name.contains("head") && !name.contains("body") { rank -= 20; }
+    if name.starts_with("1stperson") { rank -= 10; }
+    rank
+}
+
+/// The actor's body mesh for a skeleton: the best-ranked NIF under `meshes/actors/<actor>/` whose skin bones are mostly the skeleton's
+/// (at least 8 and 40%), from the animation's archive and its neighbours, the game's loose `Data` and the game's mesh archives.
+fn find_body(name: &str, names: &[String], sources: &Sources) -> Option<(Mesh, String)> {
+    let root = actor_root(name)?;
+    let actor = root.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
+    let wanted = |path: &str| { let lower = path.replace('\\', "/").to_lowercase(); lower.starts_with(&root) && lower.ends_with(".nif") && !lower.contains("/animations/") && !lower.ends_with("skeleton.nif") && !lower.contains("skeleton_female") };
+    let mut archives: Vec<PathBuf> = Vec::new();
+    let ba2s_in = |dir: &Path, only_meshes: bool| { let mut found: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| crate::is_ba2_file(path) && (!only_meshes || path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("meshes")))).collect(); found.sort(); found };
+    if let Some(archive) = sources.archive { archives.push(archive.to_path_buf()); if let Some(dir) = archive.parent() { archives.extend(ba2s_in(dir, false)); } }
+    if let Some(data) = sources.game_data { archives.extend(ba2s_in(data, true)); }
+    let mut seen = std::collections::HashSet::new();
+    archives.retain(|path| seen.insert(path.clone()));
+    // (rank, path, where it is: an archive or loose under game_data)
+    let mut candidates: Vec<(i32, String, Option<PathBuf>)> = Vec::new();
+    for archive in &archives {
+        let Ok(index) = ba2::index(archive) else { continue };
+        if !index.is_general() { continue; }
+        candidates.extend(index.names().iter().filter(|path| wanted(path)).map(|path| (body_rank(&path.replace('\\', "/"), &actor), path.clone(), Some(archive.clone()))));
+    }
+    if let Some(data) = sources.game_data {
+        candidates.extend(walkdir::WalkDir::new(data.join(&root)).into_iter().flatten().filter(|entry| entry.file_type().is_file()).filter_map(|entry| entry.path().strip_prefix(data).ok().map(|relative| relative.to_string_lossy().replace('\\', "/"))).filter(|path| wanted(path)).map(|path| (body_rank(&path, &actor), path, None)));
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(&b.1)));
+    let skeleton: std::collections::HashSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    candidates.into_iter().take(8).find_map(|(_, path, archive)| {
+        let bytes = match &archive { Some(archive) => ba2::read_entry(archive, &path).ok()?, None => std::fs::read(sources.game_data?.join(&path)).ok()? };
+        let mut body = mesh::read_nif(&bytes).ok()?;
+        let skin = body.skin.as_ref()?;
+        // count each bone name once, and a `_skin` helper as matched when the skeleton has its base bone
+        let unique: std::collections::HashSet<String> = skin.bones.iter().map(|bone| bone.to_lowercase()).collect();
+        let matched = unique.iter().filter(|bone| skeleton.contains(*bone) || bone.strip_suffix("_skin").is_some_and(|base| skeleton.contains(base))).count();
+        if matched < 8 || (matched as f32) < 0.4 * unique.len() as f32 { return None; }
+        body.load_textures(&mesh::Sources { archive: archive.as_deref(), game_data: sources.game_data });
+        Some((body, path))
+    })
+}
+
+/// The actor's `skeleton.nif`: each node's parent (by name, lower case), giving the full tree including the `_skin` helper bones that
+/// the HKX skeleton and the body's own flat node list leave out, and each node's world transform in the rest pose bodies are skinned
+/// in (which can differ from the HKX skeleton's reference pose).
+#[derive(Default)]
+struct NifSkeleton { parents: HashMap<String, String>, rest: HashMap<String, Affine> }
+fn nif_skeleton(name: &str, sources: &Sources) -> NifSkeleton {
+    let Some(root) = actor_root(name) else { return NifSkeleton::default() };
+    let mut archives: Vec<PathBuf> = sources.archive.map(Path::to_path_buf).into_iter().collect();
+    if let Some(data) = sources.game_data { let mut game: Vec<PathBuf> = std::fs::read_dir(data).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("meshes")) && crate::is_ba2_file(path)).collect(); game.sort(); archives.extend(game); }
+    for candidate in [format!("{root}characterassets/skeleton.nif"), "meshes/actors/character/characterassets/skeleton.nif".to_string()] {
+        let bytes = sources.game_data.and_then(|data| std::fs::read(data.join(&candidate)).ok())
+            .or_else(|| archives.iter().find(|archive| ba2::index(archive).is_ok_and(|index| index.contains(&candidate))).and_then(|archive| ba2::read_entry(archive, &candidate).ok()));
+        let Some(skeleton) = bytes.and_then(|bytes| mesh::read_nif(&bytes).ok()) else { continue };
+        let parents: HashMap<String, String> = skeleton.bones.iter().enumerate().filter_map(|(at, (_, up))| Some((skeleton.bone_names.get(at)?.to_lowercase(), skeleton.bone_names.get((*up)?)?.to_lowercase()))).collect();
+        let rest = skeleton.bone_names.iter().zip(&skeleton.bone_world).map(|(name, world)| (name.to_lowercase(), *world)).collect();
+        if !parents.is_empty() { return NifSkeleton { parents, rest }; }
+    }
+    NifSkeleton::default()
+}
+
+/// Pose `body` with this animation: map its skin bones to skeleton bones by name and frame the posed body.
+fn attach_body(animation: &mut Animation, body: Mesh, nif: &NifSkeleton) {
+    let nif_parents = &nif.parents;
+    let Some(skin) = body.skin.as_ref() else { return };
+    // helper bones such as `Neck_skin` ride on the skeleton bone of the same name without the suffix
+    let find = |wanted: &str| animation.names.iter().position(|name| name.eq_ignore_ascii_case(wanted));
+    // and helper bones with no such bone follow their nearest ancestor in the body's node tree that the skeleton has
+    let by_name = |bone: &str| find(bone).or_else(|| bone.to_lowercase().strip_suffix("_skin").and_then(&find));
+    // ... found through the body's node tree, or else through the actor's skeleton.nif
+    let through_nif = |bone: &str| { let mut at = bone.to_lowercase(); for _ in 0..64 { at = nif_parents.get(&at)?.clone(); if let Some(found) = by_name(&at) { return Some(found); } } None };
+    let map: Vec<Option<usize>> = skin.bones.iter().enumerate().map(|(at, bone)| by_name(bone).or_else(|| skin.ancestors.get(at).and_then(|chain| chain.iter().find_map(|up| by_name(up)))).or_else(|| through_nif(bone))).collect();
+    // Skin bone b of a shape follows skeleton bone s. Its vertices are in the shape's own space; S maps that space to the model, and
+    // is found from any bone of the shape whose model rest pose is known (skeleton.nif, else the HKX reference): S = rest * to_bone.
+    // Then b's skin matrix is pose_s(frame) * rest_s^-1 * S, where rest_s is s's rest pose as the body was skinned (S * to_bone_s^-1
+    // when the shape has s itself, else skeleton.nif or the HKX reference). For b = s this is exactly pose_s(frame) * to_bone_s.
+    let model_rest = |name: &str| -> Option<Affine> {
+        nif.rest.get(&name.to_lowercase()).copied().or_else(|| animation.names.iter().position(|known| known.eq_ignore_ascii_case(name)).map(|bone| invert(&animation.inverse_rest[bone])))
+    };
+    let identity: Affine = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+    let shapes = skin.bone_shape.iter().copied().max().map_or(0, |last| last as usize + 1);
+    let shape_to_model: Vec<Affine> = (0..shapes).map(|shape| {
+        (0..skin.bones.len()).filter(|at| skin.bone_shape[*at] as usize == shape)
+            .find_map(|at| Some(compose(&model_rest(&skin.bones[at])?, &skin.to_bone[at]?))).unwrap_or(identity)
+    }).collect();
+    let fixed: Vec<Affine> = (0..skin.bones.len()).map(|entry| {
+        let Some(s) = map[entry] else { return identity };
+        let shape = skin.bone_shape[entry] as usize;
+        let s_name = &animation.names[s];
+        let own = (0..skin.bones.len()).find(|at| skin.bone_shape[*at] as usize == shape && skin.bones[*at].eq_ignore_ascii_case(s_name)).and_then(|at| skin.to_bone[at]);
+        if let (true, Some(to_bone)) = (skin.bones[entry].eq_ignore_ascii_case(s_name), skin.to_bone[entry]) { return to_bone; }
+        let rest_s = match own { Some(to_bone) => compose(&shape_to_model[shape], &invert(&to_bone)), None => model_rest(s_name).unwrap_or_else(|| invert(&animation.inverse_rest[s])) };
+        compose(&invert(&rest_s), &shape_to_model[shape])
+    }).collect();
+    animation.body = Some((body, map, fixed));
+    // frame the body as posed in the first frame, with room to move
+    if let Some(posed) = animation.posed_body(0) {
+        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for point in &posed.positions { for axis in 0..3 { low[axis] = low[axis].min(point[axis]); high[axis] = high[axis].max(point[axis]); } }
+        if low[0] <= high[0] {
+            let center = [0, 1, 2].map(|axis| (low[axis] + high[axis]) / 2.0);
+            let radius = posed.positions.iter().map(|point| (0..3).map(|axis| (point[axis] - center[axis]).powi(2)).sum::<f32>().sqrt()).fold(0.0f32, f32::max);
+            animation.bounds = (center, (radius * 1.15).max(animation.bounds.1).max(1e-3));
+        }
+    }
+}
+
+/// Read the HKX entry `name` of `archive`, and pose the actor's body with it when one is found (see [`find_body`]).
 pub fn from_archive(archive: &Path, name: &str, game_data: Option<&Path>) -> Result<Animation> {
-    read_hkx(&ba2::read_entry(archive, name)?, name, &Sources { archive: Some(archive), game_data })
+    let sources = Sources { archive: Some(archive), game_data };
+    let mut animation = read_hkx(&ba2::read_entry(archive, name)?, name, &sources)?;
+    if let Some((body, path)) = find_body(name, &animation.names, &sources) {
+        attach_body(&mut animation, body, &nif_skeleton(name, &sources));
+        animation.description += &tr!(", posed on {path}", path);
+    }
+    Ok(animation)
 }
 
 /// A two-bone skeleton (`root` at z = 10 and `arm` 5 along x from it) as a minimal TAG0 tagfile, for tests here and in the frontends.
@@ -685,6 +876,28 @@ mod tests {
         assert_eq!(animation.description, "skeleton, 2 bones, rest pose");
         assert_eq!(animation.frames, vec![vec![[0.0, 0.0, 10.0], [5.0, 0.0, 10.0]]]);
         assert!(animation.render(0, Camera::default(), 32, 32).rgba.chunks(4).any(|pixel| pixel == [120, 200, 255, 255]), "the bone is drawn");
+    }
+
+    #[test]
+    fn a_skinned_body_follows_its_bones_through_the_skin_transforms() {
+        let skeleton = Skeleton { names: vec!["root".into(), "arm".into()], parents: vec![None, Some(0)], reference: vec![Pose::default(), Pose { t: [5.0, 0.0, 0.0], ..Pose::default() }] };
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let turned = vec![Pose { r: [0.0, 0.0, half, half], ..Pose::default() }, skeleton.reference[1]];
+        let mut animation = build(&skeleton, vec![skeleton.reference.clone(), turned], 1.0, String::new());
+        // one triangle around the arm, weighted fully to it, stored in a shape space shifted 100 down (as game bodies are)
+        let positions = vec![[5.0, 0.0, -100.0], [6.0, 0.0, -100.0], [5.0, 1.0, -100.0]];
+        let to_bone = |x: f32| Some([[1.0, 0.0, 0.0, -x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 100.0]]);
+        let skin = mesh::Skin { bones: vec!["root".into(), "Arm_skin".into()], bone_shape: vec![0, 0], ancestors: vec![Vec::new(), Vec::new()], to_bone: vec![to_bone(0.0), to_bone(5.0)],
+            joints: vec![[1, 0, 0, 0]; 3], weights: vec![[1.0, 0.0, 0.0, 0.0]; 3], rest: positions.clone(), skinned_shape: vec![true] };
+        let body = Mesh { positions, triangles: vec![[0, 1, 2]], triangle_shape: vec![0], uvs: vec![[0.0; 2]; 3], shape_textures: vec![Default::default()], textures: vec![None], skin: Some(skin), ..Mesh::default() };
+        attach_body(&mut animation, body, &NifSkeleton::default());
+        assert!(animation.has_body() && animation.unmatched_body_bones().is_empty(), "Arm_skin rides on arm");
+        let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|axis| (a[axis] - b[axis]).abs() < 1e-3);
+        let rest = animation.posed_body(0).unwrap().positions;
+        assert!(close(rest[0], [5.0, 0.0, 0.0]) && close(rest[1], [6.0, 0.0, 0.0]), "the rest frame puts the shape back in model space: {rest:?}");
+        let posed = animation.posed_body(1).unwrap().positions;
+        assert!(close(posed[0], [0.0, 5.0, 0.0]) && close(posed[2], [-1.0, 5.0, 0.0]), "a quarter turn of the root swings the arm's triangle: {posed:?}");
+        assert!(animation.render(1, Camera { yaw: 0.0, pitch: 89.0, zoom: 0.3 }, 96, 96).rgba.chunks(4).any(|pixel| pixel[0] > 40), "the posed body is drawn");
     }
 
     #[test]

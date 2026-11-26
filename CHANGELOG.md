@@ -3,6 +3,22 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.30.0 (2026-11-26)
+
+### Added
+
+- Animations play on the actor's body. The body mesh is found under
+  `meshes/actors/<actor>/` (in the archive, the library and the game's mesh
+  archives), ranked by name like the original F76Manager does and accepted
+  when its skin bones match the skeleton, then drawn textured with each
+  vertex following its bones. Helper bones such as `Neck_skin` follow their
+  skeleton bone, through the actor's `skeleton.nif` when needed, and each
+  shape uses its own skin transforms, so bodies stored in their own space
+  (as the human ones are) pose correctly. Against a sample of the game's
+  actor animations, 60 of 78 were posed on a body; the rest (mostly power
+  armor) still play as bones. Heads are separate meshes in the game and are
+  not added.
+
 ## 0.29.0 (2026-11-26)
 
 ### Added

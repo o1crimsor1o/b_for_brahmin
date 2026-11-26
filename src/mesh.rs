@@ -19,6 +19,9 @@ pub struct Mesh {
     pub positions: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
     pub bones: Vec<([f32; 3], Option<usize>)>,
+    /// The node name of each of `bones` (a skeleton NIF's bone names) and its world transform (rows of x, y, z, translation).
+    pub bone_names: Vec<String>,
+    pub bone_world: Vec<[[f32; 4]; 3]>,
     /// Shape count, vertices and triangles (or bones), for a caption.
     pub description: String,
     /// The center and radius to frame instead of the points' own, so an animation's frames are all framed alike.
@@ -29,6 +32,29 @@ pub struct Mesh {
     pub triangle_shape: Vec<u32>,
     pub shape_textures: Vec<TextureRef>,
     pub textures: Vec<Option<Arc<Image>>>,
+    /// Skinning, when any shape is weighted to bones (a body, armor): used to pose it with an animation.
+    pub skin: Option<Skin>,
+}
+
+/// How each vertex follows the bones. Arrays run parallel to [`Mesh::positions`]; vertices of unskinned shapes have no weight.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Skin {
+    /// Bone names, as each shape's skin instance lists them (a bone used by two shapes is listed for each, because each shape's skin
+    /// data is in that shape's own space), the shape each entry belongs to, and each bone's ancestors in the NIF's node tree (nearest
+    /// first), for helper bones a skeleton does not have.
+    pub bones: Vec<String>,
+    pub bone_shape: Vec<u32>,
+    pub ancestors: Vec<Vec<String>>,
+    /// Each bone's skin transform from the NIF's `BSSkin::BoneData` (mesh space to bone space, rows of x, y, z, translation): the
+    /// inverse of the bone's rest pose the body was skinned in.
+    pub to_bone: Vec<Option<[[f32; 4]; 3]>>,
+    /// Up to four bones per vertex (indices into `bones`) and their weights.
+    pub joints: Vec<[u16; 4]>,
+    pub weights: Vec<[f32; 4]>,
+    /// Vertex positions as stored, before the node transforms: the bind pose the bones move.
+    pub rest: Vec<[f32; 3]>,
+    /// Whether each shape is skinned (an animation draws only those).
+    pub skinned_shape: Vec<bool>,
 }
 
 /// What a shape's shader names: a material file and texture paths, the likely diffuse texture first.
@@ -97,13 +123,13 @@ fn read_av_object(cursor: &mut Cursor) -> Result<Transform> {
 }
 
 /// A shape as read: its own transform, vertex positions and UVs, triangles, and the block of its shader.
-struct Shape { block: usize, transform: Transform, positions: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, triangles: Vec<[u32; 3]>, shader: i32 }
+struct Shape { block: usize, transform: Transform, positions: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, triangles: Vec<[u32; 3]>, shader: i32, skin: i32, joints: Vec<[u8; 4]>, weights: Vec<[f32; 4]> }
 
 fn read_shape(cursor: &mut Cursor, bs_version: u32, dynamic: bool) -> Result<Shape> {
     let transform = read_av_object(cursor)?;
     cursor.bytes(16)?; // bounding sphere
     if bs_version >= 155 { cursor.bytes(24)?; } // bounding box
-    cursor.i32()?; let shader = cursor.i32()?; cursor.i32()?; // skin, shader, alpha
+    let skin = cursor.i32()?; let shader = cursor.i32()?; cursor.i32()?; // skin, shader, alpha
     let desc = cursor.u64()?;
     let triangle_count = cursor.u32()? as usize;
     let vertex_count = usize::from(cursor.u16()?);
@@ -115,12 +141,21 @@ fn read_shape(cursor: &mut Cursor, bs_version: u32, dynamic: bool) -> Result<Sha
     anyhow::ensure!(if full_precision { stride >= 12 } else { stride >= 6 }, "unsupported vertex layout");
     let uv_at = (((desc >> 8) & 0xf) * 4) as usize;
     let has_uv = (desc >> 44) & 0x2 != 0 && uv_at + 4 <= stride;
+    let skin_at = (((desc >> 28) & 0xf) * 4) as usize;
+    let has_skin = (desc >> 44) & 0x40 != 0 && skin_at + 12 <= stride;
     let (mut positions, mut uvs) = (Vec::with_capacity(vertex_count), Vec::with_capacity(vertex_count));
+    let (mut joints, mut weights) = (Vec::new(), Vec::new());
     for _ in 0..vertex_count {
         let vertex = cursor.bytes(stride)?;
         let mut inner = Cursor { data: vertex, at: 0 };
         positions.push(if full_precision { [inner.f32()?, inner.f32()?, inner.f32()?] } else { [inner.half()?, inner.half()?, inner.half()?] });
         uvs.push(if has_uv { let mut at = Cursor { data: vertex, at: uv_at }; [at.half()?, at.half()?] } else { [0.0; 2] });
+        if has_skin {
+            // four half-float weights, then the four bones they belong to (indices into the shape's skin instance)
+            let mut at = Cursor { data: vertex, at: skin_at };
+            weights.push([at.half()?, at.half()?, at.half()?, at.half()?]);
+            joints.push([at.u8()?, at.u8()?, at.u8()?, at.u8()?]);
+        }
     }
     let mut triangles = Vec::with_capacity(triangle_count);
     for _ in 0..triangle_count {
@@ -134,7 +169,7 @@ fn read_shape(cursor: &mut Cursor, bs_version: u32, dynamic: bool) -> Result<Sha
             positions = data.as_chunks::<16>().0.iter().map(|chunk| [0, 4, 8].map(|at| f32::from_le_bytes([chunk[at], chunk[at + 1], chunk[at + 2], chunk[at + 3]]))).collect();
         }
     }
-    Ok(Shape { block: 0, transform, positions, uvs, triangles, shader })
+    Ok(Shape { block: 0, transform, positions, uvs, triangles, shader, skin, joints, weights })
 }
 
 /// Length-prefixed (u32) printable strings inside a block, as material and texture paths are stored.
@@ -303,8 +338,52 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
         point
     };
 
+    // a skinned shape's bones: BSSkin::Instance lists node blocks, whose names are the bone names
+    let block_name = |block: usize| -> String { bytes.get(block_ranges[block].start..block_ranges[block].start + 4).and_then(|raw| usize::try_from(i32::from_le_bytes(raw.try_into().ok()?)).ok()).and_then(|index| strings.get(index)).cloned().unwrap_or_default() };
+    let ancestors_of = |block: usize| -> Vec<String> { let mut chain = Vec::new(); let mut at = parent[block]; while let Some(up) = at { if chain.len() > 64 { break; } chain.push(block_name(up)); at = parent[up]; } chain };
+    // BSSkin::BoneData: per bone a bounding sphere (4 floats), then rotation (9), translation (3) and scale (1)
+    let bone_data = |data: i32| -> Vec<Option<[[f32; 4]; 3]>> {
+        let Some(data) = usize::try_from(data).ok().filter(|data| *data < block_count && kind_of(*data) == "BSSkin::BoneData") else { return Vec::new() };
+        let mut reader = Cursor { data: &bytes[..block_ranges[data].end], at: block_ranges[data].start };
+        let count = reader.u32().unwrap_or(0) as usize;
+        (0..count.min(4096)).map_while(|_| {
+            let values: Vec<f32> = (0..17).map_while(|_| reader.f32().ok()).collect();
+            (values.len() == 17).then(|| { let (r, t, scale) = (&values[4..13], &values[13..16], values[16]); [[r[0] * scale, r[1] * scale, r[2] * scale, t[0]], [r[3] * scale, r[4] * scale, r[5] * scale, t[1]], [r[6] * scale, r[7] * scale, r[8] * scale, t[2]]] })
+        }).map(Some).collect()
+    };
+    // (name, ancestors, skin transform) for each bone of a skin instance
+    type SkinBone = (String, Vec<String>, Option<[[f32; 4]; 3]>);
+    let skin_bones = |skin: i32| -> Option<Vec<SkinBone>> {
+        let skin = usize::try_from(skin).ok().filter(|skin| *skin < block_count && kind_of(*skin) == "BSSkin::Instance")?;
+        let mut reader = Cursor { data: &bytes[..block_ranges[skin].end], at: block_ranges[skin].start };
+        reader.i32().ok()?; // skeleton root
+        let transforms = bone_data(reader.i32().ok()?);
+        let count = reader.u32().ok()? as usize;
+        (count <= 4096).then(|| (0..count).map(|at| {
+            let (name, ancestors) = reader.i32().ok().and_then(|bone| usize::try_from(bone).ok()).filter(|bone| *bone < block_count).map(|bone| (block_name(bone), ancestors_of(bone))).unwrap_or_default();
+            (name, ancestors, transforms.get(at).copied().flatten())
+        }).collect())
+    };
+    let mut skin = Skin::default();
+    let mut any_skin = false;
     let mut mesh = Mesh::default();
     for (index, shape) in shapes.iter().enumerate() {
+        let bones = if shape.joints.len() == shape.positions.len() { skin_bones(shape.skin) } else { None };
+        skin.skinned_shape.push(bones.is_some());
+        match bones {
+            Some(names) => {
+                any_skin = true;
+                let local: Vec<u16> = names.iter().map(|(name, ancestors, to_bone)| { skin.bones.push(name.clone()); skin.bone_shape.push(index as u32); skin.ancestors.push(ancestors.clone()); skin.to_bone.push(*to_bone); (skin.bones.len() - 1) as u16 }).collect();
+                skin.joints.extend(shape.joints.iter().map(|joint| joint.map(|bone| local.get(usize::from(bone)).copied().unwrap_or(0))));
+                skin.weights.extend(shape.weights.iter().zip(&shape.joints).map(|(weight, joint)| { let mut w = *weight; for k in 0..4 { if usize::from(joint[k]) >= local.len() { w[k] = 0.0; } } w }));
+                skin.rest.extend(&shape.positions);
+            }
+            None => {
+                skin.joints.extend(std::iter::repeat_n([0; 4], shape.positions.len()));
+                skin.weights.extend(std::iter::repeat_n([0.0; 4], shape.positions.len()));
+                skin.rest.extend(shape.positions.iter().map(|point| to_world(shape.block, *point)));
+            }
+        }
         anyhow::ensure!(mesh.positions.len() + shape.positions.len() <= MAX_VERTICES, "the mesh has more than {MAX_VERTICES} vertices, too many to preview");
         let base = mesh.positions.len() as u32;
         mesh.positions.extend(shape.positions.iter().map(|point| to_world(shape.block, *point)));
@@ -314,6 +393,7 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
         mesh.shape_textures.push(texture_ref(shape.shader));
     }
     mesh.textures = vec![None; shapes.len()];
+    if any_skin { mesh.skin = Some(skin); }
     let skipped_note = if skipped > 0 { tr!(", {skipped} shape(s) not read", skipped) } else { String::new() };
     if !shapes.is_empty() {
         mesh.description = tr!("{shapes} shape(s), {vertices} vertices, {triangles} triangles{skipped}", shapes = shapes.len(), vertices = mesh.positions.len(), triangles = mesh.triangles.len(), skipped = skipped_note);
@@ -322,6 +402,12 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
     let nodes: Vec<usize> = (0..block_count).filter(|block| transforms[*block].as_ref().is_some_and(|transform| transform.is_node)).collect();
     anyhow::ensure!(!nodes.is_empty(), "{}", tr!("the NIF has no shapes this preview can draw{skipped}", skipped = skipped_note));
     mesh.bones = nodes.iter().map(|block| (to_world(*block, [0.0; 3]), parent[*block].and_then(|up| nodes.iter().position(|node| *node == up)))).collect();
+    mesh.bone_names = nodes.iter().map(|block| block_name(*block)).collect();
+    mesh.bone_world = nodes.iter().map(|block| {
+        let origin = to_world(*block, [0.0; 3]);
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| { let p = to_world(*block, axis); [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]] });
+        [0, 1, 2].map(|row| [axes[0][row], axes[1][row], axes[2][row], origin[row]])
+    }).collect();
     mesh.description = tr!("skeleton, {bones} bones{skipped}", bones = mesh.bones.len(), skipped = skipped_note);
     Ok(mesh)
 }

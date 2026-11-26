@@ -21,7 +21,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Mod groups | Groups page |
 | Backups and restore | Backups page |
 | Pack and extract BA2 files | Archives page |
-| Previews | Archives page: textures (DDS, BC1-BC7 and common uncompressed formats) are drawn in the GUI and as half-block characters in the TUI, with a color/alpha switch; sounds (WAV, xWMA, FUZ voice files) play through mpv or ffplay; NIF meshes are drawn shaded with their textures (skeletons as bones) and can be turned and zoomed; HKX animations (spline-compressed tagfiles) play on their skeleton. A body mesh is not moved by animations (see below) |
+| Previews | Archives page: textures (DDS, BC1-BC7 and common uncompressed formats) are drawn in the GUI and as half-block characters in the TUI, with a color/alpha switch; sounds (WAV, xWMA, FUZ voice files) play through mpv or ffplay; NIF meshes are drawn shaded with their textures (skeletons as bones) and can be turned and zoomed; HKX animations (spline-compressed tagfiles) play on the actor's textured body, or on their skeleton. Heads and power armor frames are not added to posed bodies |
 | BA2 text editor | Archives page: `e` on a text entry opens it in `$VISUAL`/`$EDITOR` (TUI), Edit opens a text box (GUI); saving repacks the archive after a backup |
 | Config health at a glance | Dashboard health check, including deployment sync, INI archive lists and INI structure |
 | Launch the game (Live or PTS) | `G` in the TUI, Launch game in the GUI: deploys if needed, then starts the branch the game folder belongs to through Steam |
@@ -53,9 +53,9 @@ Ordered by how much they would help.
 
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
-| 1 | The rest of HKX | Skins a body mesh onto an animation, and reads old hk_2014 packfile HKX. Fallout 76's first-person clips use `hkaLosslessCompressedAnimation`, which the original does not read either | M |
+| 1 | Old HKX packfiles | Reads hk_2014 packfile HKX (from older modding tools). Fallout 76's first-person clips use `hkaLosslessCompressedAnimation`, which the original does not read either | S |
 | 2 | Translation review | Everything but low-level file-format errors is translated into all eleven languages; the port's own translations (all but the tweak texts) want a review by native speakers | S |
 
 ## Suggested order
 
-1. Skinned animation previews (item 1); a native-speaker review of the translations (item 2) whenever someone offers.
+1. Packfile HKX (item 1) if mods turn out to ship them; a native-speaker review of the translations (item 2) whenever someone offers.
