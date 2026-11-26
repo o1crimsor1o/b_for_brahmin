@@ -274,6 +274,7 @@ pub fn perform(state: &mut State, action: Action, backups_dir: &Path) -> Result<
 /// [`perform`] for the frontends: loading a profile first switches to the install it is for (see [`switch_for`]); backups go to the
 /// state folder's `Backups`. Logged to the activity log.
 pub fn perform_here(state: &mut State, state_file: &Path, action: Action) -> Result<Done> {
+    let was_on: std::collections::HashSet<String> = state.mods.iter().filter(|entry| entry.enabled).map(|entry| entry.name.clone()).collect();
     let result = (|| -> Result<Done> {
         let switched = match action { Action::Load { name, .. } => switch_for(state, state_file, name)?, _ => None };
         let backups = state_file.parent().unwrap_or(Path::new(".")).join("Backups");
@@ -286,7 +287,10 @@ pub fn perform_here(state: &mut State, state_file: &Path, action: Action) -> Res
         }
         Ok(done)
     })();
-    crate::activity::logged(state_file, "Profile", result, |done| done.message.clone())
+    // a load lists the mods it turned on and off
+    let changes: Vec<String> = state.mods.iter().filter(|entry| entry.enabled != was_on.contains(&entry.name))
+        .map(|entry| if entry.enabled { tr!("enabled {name}", name = entry.name).to_string() } else { tr!("disabled {name}", name = entry.name).to_string() }).collect();
+    crate::activity::logged_with(state_file, "Profile", result, |done| (done.message.clone(), changes))
 }
 
 #[cfg(test)]

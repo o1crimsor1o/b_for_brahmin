@@ -3,6 +3,25 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.36.0 (2026-11-26)
+
+### Added
+
+- The activity log keeps the specifics of each entry: the files a deploy
+  added, updated or removed, what an undeploy removed, the mods a profile
+  turned on or off, and the files attached to a mod (up to 40 per entry).
+  The TUI shows the first three under each entry; the GUI folds them under
+  "details".
+
+### Fixed
+
+- A deploy or undeploy no longer refuses to run when a mod rewrote one of
+  its config files in place (Perk Loadout Manager does this with
+  `perkloadoutmanager.ini`), which replaces the manager's link with the
+  game's file. A file you detached is let go and left to the game; a file
+  still attached keeps the settings the game saved (the previous library
+  copy is backed up) and is linked again.
+
 ## 0.35.0 (2026-11-26)
 
 ### Added

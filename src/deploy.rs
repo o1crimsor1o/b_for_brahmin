@@ -292,15 +292,54 @@ impl DeployReport {
     }
 }
 
+/// Attached config files whose link the game or a mod replaced with its own file (mods such as Perk Loadout Manager save settings
+/// that way). Without this, the manager would refuse to deploy or undeploy because "its" file changed. A file still attached to an
+/// enabled mod keeps the game's newer settings: they go into the library (the previous library copy is backed up under
+/// `Backups/configs-<stamp>/`) and, when `relink`, the link is put back. A file that is no longer attached, or whose mod is off, is
+/// let go: its record is dropped and the game's file is left exactly as it is, since the mod now manages it.
+fn reclaim_saved_configs(state: &mut State, state_file: &Path, data: &Path, relink: bool) -> Result<Vec<String>> {
+    let Ok(root) = crate::library::attached_root(state, state_file).canonicalize() else { return Ok(Vec::new()) };
+    let wanted: HashSet<String> = state.mods.iter().filter(|entry| entry.enabled).flat_map(|entry| crate::attached::of(state, &entry.name)).map(|file| fold_path(&file.path)).collect();
+    let (mut notes, mut released) = (Vec::new(), Vec::new());
+    for owned in &state.deployed_files {
+        let Some(source) = owned.symlink_target.as_deref().filter(|source| source.starts_with(&root)) else { continue };
+        ensure_safe(data, &owned.path)?;
+        let target = target_of(data, &owned.path);
+        if !fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_file()) { continue; }
+        if !wanted.contains(&fold_path(&owned.path)) {
+            released.push(owned.path.clone());
+            notes.push(tr!("left {path} to the game: it is no longer attached and the game keeps its own copy", path = owned.path.display()).to_string());
+            continue;
+        }
+        let backup = backups_root(state_file)?.join(format!("configs-{}", nanos()?)).join(source.strip_prefix(&root)?);
+        if let Some(parent) = backup.parent() { fs::create_dir_all(parent)?; }
+        if source.is_file() { fs::copy(source, &backup)?; }
+        crate::atomic_write(source, &fs::read(&target)?)?;
+        if relink {
+            let temporary = target.with_file_name(format!(".f76manager-relink-{}", nanos()?));
+            create_symlink(source, &temporary)?;
+            fs::rename(&temporary, &target)?;
+        } else { released.push(owned.path.clone()); }
+        notes.push(tr!("kept the settings the game saved in {path} (the previous library copy is in {backup})", path = owned.path.display(), backup = backup.display()).to_string());
+    }
+    if !released.is_empty() {
+        state.deployed_files.retain(|owned| !released.contains(&owned.path));
+        state.save_to(state_file)?;
+    }
+    Ok(notes)
+}
+
 /// Make the game's `Data` folder match the enabled mods. Nothing the manager did not put there is ever overwritten or removed, a file
 /// that changed since the last deploy stops the run, replaced files are backed up, and a failure part-way restores what was touched.
 pub fn deploy(state: &mut State, state_file: &Path) -> Result<DeployReport> {
+    let planned = preview(state).ok();
     let result = deploy_unlogged(state, state_file);
-    crate::activity::logged(state_file, "Deploy", result, |value| value.summary())
+    crate::activity::logged_with(state_file, "Deploy", result, |value| (value.summary(), planned.map(|planned| planned.items()).unwrap_or_default()))
 }
 fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport> {
     let data = state.data_dir()?;
     anyhow::ensure!(data.is_dir(), "game Data directory does not exist: {}", data.display());
+    let reclaimed = reclaim_saved_configs(state, state_file, &data, true)?;
     let Plan { wanted, conflicts, snippets } = plan(&state.mods, &state.attached_files)?;
     let previous: HashMap<String, DeployedFile> = state.deployed_files.iter().map(|file| (fold_path(&file.path), file.clone())).collect();
     // Never overwrite files this manager did not deploy, or files that changed since the last deployment. The one exception is a
@@ -340,7 +379,7 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
             Err(error) => return Err(error.into()),
         }
     }
-    let mut notes = Vec::new();
+    let mut notes = reclaimed;
     let stamp = nanos()?;
     let backup_dir = backups_root(state_file)?.join(format!("deploy-{stamp}"));
     let originals_dir = backups_root(state_file)?.join(format!("originals-{stamp}"));
@@ -433,11 +472,13 @@ impl UndeployReport {
 
 /// Remove every file the manager deployed (backing up regular files first) and clear its archive-list entries.
 pub fn undeploy(state: &mut State, state_file: &Path) -> Result<UndeployReport> {
+    let removed: Vec<String> = state.deployed_files.iter().map(|owned| tr!("removed {path}", path = owned.path.display()).to_string()).collect();
     let result = undeploy_unlogged(state, state_file);
-    crate::activity::logged(state_file, "Undeploy", result, |value| value.summary())
+    crate::activity::logged_with(state_file, "Undeploy", result, |value| (value.summary(), removed))
 }
 fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployReport> {
     let data = state.data_dir()?;
+    let reclaimed = reclaim_saved_configs(state, state_file, &data, false)?;
     let build = data.parent().and_then(crate::launch::build_id);
     let mut updated_by_game: HashSet<PathBuf> = HashSet::new();
     // Validate the complete set before removing anything.
@@ -454,7 +495,7 @@ fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployRep
         }
     }
     let backup_dir = backups_root(state_file)?.join(format!("undeploy-{}", nanos()?));
-    let mut notes = Vec::new();
+    let mut notes = reclaimed;
     for owned in &state.deployed_files {
         let target = target_of(&data, &owned.path);
         if fs::symlink_metadata(&target).is_err() || updated_by_game.contains(&owned.path) { continue; }
@@ -479,6 +520,12 @@ fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployRep
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Preview { pub add: Vec<PathBuf>, pub remove: Vec<PathBuf>, pub update: Vec<PathBuf> }
 impl Preview {
+    /// One line per file, for the activity log.
+    pub fn items(&self) -> Vec<String> {
+        self.add.iter().map(|path| tr!("added {path}", path = path.display()).to_string())
+            .chain(self.update.iter().map(|path| tr!("updated {path}", path = path.display()).to_string()))
+            .chain(self.remove.iter().map(|path| tr!("removed {path}", path = path.display()).to_string())).collect()
+    }
     pub fn is_empty(&self) -> bool { self.add.is_empty() && self.remove.is_empty() && self.update.is_empty() }
     pub fn summary(&self) -> String { format!("{} to add, {} to remove, {} to update", self.add.len(), self.remove.len(), self.update.len()) }
 }

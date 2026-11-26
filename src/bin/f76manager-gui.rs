@@ -1113,10 +1113,17 @@ impl GuiApp {
         let error = ui.visuals().error_fg_color;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Grid::new("activity-grid").striped(true).show(ui, |ui| {
-                for entry in &self.activity {
+                for (at, entry) in self.activity.iter().enumerate() {
                     ui.label(RichText::new(activity::format_time(entry.at)).monospace().weak());
                     if entry.ok { ui.label(RichText::new(&entry.action).strong()); } else { ui.label(RichText::new(tr!("{action} FAILED", action = entry.action)).strong().color(error)); }
-                    ui.label(&entry.detail);
+                    ui.vertical(|ui| {
+                        ui.label(&entry.detail);
+                        if !entry.items.is_empty() {
+                            egui::CollapsingHeader::new(tr!("{count} detail(s)", count = entry.items.len())).id_salt(("activity-items", at)).show(ui, |ui| {
+                                for line in entry.item_lines(activity::MAX_ITEMS) { ui.label(RichText::new(line).small()); }
+                            });
+                        }
+                    });
                     ui.end_row();
                 }
             });

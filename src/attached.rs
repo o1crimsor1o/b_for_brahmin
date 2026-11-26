@@ -43,7 +43,7 @@ pub fn choices(state: &State, state_file: &Path, index: usize) -> Result<Vec<Cho
 /// Give the mod at `index` exactly the `chosen` files (paths under the library's `Data` folder). A deploy applies it.
 pub fn set(state: &mut State, state_file: &Path, index: usize, chosen: &[PathBuf]) -> Result<String> {
     let result = set_unlogged(state, state_file, index, chosen);
-    crate::activity::logged(state_file, "Attach files", result, |message| message.clone())
+    crate::activity::logged_with(state_file, "Attach files", result, |message| (message.clone(), chosen.iter().map(|path| path.display().to_string()).collect()))
 }
 fn set_unlogged(state: &mut State, state_file: &Path, index: usize, chosen: &[PathBuf]) -> Result<String> {
     let name = state.mods.get(index).context(tr!("no mod is selected"))?.name.clone();
@@ -111,4 +111,50 @@ mod tests {
         assert!(!linked.exists() && !dir.path().join("game/Data/Rocks.json").exists(), "disabling the mod removes its attached files");
         assert!(dir.path().join("game/Data/Meshes/tree.nif").exists());
     }
+
+    #[test]
+    fn a_config_the_game_rewrote_is_let_go_when_detached_and_kept_when_still_attached() {
+        let dir = TempDir::new("attached-game-saves");
+        let state_file = dir.path().join("state/state.json");
+        dir.write("game/Data/.keep", b"");
+        dir.write("game/Fallout76.exe", b"MZ");
+        let library = dir.path().join("mods");
+        dir.write("mods/PLM.ba2", b"BTDX");
+        dir.write("mods/Data/perkloadoutmanager.ini", b"[Loadouts]\nfirst=1\n");
+        dir.write("mods/Data/PLM-Priority-Perks.json", b"{}");
+        let mut state = State { game_dir: Some(dir.path().join("game")), library_dir: Some(library.clone()), virtual_mode: true, ..State::default() };
+        state.mods = vec![ModEntry { name: "PLM.ba2".into(), source: library.join("PLM.ba2"), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index }];
+        set(&mut state, &state_file, 0, &[PathBuf::from("perkloadoutmanager.ini"), PathBuf::from("PLM-Priority-Perks.json")]).unwrap();
+        deploy::deploy(&mut state, &state_file).unwrap();
+        let in_game = |name: &str| dir.path().join("game/Data").join(name);
+        // playing: the mod saves both files by writing new ones over the manager's links
+        for (name, text) in [("perkloadoutmanager.ini", "[Loadouts]\nfirst=1\nsecond=2\n"), ("PLM-Priority-Perks.json", "{\"perks\": 3}")] {
+            std::fs::remove_file(in_game(name)).unwrap();
+            std::fs::write(in_game(name), text).unwrap();
+        }
+        // the user takes the INI out of the manager's hands (the mod manages it) and keeps the JSON attached
+        set(&mut state, &state_file, 0, &[PathBuf::from("PLM-Priority-Perks.json")]).unwrap();
+        let report = deploy::deploy(&mut state, &state_file).unwrap();
+        let ini = in_game("perkloadoutmanager.ini");
+        assert!(std::fs::symlink_metadata(&ini).unwrap().file_type().is_file() && std::fs::read_to_string(&ini).unwrap().contains("second=2"), "the detached INI is the game's, untouched");
+        assert!(!state.deployed_files.iter().any(|owned| owned.path == Path::new("perkloadoutmanager.ini")), "and no longer the manager's");
+        assert_eq!(std::fs::read_to_string(library.join("Data/perkloadoutmanager.ini")).unwrap(), "[Loadouts]\nfirst=1\n", "its library copy is not overwritten");
+        let json = in_game("PLM-Priority-Perks.json");
+        assert!(std::fs::symlink_metadata(&json).unwrap().file_type().is_symlink(), "the attached JSON is linked again");
+        assert_eq!(std::fs::read_to_string(library.join("Data/PLM-Priority-Perks.json")).unwrap(), "{\"perks\": 3}", "with the settings the game saved");
+        assert!(report.summary().contains("left perkloadoutmanager.ini to the game") && report.summary().contains("kept the settings the game saved in PLM-Priority-Perks.json"), "{}", report.summary());
+        // undeploying after the game saved again keeps those settings too and leaves the game's file
+        std::fs::remove_file(&json).unwrap();
+        std::fs::write(&json, "{\"perks\": 4}").unwrap();
+        deploy::undeploy(&mut state, &state_file).unwrap();
+        assert_eq!(std::fs::read_to_string(library.join("Data/PLM-Priority-Perks.json")).unwrap(), "{\"perks\": 4}");
+        assert!(state.deployed_files.is_empty());
+        // the activity log lists the specifics of each step
+        let log = crate::activity::recent(&state_file, 10);
+        let deployed = log.iter().find(|entry| entry.action == "Deploy" && entry.ok).unwrap();
+        assert!(deployed.items.iter().any(|item| item == "removed perkloadoutmanager.ini") || deployed.items.iter().any(|item| item.starts_with("added")), "{:?}", deployed.items);
+        let attach = log.iter().find(|entry| entry.action == "Attach files").unwrap();
+        assert_eq!(attach.items, ["PLM-Priority-Perks.json"]);
+    }
+
 }

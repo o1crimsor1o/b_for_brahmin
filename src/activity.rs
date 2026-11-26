@@ -19,19 +19,35 @@ pub struct Entry {
     pub action: String,
     pub ok: bool,
     pub detail: String,
+    /// The specifics, one per line: the files a deploy added, updated or removed, the mods a profile turned on or off, and so on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub items: Vec<String>,
 }
 
 impl Entry {
     /// `2026-11-25 21:04:05 UTC  Deploy  Deployed 3 files…`, with `FAILED` for failures.
     pub fn line(&self) -> String { format!("{}  {}{}  {}", format_time(self.at), self.action, if self.ok { "" } else { " FAILED" }, self.detail) }
+    /// Up to `limit` of the specifics, then how many more there are, for the Activity page.
+    pub fn item_lines(&self, limit: usize) -> Vec<String> {
+        let mut lines: Vec<String> = self.items.iter().take(limit).cloned().collect();
+        if self.items.len() > limit { lines.push(crate::tr!("and {count} more", count = self.items.len() - limit)); }
+        lines
+    }
 }
+
+/// The most specifics kept with one entry, so a deploy of hundreds of files keeps the log small.
+pub const MAX_ITEMS: usize = 40;
 
 pub fn log_path(state_file: &Path) -> PathBuf { state_file.parent().unwrap_or(Path::new(".")).join("activity.jsonl") }
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or_default() }
 
 /// Add an entry. Errors are ignored: the log must never stop the operation it describes.
-pub fn record(state_file: &Path, action: &str, ok: bool, detail: &str) { let _ = append(state_file, Entry { at: now(), action: action.into(), ok, detail: detail.into() }); }
+pub fn record(state_file: &Path, action: &str, ok: bool, detail: &str) { record_with(state_file, action, ok, detail, Vec::new()) }
+/// [`record`] with the specifics of what was done (at most [`MAX_ITEMS`] are kept, with a count of the rest).
+pub fn record_with(state_file: &Path, action: &str, ok: bool, detail: &str, mut items: Vec<String>) {
+    if items.len() > MAX_ITEMS { let rest = items.len() - MAX_ITEMS + 1; items.truncate(MAX_ITEMS - 1); items.push(crate::tr!("and {count} more", count = rest)); }
+    let _ = append(state_file, Entry { at: now(), action: action.into(), ok, detail: detail.into(), items });
+}
 
 fn append(state_file: &Path, entry: Entry) -> Result<()> {
     let path = log_path(state_file);
@@ -51,6 +67,11 @@ fn append(state_file: &Path, entry: Entry) -> Result<()> {
 /// Record how `result` went under `action` and hand it back unchanged: the message from `describe` on success, the error on failure.
 pub fn logged<T>(state_file: &Path, action: &str, result: Result<T>, describe: impl FnOnce(&T) -> String) -> Result<T> {
     match &result { Ok(value) => record(state_file, action, true, &describe(value)), Err(error) => record(state_file, action, false, &format!("{error:#}")) }
+    result
+}
+/// [`logged`] where `describe` also lists the specifics.
+pub fn logged_with<T>(state_file: &Path, action: &str, result: Result<T>, describe: impl FnOnce(&T) -> (String, Vec<String>)) -> Result<T> {
+    match &result { Ok(value) => { let (detail, items) = describe(value); record_with(state_file, action, true, &detail, items) } Err(error) => record(state_file, action, false, &format!("{error:#}")) }
     result
 }
 
@@ -79,6 +100,22 @@ pub fn format_time(at: u64) -> String {
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+
+    #[test]
+    fn specifics_are_kept_with_an_entry_up_to_a_limit_and_old_logs_still_read() {
+        let dir = TempDir::new("activity-items");
+        let state_file = dir.path().join("state/state.json");
+        record_with(&state_file, "Deploy", true, "Deployed 2 files", vec!["added a.ba2".into(), "removed b.ini".into()]);
+        record_with(&state_file, "Deploy", true, "Deployed 100 files", (0..100).map(|n| format!("added {n}.nif")).collect());
+        let entries = recent(&state_file, 10);
+        assert_eq!(entries[1].items, ["added a.ba2", "removed b.ini"]);
+        assert_eq!(entries[0].items.len(), MAX_ITEMS, "a long list is cut");
+        assert_eq!(entries[0].items.last().unwrap(), "and 61 more");
+        assert_eq!(entries[1].item_lines(1), ["added a.ba2", "and 1 more"]);
+        // a line written before entries had specifics still reads
+        fs::write(log_path(&state_file), "{\"at\":1,\"action\":\"Deploy\",\"ok\":true,\"detail\":\"old\"}\n").unwrap();
+        assert!(recent(&state_file, 1)[0].items.is_empty());
+    }
 
     #[test]
     fn entries_come_back_newest_first_and_failures_are_marked() {

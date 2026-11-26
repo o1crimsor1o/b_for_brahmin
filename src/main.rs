@@ -1299,7 +1299,12 @@ fn draw(f: &mut Frame, app: &App) {
         }
         Feature::Activity => {
             let items = if app.activity.is_empty() { vec![ListItem::new(tr!("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here."))] }
-                else { app.activity.iter().map(|entry| ListItem::new(entry.line()).style(Style::default().fg(if entry.ok { theme.text } else { theme.error }))).collect() };
+                else { app.activity.iter().map(|entry| {
+                    // the entry, then its first few specifics indented under it
+                    let mut lines = vec![Line::from(Span::styled(entry.line(), Style::default().fg(if entry.ok { theme.text } else { theme.error })))];
+                    lines.extend(entry.item_lines(3).into_iter().map(|item| Line::from(Span::styled(format!("      • {item}"), Style::default().fg(theme.muted)))));
+                    ListItem::new(lines)
+                }).collect() };
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Activity • newest first • j/k move • r refresh"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
