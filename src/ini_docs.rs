@@ -3,7 +3,7 @@
 
 use crate::{atomic_write, backup_ini, custom_ini_path, ini_value, normalize_ini, remove_ini_value, set_ini_value};
 use anyhow::Result;
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, path::{Path, PathBuf}, time::SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IniTarget { Custom, Prefs }
@@ -17,6 +17,40 @@ pub struct IniDocs {
     original_prefs: String,
     /// Files that exist but could not be read as UTF-8 text. They are loaded as empty, so saving is refused to avoid rewriting them.
     unreadable: Vec<String>,
+    /// Size and modification time of both files when they were last read or written, to notice edits made outside the manager.
+    disk: [Stamp; 2],
+}
+
+impl DiskSync {
+    /// The status-bar line for this result, or `None` when there is nothing to say. `what` names what was re-read ("tweaks",
+    /// "Pip-Boy colors") and `reload` says how to discard and re-read in this interface ("press d").
+    pub fn notice(self, what: &str, reload: &str) -> Option<String> {
+        match self {
+            Self::Unchanged => None,
+            Self::Reloaded { kept: 0 } => Some(format!("The INI files changed outside the manager; {what} were read again")),
+            Self::Reloaded { kept } => Some(format!("The INI files changed outside the manager; {what} were read again and your {kept} unsaved change(s) still apply")),
+            Self::Conflict => Some(format!("The INI files changed outside the manager while you have unsaved direct INI edits, which cannot be carried over. Saving is blocked; {reload} to read the files again")),
+        }
+    }
+}
+
+/// How often the frontends check the INI files while the Tweaks or Pip-Boy page is open.
+pub const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Size and modification time of a file, or `None` when it does not exist.
+type Stamp = Option<(u64, Option<SystemTime>)>;
+fn stamp(path: &Path) -> Stamp { fs::metadata(path).ok().map(|metadata| (metadata.len(), metadata.modified().ok())) }
+
+/// What [`TweakSession::sync_with_disk`](crate::tweaks::TweakSession::sync_with_disk) and the Pip-Boy equivalent found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskSync {
+    /// The files are as they were read.
+    Unchanged,
+    /// The files changed outside the manager and were read again; `kept` unsaved choices still apply on top of them.
+    Reloaded { kept: usize },
+    /// The files changed outside the manager, but there are unsaved direct INI edits that cannot be re-applied, so nothing was re-read.
+    /// Saving is refused until the edits are discarded. Reported once per change.
+    Conflict,
 }
 
 impl IniDocs {
@@ -24,20 +58,13 @@ impl IniDocs {
     pub fn load(prefix: &Path) -> Self {
         let custom_path = custom_ini_path(prefix);
         let prefs_path = custom_path.with_file_name("Fallout76Prefs.ini");
-        let mut unreadable = Vec::new();
-        let mut read = |path: &Path| match fs::read(path) {
-            Ok(bytes) => match String::from_utf8(bytes) { Ok(text) => normalize_ini(&text), Err(_) => { unreadable.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()); String::new() } },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(_) => { unreadable.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()); String::new() }
-        };
-        let (custom, prefs) = (read(&custom_path), read(&prefs_path));
-        Self { custom_path, prefs_path, original_custom: custom.clone(), original_prefs: prefs.clone(), custom, prefs, unreadable }
+        Self::load_paths(custom_path, prefs_path)
     }
 
     /// In-memory documents with no backing files (`save` is refused). Used by tests and previews.
     pub fn from_text(custom: &str, prefs: &str) -> Self {
         let (custom, prefs) = (normalize_ini(custom), normalize_ini(prefs));
-        Self { custom_path: PathBuf::new(), prefs_path: PathBuf::new(), original_custom: custom.clone(), original_prefs: prefs.clone(), custom, prefs, unreadable: Vec::new() }
+        Self { custom_path: PathBuf::new(), prefs_path: PathBuf::new(), original_custom: custom.clone(), original_prefs: prefs.clone(), custom, prefs, unreadable: Vec::new(), disk: [None, None] }
     }
 
     pub fn path(&self, target: IniTarget) -> &Path { match target { IniTarget::Custom => &self.custom_path, IniTarget::Prefs => &self.prefs_path } }
@@ -67,10 +94,37 @@ impl IniDocs {
     pub fn is_changed(&self, target: IniTarget) -> bool { match target { IniTarget::Custom => self.custom != self.original_custom, IniTarget::Prefs => self.prefs != self.original_prefs } }
     pub fn is_dirty(&self) -> bool { self.is_changed(IniTarget::Custom) || self.is_changed(IniTarget::Prefs) }
 
-    /// Write every changed file (CRLF, atomically), backing up the existing file first. Returns the backups that were made.
+    fn backed_by_files(&self) -> bool { !self.custom_path.as_os_str().is_empty() }
+    /// True when either file's size or modification time differs from when it was last read or written here.
+    pub fn disk_changed(&self) -> bool { self.backed_by_files() && [stamp(&self.custom_path), stamp(&self.prefs_path)] != self.disk }
+    /// The files as they are on disk now, or `None` for documents not backed by files.
+    pub fn reread(&self) -> Option<IniDocs> { self.backed_by_files().then(|| IniDocs::load_paths(self.custom_path.clone(), self.prefs_path.clone())) }
+    fn load_paths(custom_path: PathBuf, prefs_path: PathBuf) -> Self {
+        let mut unreadable = Vec::new();
+        let mut read = |path: &Path| match fs::read(path) {
+            Ok(bytes) => match String::from_utf8(bytes) { Ok(text) => normalize_ini(&text), Err(_) => { unreadable.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()); String::new() } },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => { unreadable.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()); String::new() }
+        };
+        let (custom, prefs) = (read(&custom_path), read(&prefs_path));
+        let disk = [stamp(&custom_path), stamp(&prefs_path)];
+        Self { custom_path, prefs_path, original_custom: custom.clone(), original_prefs: prefs.clone(), custom, prefs, unreadable, disk }
+    }
+    /// True when `other` read the same file contents as these documents were based on.
+    pub fn same_base(&self, other: &IniDocs) -> bool { self.original_custom == other.original_custom && self.original_prefs == other.original_prefs && self.unreadable == other.unreadable }
+    /// Take `other`'s file stamps, after checking that only the stamps changed (a touch, or a save that wrote the same text).
+    pub fn adopt_stamps(&mut self, other: &IniDocs) { self.disk = other.disk; }
+
+    /// Write every changed file (CRLF, atomically), backing up the existing file first. Returns the backups that were made. Refused
+    /// when a file changed on disk since it was read, so an edit made outside the manager is never silently overwritten.
     pub fn save(&mut self, backups_dir: &Path) -> Result<Vec<PathBuf>> {
-        anyhow::ensure!(!self.custom_path.as_os_str().is_empty(), "these INI documents are not backed by files");
+        anyhow::ensure!(self.backed_by_files(), "these INI documents are not backed by files");
         anyhow::ensure!(self.unreadable.is_empty(), "{} could not be read as UTF-8 text, so saving would overwrite it with only the changed keys. Fix or remove the non-text bytes first", self.unreadable.join(" and "));
+        if self.disk_changed() {
+            let fresh = self.reread().expect("backed by files");
+            anyhow::ensure!(self.same_base(&fresh), "the INI files changed outside the manager since they were read; discard your changes to re-read them, then make them again");
+            self.adopt_stamps(&fresh);
+        }
         let mut backups = Vec::new();
         for target in [IniTarget::Custom, IniTarget::Prefs] {
             if !self.is_changed(target) { continue; }
@@ -79,6 +133,7 @@ impl IniDocs {
             atomic_write(&path, self.text(target).replace('\n', "\r\n").as_bytes())?;
             match target { IniTarget::Custom => self.original_custom = self.custom.clone(), IniTarget::Prefs => self.original_prefs = self.prefs.clone() }
         }
+        self.disk = [stamp(&self.custom_path), stamp(&self.prefs_path)];
         Ok(backups)
     }
 }
@@ -87,6 +142,14 @@ impl IniDocs {
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+
+    #[test]
+    fn disk_sync_notices_say_what_happened() {
+        assert_eq!(DiskSync::Unchanged.notice("tweaks", "press d"), None);
+        assert!(DiskSync::Reloaded { kept: 0 }.notice("tweaks", "press d").unwrap().ends_with("tweaks were read again"));
+        assert!(DiskSync::Reloaded { kept: 2 }.notice("tweaks", "press d").unwrap().contains("your 2 unsaved change(s) still apply"));
+        assert!(DiskSync::Conflict.notice("tweaks", "press d").unwrap().ends_with("press d to read the files again"));
+    }
 
     #[test]
     fn merged_prefers_a_non_empty_custom_value_and_falls_back_to_prefs() {

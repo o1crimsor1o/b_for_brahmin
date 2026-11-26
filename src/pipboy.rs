@@ -1,7 +1,7 @@
 //! Pip-Boy screen colors: true 24-bit RGB for the Pip-Boy, Quick-Boy and Power Armor displays, stored as 0 to 1 floats in the
 //! `[Pipboy]` section of both INI files. Both frontends edit a [`PipboySession`], so the GUI sliders and the TUI bars always agree.
 
-use crate::ini_docs::IniDocs;
+use crate::ini_docs::{DiskSync, IniDocs};
 use crate::tweaks::SaveSummary;
 use anyhow::{Context, Result};
 use std::path::Path;
@@ -104,7 +104,20 @@ impl PipboySession {
     }
     pub fn discard(&mut self) { self.staged = [None; 3]; }
 
+    /// Notice INI edits made outside the manager: read the files again and keep the staged colors on top of them (a staged color that
+    /// now matches the file is dropped). The Pip-Boy page never edits INI text directly (a half-finished save is simply redone), so there is nothing that could conflict.
+    pub fn sync_with_disk(&mut self) -> DiskSync {
+        if !self.docs.disk_changed() { return DiskSync::Unchanged; }
+        let Some(fresh) = self.docs.reread() else { return DiskSync::Unchanged };
+        if self.docs.same_base(&fresh) { self.docs.adopt_stamps(&fresh); return DiskSync::Unchanged; }
+        self.docs = fresh;
+        self.saved = Target::ALL.map(|target| read_color(&self.docs, target));
+        for target in Target::ALL { if self.staged[target.index()] == self.saved[target.index()] { self.staged[target.index()] = None; } }
+        DiskSync::Reloaded { kept: self.pending_count() }
+    }
+
     pub fn save(&mut self, backups_dir: &Path) -> Result<SaveSummary> {
+        self.sync_with_disk();
         let mut applied = 0;
         for target in Target::ALL {
             if let Some(color) = self.staged[target.index()] { write_color(&mut self.docs, target, color); applied += 1; }
@@ -120,6 +133,23 @@ impl PipboySession {
 mod tests {
     use super::*;
     use crate::{ini_docs::IniTarget, test_util::TempDir};
+
+    #[test]
+    fn an_outside_color_change_is_read_again_and_staged_colors_are_kept() {
+        let dir = TempDir::new("pipboy-watch");
+        let prefix = dir.path().join("prefix");
+        dir.write("prefix/Documents/My Games/Fallout 76/Fallout76Custom.ini", b"[Pipboy]\r\n");
+        let mut ours = PipboySession::load(&prefix);
+        ours.set_color(Target::QuickBoy, Rgb { r: 1, g: 2, b: 3 });
+        let mut outside = PipboySession::load(&prefix);
+        outside.set_color(Target::Pipboy, Rgb { r: 255, g: 176, b: 0 });
+        outside.save(&dir.path().join("Backups")).unwrap();
+        assert_eq!(ours.sync_with_disk(), DiskSync::Reloaded { kept: 1 });
+        assert_eq!(ours.saved(Target::Pipboy), Some(Rgb { r: 255, g: 176, b: 0 }));
+        ours.save(&dir.path().join("Backups")).unwrap();
+        let both = PipboySession::load(&prefix);
+        assert_eq!((both.saved(Target::Pipboy), both.saved(Target::QuickBoy)), (Some(Rgb { r: 255, g: 176, b: 0 }), Some(Rgb { r: 1, g: 2, b: 3 })));
+    }
 
     #[test]
     fn every_one_of_the_256_values_survives_the_three_decimal_float_round_trip() {

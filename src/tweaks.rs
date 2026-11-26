@@ -2,7 +2,7 @@
 //! reads behind each one. Both frontends render this catalog and drive a [`TweakSession`], so they cannot disagree about what an
 //! option is, what it writes, or how it is detected.
 
-use crate::{ini_docs::{IniDocs, IniTarget}, ArchiveList, ModEntry};
+use crate::{ini_docs::{DiskSync, IniDocs, IniTarget}, ArchiveList, ModEntry};
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
@@ -518,6 +518,11 @@ pub fn register_ba2_aliases(docs: &mut IniDocs, mods: &[ModEntry], list: Archive
 /// What a frontend edits: the INI files as they are, plus the changes the user has made but not saved yet.
 pub struct TweakSession {
     docs: IniDocs,
+    /// The INI text was edited directly through [`docs_mut`](Self::docs_mut) and not saved yet. Such edits cannot be re-applied to
+    /// files that changed outside the manager, unlike staged tweak values.
+    direct_edits: bool,
+    /// A [`DiskSync::Conflict`] was already reported for the files as they are now.
+    conflict_reported: bool,
     current: BTreeMap<&'static str, Value>,
     pending: BTreeMap<&'static str, Value>,
     active_preset: Option<&'static str>,
@@ -529,7 +534,7 @@ pub struct SaveSummary { pub applied: usize, pub backups: Vec<PathBuf> }
 impl TweakSession {
     pub fn load(prefix: &Path) -> Self { Self::from_docs(IniDocs::load(prefix)) }
     pub fn from_docs(docs: IniDocs) -> Self {
-        let mut session = Self { docs, current: BTreeMap::new(), pending: BTreeMap::new(), active_preset: None };
+        let mut session = Self { docs, direct_edits: false, conflict_reported: false, current: BTreeMap::new(), pending: BTreeMap::new(), active_preset: None };
         session.refresh_current();
         session
     }
@@ -539,7 +544,7 @@ impl TweakSession {
     /// Re-read the INI files from disk and drop unsaved changes.
     pub fn reload(&mut self, prefix: &Path) { *self = Self::load(prefix); }
     pub fn docs(&self) -> &IniDocs { &self.docs }
-    pub fn docs_mut(&mut self) -> &mut IniDocs { &mut self.docs }
+    pub fn docs_mut(&mut self) -> &mut IniDocs { self.direct_edits = true; &mut self.docs }
 
     /// The INI's value, if the INI sets one.
     pub fn current(&self, id: &str) -> Option<&Value> { self.current.get(id) }
@@ -570,12 +575,36 @@ impl TweakSession {
     }
     pub fn discard(&mut self) { self.pending.clear(); self.active_preset = None; }
 
-    /// Write the staged changes (in catalog order) to the INI files, with backups, then re-read the result.
+    /// Notice INI edits made outside the manager. When the files changed, they are read again and the staged choices are kept on top
+    /// (a choice that now matches the file is dropped). Direct INI edits that are not saved yet cannot be carried over, so then the
+    /// files are left alone and a conflict is reported once.
+    pub fn sync_with_disk(&mut self) -> DiskSync {
+        if !self.docs.disk_changed() { return DiskSync::Unchanged; }
+        let Some(fresh) = self.docs.reread() else { return DiskSync::Unchanged };
+        if self.docs.same_base(&fresh) { self.docs.adopt_stamps(&fresh); return DiskSync::Unchanged; }
+        if self.direct_edits && self.docs.is_dirty() {
+            if std::mem::replace(&mut self.conflict_reported, true) { return DiskSync::Unchanged; }
+            return DiskSync::Conflict;
+        }
+        self.docs = fresh;
+        self.conflict_reported = false;
+        self.refresh_current();
+        let current = &self.current;
+        self.pending.retain(|id, value| current.get(id) != Some(value));
+        if self.pending.is_empty() { self.active_preset = None; }
+        DiskSync::Reloaded { kept: self.pending.len() }
+    }
+
+    /// Write the staged changes (in catalog order) to the INI files, with backups, then re-read the result. Edits made outside the
+    /// manager since the files were read are picked up first, so they are kept rather than overwritten.
     pub fn save(&mut self, backups_dir: &Path) -> Result<SaveSummary> {
+        self.sync_with_disk();
         let staged = CATALOG.iter().filter_map(|tweak| self.pending.get(tweak.id).map(|value| (tweak.id, value.clone()))).collect::<Vec<_>>();
         for (id, value) in &staged { apply(&mut self.docs, id, value)?; }
         let backups = self.docs.save(backups_dir)?;
         self.pending.clear();
+        self.direct_edits = false;
+        self.conflict_reported = false;
         self.refresh_current();
         Ok(SaveSummary { applied: staged.len(), backups })
     }
@@ -585,6 +614,7 @@ impl TweakSession {
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+    use std::fs;
 
     fn empty() -> IniDocs { IniDocs::from_text("", "") }
     fn every_value(tweak: &Tweak) -> Vec<Value> {
@@ -876,6 +906,58 @@ mod tests {
         assert_eq!((reloaded.value("godrays"), reloaded.value("treedist")), (Value::Bool(false), Value::Number(30000)));
         assert_eq!(reloaded.docs().get(IniTarget::Prefs, "Display", "keep").as_deref(), Some("me"));
         assert!(!reloaded.docs().path(IniTarget::Custom).exists(), "Custom.ini is not created when nothing needed it");
+    }
+
+    const PREFS: &str = "prefix/Documents/My Games/Fallout 76/Fallout76Prefs.ini";
+
+    #[test]
+    fn an_edit_made_outside_is_read_again_and_the_staged_choices_are_kept_on_top() {
+        let dir = TempDir::new("session-watch");
+        let prefix = dir.path().join("prefix");
+        dir.write(PREFS, b"[Display]\r\nkeep=me\r\n");
+        let mut ours = TweakSession::load(&prefix);
+        assert_eq!(ours.sync_with_disk(), DiskSync::Unchanged);
+        ours.set("godrays", Value::Bool(false)).unwrap();
+        let mut outside = TweakSession::load(&prefix);
+        outside.set("treedist", Value::Number(20000)).unwrap();
+        outside.save(&dir.path().join("Backups")).unwrap();
+        assert_eq!(ours.sync_with_disk(), DiskSync::Reloaded { kept: 1 });
+        assert_eq!(ours.current("treedist"), Some(&Value::Number(20000)), "the page shows what is in the file now");
+        assert_eq!(ours.sync_with_disk(), DiskSync::Unchanged);
+        ours.save(&dir.path().join("Backups")).unwrap();
+        let both = TweakSession::load(&prefix);
+        assert_eq!((both.value("godrays"), both.value("treedist")), (Value::Bool(false), Value::Number(20000)), "saving keeps the outside edit");
+    }
+
+    #[test]
+    fn saving_picks_up_an_outside_edit_even_before_the_watcher_saw_it_and_a_touch_is_not_a_change() {
+        let dir = TempDir::new("session-watch-save");
+        let prefix = dir.path().join("prefix");
+        dir.write(PREFS, b"[Display]\r\nkeep=me\r\n");
+        let mut ours = TweakSession::load(&prefix);
+        ours.set("godrays", Value::Bool(false)).unwrap();
+        dir.write(PREFS, b"[Display]\r\nkeep=me\r\nadded=outside\r\n");
+        ours.save(&dir.path().join("Backups")).unwrap();
+        assert!(fs::read_to_string(dir.path().join(PREFS)).unwrap().contains("added=outside"));
+        let text = fs::read(dir.path().join(PREFS)).unwrap();
+        fs::write(dir.path().join(PREFS), &text).unwrap();
+        assert_eq!(ours.sync_with_disk(), DiskSync::Unchanged, "the same text written again is not reported");
+    }
+
+    #[test]
+    fn direct_ini_edits_are_never_saved_over_an_outside_edit() {
+        let dir = TempDir::new("session-watch-conflict");
+        let prefix = dir.path().join("prefix");
+        dir.write(PREFS, b"[Display]\r\nkeep=me\r\n");
+        let mut ours = TweakSession::load(&prefix);
+        ours.docs_mut().set(IniTarget::Prefs, "Archive", "sResourceArchive2List", "f76a1.ba2");
+        dir.write(PREFS, b"[Display]\r\nkeep=changed outside\r\n");
+        assert_eq!(ours.sync_with_disk(), DiskSync::Conflict);
+        assert_eq!(ours.sync_with_disk(), DiskSync::Unchanged, "a conflict is reported once");
+        assert!(ours.save(&dir.path().join("Backups")).unwrap_err().to_string().contains("changed outside"));
+        assert!(fs::read_to_string(dir.path().join(PREFS)).unwrap().contains("keep=changed outside"));
+        ours.reload(&prefix);
+        assert_eq!(ours.docs().get(IniTarget::Prefs, "Display", "keep").as_deref(), Some("changed outside"));
     }
 
     #[test]

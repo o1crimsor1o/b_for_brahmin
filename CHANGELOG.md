@@ -3,6 +3,25 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.11.0 (2026-11-25)
+
+### Added
+
+- INI watcher. While the Tweaks or Pip-Boy page is open, both interfaces
+  check `Fallout76Custom.ini` and `Fallout76Prefs.ini` about once a second
+  (by size and modification time). When another program changed them, the
+  page reads them again and says so, and your unsaved choices still apply on
+  top; a choice that now matches the file is dropped. Writing the same text
+  again is not reported.
+
+### Fixed
+
+- Saving tweaks or Pip-Boy colors could overwrite an edit another program
+  made to the INI files after the page was opened. Saving now reads such an
+  edit first and keeps it. Unsaved direct INI edits (the archive registration
+  in the Mods and archives tweaks) cannot be carried over, so in that case
+  saving is refused until they are discarded.
+
 ## 0.10.0 (2026-11-25)
 
 ### Added

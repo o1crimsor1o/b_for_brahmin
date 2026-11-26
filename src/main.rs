@@ -36,6 +36,8 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
 #[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, AddFiles, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
 struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
+    /// When the INI files were last checked for outside edits.
+    ini_checked: std::time::Instant,
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_channel: Channel,
     themes: Vec<Theme>, theme_warnings: Vec<String>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool }
 fn main() -> Result<()> {
@@ -89,7 +91,7 @@ impl App {
         App { state, state_file, page: Feature::Dashboard, selected: 0, notice: "F76 Manager - Linux TUI, press ? for keys".into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()),
-            tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
+            tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
             themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)) }
     }
     fn save(&self) -> Result<()> {
@@ -284,6 +286,18 @@ impl App {
         let summary = self.tweak_session()?.save(&backups)?;
         self.notice = format!("Saved {} option(s); {} backup(s) made", summary.applied, summary.backups.len());
         Ok(())
+    }
+    /// While the Tweaks or Pip-Boy page is open, re-read the INI files when they were edited outside the manager (at most once per
+    /// [`WATCH_INTERVAL`](f76manager_tui::ini_docs::WATCH_INTERVAL)).
+    fn watch_ini(&mut self) {
+        if self.ini_checked.elapsed() < f76manager_tui::ini_docs::WATCH_INTERVAL { return; }
+        self.ini_checked = std::time::Instant::now();
+        let notice = match self.page {
+            Feature::Tweaks => self.tweaks.as_mut().and_then(|session| session.sync_with_disk().notice("tweaks", "press d")),
+            Feature::Pipboy => self.pipboy.as_mut().and_then(|session| session.sync_with_disk().notice("Pip-Boy colors", "press d")),
+            _ => None,
+        };
+        if let Some(notice) = notice { self.notice = notice; }
     }
     fn tweak_reload(&mut self) -> Result<()> {
         let prefix = self.state.prefix.clone().context("set the Proton/Wine prefix first")?;
@@ -624,6 +638,7 @@ fn run(app: &mut App) -> Result<()> {
     let mut stdout = io::stdout(); execute!(stdout, EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     let result = loop {
+        app.watch_ini();
         terminal.draw(|f| draw(f, app))?;
         if event::poll(Duration::from_millis(200))? {
             if let Event::Key(key) = event::read()? {
@@ -1562,6 +1577,23 @@ mod tui_feature_tests {
         assert!(app.notice.starts_with("Added 1 and replaced 0 file(s) in Rocks"), "{}", app.notice);
         assert!(dir.path().join("state/f76manager-mods/Rocks/Meshes/Small/pebble.nif").is_file());
         assert!(app.add_files_from_input("  ").is_err());
+    }
+
+    #[test]
+    fn the_tweaks_page_notices_an_ini_edited_outside_the_manager() {
+        let dir = Scratch::new("tui-ini-watch");
+        dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nkeep=me\r\n");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Tweaks);
+        app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
+        app.watch_ini();
+        assert!(!app.notice.contains("outside"), "nothing changed yet: {}", app.notice);
+        dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nkeep=me\r\nbGodRays=0\r\n");
+        app.watch_ini();
+        assert!(!app.notice.contains("outside"), "checked at most once per interval");
+        app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
+        app.watch_ini();
+        assert!(app.notice.starts_with("The INI files changed outside the manager; tweaks were read again"), "{}", app.notice);
     }
 
     #[test]

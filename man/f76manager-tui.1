@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.10.0" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.11.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -43,6 +43,8 @@ Additional compatibility prefix locations to scan for Fallout 76 INI files.
 .TP
 .B VISUAL, EDITOR
 Editor used by the full-file INI action. Defaults to vi.
+.P
+While the Tweaks or Pip-Boy page is open, the INI files are checked about once a second. When another program changed them, the page reads them again and unsaved choices still apply on top. Saving never overwrites such an outside edit.
 .SH INTERACTIVE KEYS
 .TP
 .B G

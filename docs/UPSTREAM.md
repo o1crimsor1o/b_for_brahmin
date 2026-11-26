@@ -24,6 +24,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Config health at a glance | Dashboard health check, including deployment sync, INI archive lists and INI structure |
 | Launch the game (Live or PTS) | `G` in the TUI, Launch game in the GUI: deploys if needed, then starts the branch the game folder belongs to through Steam |
 | Add files to a mod, with rollback | `f` in the TUI, Files… and Folder… on each mod row in the GUI; replaced files are put back if anything fails |
+| INI watcher | Tweaks and Pip-Boy pages re-read the INI files about once a second when another program changed them, keeping unsaved choices; saving never overwrites an outside edit |
 
 ## Differences on purpose
 
@@ -42,16 +43,15 @@ Ordered by how much they would help.
 | 3 | Vanilla file backup | Lets a mod replace a vanilla file after backing it up with the Steam build id, and restores it later. We refuse instead | M |
 | 4 | Export and import of the mod list | Saves the mod list with its metadata so it can be shared or restored | S to M |
 | 5 | Live and PTS branches | Keeps separate INI snapshots for the Live and PTS branches and swaps them | S to M |
-| 6 | INI watcher | Refreshes the tweak page when the INI files change outside the app. We re-read when a page opens | S |
-| 7 | Activity log | A log viewer with the history of what the manager did. We only show the last message | S to M |
-| 8 | Settings page | Paths, archive tool location, reset config, clear cache. We use flags, environment variables and the Dashboard | S to M |
-| 9 | Quick stats and dashboard links | Counts and shortcuts on the Dashboard | S |
-| 10 | Drag and drop import | Drop archives onto the window. Possible in the GUI only | S |
-| 11 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
-| 12 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
-| 13 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 6 | Activity log | A log viewer with the history of what the manager did. We only show the last message | S to M |
+| 7 | Settings page | Paths, archive tool location, reset config, clear cache. We use flags, environment variables and the Dashboard | S to M |
+| 8 | Quick stats and dashboard links | Counts and shortcuts on the Dashboard | S |
+| 9 | Drag and drop import | Drop archives onto the window. Possible in the GUI only | S |
+| 10 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
+| 11 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 12 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. The small items first (INI watcher, quick stats, drag and drop import).
+1. The small items first (quick stats, drag and drop import).
 2. Bundles (item 1), once the smaller items are done, since it is the biggest.

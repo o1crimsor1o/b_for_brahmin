@@ -11,6 +11,8 @@ struct GuiApp {
     group_name: String, profile_name: String, confirm_delete_profile: Option<String>, health: Vec<health::Finding>, drag_mod: Option<usize>, row_handles: Vec<egui::Pos2>, ini_text: String,
     rename_text: String, editing_group: Option<String>, ini_is_custom: bool,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
+    /// When the INI files were last checked for outside edits.
+    ini_checked: std::time::Instant,
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_hex: String,
     themes: Vec<Theme>, theme_warnings: Vec<String>, edit_theme: Option<Theme>, theme_name: String, applied_theme: Option<Theme>,
     ba2_mod: Option<String>, ba2_entries: Vec<String>, pack_mod_index: usize,
@@ -58,7 +60,7 @@ impl GuiApp {
     fn with_state(state: State, state_file: PathBuf, state_lock: fs::File) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
-            tweaks: None, tweak_prefix: None, tweak_category: Category::Performance,
+            tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
             themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), mod_sizes: HashMap::new() }
     }
@@ -94,6 +96,18 @@ impl GuiApp {
     }
     fn import_folder(&mut self, source: &Path) -> anyhow::Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> anyhow::Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); self.page = Feature::Mods; Ok(()) }
+    /// While the Tweaks or Pip-Boy page is open, re-read the INI files when they were edited outside the manager (at most once per
+    /// [`WATCH_INTERVAL`](f76manager_tui::ini_docs::WATCH_INTERVAL)).
+    fn watch_ini(&mut self) {
+        if self.ini_checked.elapsed() < f76manager_tui::ini_docs::WATCH_INTERVAL { return; }
+        self.ini_checked = std::time::Instant::now();
+        let notice = match self.page {
+            Feature::Tweaks => self.tweaks.as_mut().and_then(|session| session.sync_with_disk().notice("tweaks", "use Reload from INI")),
+            Feature::Pipboy => self.pipboy.as_mut().and_then(|session| session.sync_with_disk().notice("Pip-Boy colors", "use Reload from INI")),
+            _ => None,
+        };
+        if let Some(notice) = notice { self.notice = notice; }
+    }
     /// Add files or a folder's files to the mod at `index`, into the folder typed in the Mods toolbar.
     fn add_files(&mut self, index: usize, sources: Vec<PathBuf>) {
         let into = PathBuf::from(self.add_into.trim().trim_matches('/'));
@@ -177,6 +191,7 @@ impl GuiApp {
 
 impl eframe::App for GuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if matches!(self.page, Feature::Tweaks | Feature::Pipboy) { self.watch_ini(); ctx.request_repaint_after(f76manager_tui::ini_docs::WATCH_INTERVAL); }
         let active = self.active_theme();
         if self.applied_theme.as_ref() != Some(&active) { ctx.set_visuals(theme_visuals(&active)); self.applied_theme = Some(active); }
         egui::TopBottomPanel::top("nav").show(ctx, |ui| {
@@ -1072,6 +1087,21 @@ mod gui_feature_tests {
         assert!(sandbox.0.join("state/f76manager-mods/Rocks/Meshes/Small/pebble.nif").is_file());
         app.add_files(0, vec![]);
         assert!(app.notice.starts_with("Could not add files"), "{}", app.notice);
+    }
+
+    #[test]
+    fn the_tweaks_page_notices_an_ini_edited_outside_the_manager() {
+        let sandbox = Sandbox::new("ini-watch");
+        let mut app = sandbox.app(&[]);
+        let ini = sandbox.0.join("prefix/Documents/My Games/Fallout 76/Fallout76Custom.ini");
+        fs::create_dir_all(ini.parent().unwrap()).unwrap();
+        fs::write(&ini, "[Display]\r\n").unwrap();
+        app.state.prefix = Some(sandbox.0.join("prefix"));
+        app.open(Feature::Tweaks);
+        fs::write(&ini, "[Display]\r\nbGodRays=0\r\n").unwrap();
+        app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
+        app.watch_ini();
+        assert!(app.notice.starts_with("The INI files changed outside the manager; tweaks were read again"), "{}", app.notice);
     }
 
     #[test]
