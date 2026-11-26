@@ -11,6 +11,7 @@ pub mod deploy;
 pub mod features;
 pub mod health;
 pub mod ini_docs;
+pub mod launch;
 pub mod modorder;
 pub mod pipboy;
 pub mod profiles;
@@ -32,8 +33,8 @@ pub struct ModEntry {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum ArchiveList { Index, Archive2 }
-impl Default for ArchiveList { fn default() -> Self { Self::Index } }
+#[derive(Default)]
+pub enum ArchiveList { #[default] Index, Archive2 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Profile {
@@ -56,8 +57,8 @@ pub struct DeployedFile {
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ThemeId { Classic, Amber, Ocean, Forest, Rose, Mono }
-impl Default for ThemeId { fn default() -> Self { Self::Classic } }
+#[derive(Default)]
+pub enum ThemeId { #[default] Classic, Amber, Ocean, Forest, Rose, Mono }
 impl ThemeId {
     pub fn next(self) -> Self { match self { Self::Classic => Self::Amber, Self::Amber => Self::Ocean, Self::Ocean => Self::Forest, Self::Forest => Self::Rose, Self::Rose => Self::Mono, Self::Mono => Self::Classic } }
     pub fn name(self) -> &'static str { match self { Self::Classic => "Classic", Self::Amber => "Amber", Self::Ocean => "Ocean", Self::Forest => "Forest", Self::Rose => "Rose", Self::Mono => "Mono" } }
@@ -144,8 +145,8 @@ pub fn set_ini_value(text: &str, section: &str, key: &str, value: &str) -> Strin
     let normalized = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = normalized.lines().map(str::to_owned).collect::<Vec<_>>();
     let mut start = None; let mut end = lines.len(); let mut in_section = false;
-    for index in 0..lines.len() {
-        let line = lines[index].trim();
+    for (index, line) in lines.iter().enumerate() {
+        let line = line.trim();
         if line.starts_with('[') && line.ends_with(']') {
             if in_section { end = index; break; }
             if line[1..line.len()-1].trim().eq_ignore_ascii_case(section) { in_section = true; start = Some(index + 1); }
@@ -243,7 +244,7 @@ pub fn prune_ini_backups(backups_dir: &Path, keep: usize) -> Result<usize> {
     }
     let mut removed = 0;
     for (_, mut files) in groups {
-        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.sort_by_key(|file| std::cmp::Reverse(file.0));
         for (_, path) in files.into_iter().skip(keep) { if fs::remove_file(path).is_ok() { removed += 1; } }
     }
     Ok(removed)

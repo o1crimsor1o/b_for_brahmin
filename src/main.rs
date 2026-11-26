@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, fold_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{archive::{self}, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health};
+use f76manager_tui::{archive::{self}, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -43,7 +43,7 @@ fn main() -> Result<()> {
     let dirs = ProjectDirs::from("org", "F76Manager", "F76Manager").context("cannot determine data directory")?;
     fs::create_dir_all(dirs.data_dir())?;
     let state_file = dirs.data_dir().join("state.json");
-    let lock_file = fs::OpenOptions::new().create(true).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
+    let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
     lock_file.try_lock_exclusive().context("F76 Manager is already open; close the other GUI/TUI instance before starting this one")?;
     let mut state: State = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let migrated_library = migrate_legacy_library(&mut state, dirs.data_dir())?;
@@ -53,7 +53,7 @@ fn main() -> Result<()> {
     if let Some(game_dir) = args.game_dir { state.game_dir = Some(game_dir); }
     else if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
     if let Some(prefix) = args.prefix { state.prefix = Some(prefix); }
-    else if state.prefix.as_ref().map_or(true, |path| !(path.join("drive_c").is_dir() || path.join("Documents").is_dir() || path.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
+    else if state.prefix.as_ref().is_none_or(|path| !(path.join("drive_c").is_dir() || path.join("Documents").is_dir() || path.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
     let bootstrap = bootstrap_ini_mods(&mut state, dirs.data_dir())?;
     let mut app = App::new(state, state_file);
     app.refresh_health();
@@ -96,7 +96,7 @@ impl App {
         atomic_write(&self.state_file, &serde_json::to_vec_pretty(&self.state)?)
     }
     fn mods_dir(&self) -> PathBuf {
-        ProjectDirs::from("org", "F76Manager", "F76Manager").unwrap().data_dir().join("f76manager-mods")
+        self.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods")
     }
     fn import_folder(&mut self, source: &Path) -> Result<()> {
         let source = source.canonicalize().context("source folder not found")?;
@@ -300,6 +300,12 @@ impl App {
     }
     fn data_dir(&self) -> Result<PathBuf> { self.state.data_dir() }
     fn deploy(&mut self) -> Result<()> { let report = deploy::deploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health_quietly(); Ok(()) }
+    /// Deploy what is queued, then start the game through Steam. `run` starts the program; the key binding passes [`launch::spawn_detached`].
+    fn launch_game(&mut self, run: impl FnOnce(&Path, &[String]) -> Result<()>) {
+        let result = launch::launch(&mut self.state, &self.state_file, run);
+        self.refresh_health_quietly();
+        self.notice = match result { Ok(report) => report.summary(), Err(error) => format!("Launch failed: {error:#}") };
+    }
     fn undeploy(&mut self) -> Result<()> { let report = deploy::undeploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health_quietly(); Ok(()) }
     fn load_backups(&mut self) -> Result<()> {
         self.backups = deploy::list_backups(&self.state_file, self.state.prefix.as_deref())?;
@@ -791,6 +797,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('q') => break Ok(()),
                     KeyCode::Tab => app.cycle_feature(1),
                     KeyCode::BackTab => app.cycle_feature(-1),
+                    KeyCode::Char('G') => app.launch_game(launch::spawn_detached),
                     KeyCode::Char('r') if app.page == Feature::Dashboard => app.refresh_health(),
                     KeyCode::Char('R') if app.page == Feature::Mods => {
                         match bootstrap_ini_mods(&mut app.state, app.state_file.parent().unwrap_or(Path::new("."))) {
@@ -800,7 +807,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -926,7 +933,7 @@ fn draw(f: &mut Frame, app: &App) {
             let pending = if app.state.deployment_pending { " • APPLY PENDING (d)" } else { "" };
             let order = order_help();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars"))
-                .title_bottom(format!("Space toggle • {order} • d deploy • u undeploy • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+                .title_bottom(format!("Space toggle • {order} • d deploy • G launch • u undeploy • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::Profiles => {
@@ -1150,8 +1157,8 @@ mod virtual_deployment_tests {
     #[test]
     fn shared_state_lock_excludes_a_second_manager() {
         let root = temp_root("lock"); let path = root.join("manager.lock");
-        let first = fs::OpenOptions::new().create(true).read(true).write(true).open(&path).unwrap();
-        let second = fs::OpenOptions::new().create(true).read(true).write(true).open(&path).unwrap();
+        let first = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).unwrap();
+        let second = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).unwrap();
         FileExt::try_lock_exclusive(&first).unwrap();
         assert!(FileExt::try_lock_exclusive(&second).is_err());
         drop(first);
@@ -1644,6 +1651,17 @@ mod tui_feature_tests {
         app.undeploy().unwrap();
         assert!(app.notice.starts_with("Undeployed manager-owned files"), "{}", app.notice);
         assert!(!dir.path().join("game/Data/Meshes/rock.nif").exists());
+    }
+
+    #[test]
+    fn launching_a_game_outside_steam_explains_why_and_starts_nothing() {
+        let dir = Scratch::new("tui-launch");
+        let mut app = app_with_game(&dir);
+        add_folder_mod(&mut app, &dir, "Rocks", &[("Meshes/rock.nif", "mesh")]);
+        let mut started = false;
+        app.launch_game(|_, _| { started = true; Ok(()) });
+        assert!(!started);
+        assert!(app.notice.starts_with("Launch failed:") && app.notice.contains("not inside a Steam library"), "{}", app.notice);
     }
 
     #[test]

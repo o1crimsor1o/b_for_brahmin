@@ -240,7 +240,7 @@ fn steam_library_paths(text: &str) -> Vec<PathBuf> {
     }
     paths
 }
-fn vdf_quoted_fields(line: &str) -> Vec<String> {
+pub(crate) fn vdf_quoted_fields(line: &str) -> Vec<String> {
     let mut result = Vec::new();
     let mut chars = line.chars().peekable();
     while let Some(ch) = chars.next() {

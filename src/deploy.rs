@@ -600,7 +600,7 @@ pub fn analyze_conflicts(mods: &[ModEntry]) -> Result<Vec<Conflict>> {
             found.push(Conflict { path: format!("{scope}: {path}"), mods: owners.into_iter().map(|owner| owner.name).collect(), resolution, status, winner });
         }
     }
-    found.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
+    found.sort_by_key(|a| a.path.to_lowercase());
     Ok(found)
 }
 
@@ -680,8 +680,7 @@ mod tests {
     #[test]
     fn save_to_creates_the_folder_and_round_trips() {
         let dir = TempDir::new("save-to");
-        let mut state = State::default();
-        state.deployment_pending = true;
+        let state = State { deployment_pending: true, ..State::default() };
         let path = dir.path().join("nested/state.json");
         state.save_to(&path).unwrap();
         let back: State = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

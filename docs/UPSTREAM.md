@@ -22,6 +22,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Backups and restore | Backups page |
 | Pack and extract BA2 files | Archives page |
 | Config health at a glance | Dashboard health check, including deployment sync, INI archive lists and INI structure |
+| Launch the game (Live or PTS) | `G` in the TUI, Launch game in the GUI: deploys if needed, then starts the branch the game folder belongs to through Steam |
 
 ## Differences on purpose
 
@@ -40,23 +41,22 @@ Ordered by how much they would help.
 
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
-| 1 | Launch the game | Deploys, then starts the game through Steam (Live or PTS). Here you launch it yourself | S to M |
-| 2 | Bundles | Merges the loose files of several mods into one shared BA2 (or keeps them loose), adds files to a bundle, and moves a mod into a bundle. The largest mod-manager feature we lack | L |
-| 3 | Config file merging | When a mod ships INI, TXT or JSON snippets, merges them into the existing file instead of overwriting, and handles loose files that belong outside `Data` | M |
-| 4 | Vanilla file backup | Lets a mod replace a vanilla file after backing it up with the Steam build id, and restores it later. We refuse instead | M |
-| 5 | Add files to a mod | Adds files to an existing mod, with rollback | S |
-| 6 | Export and import of the mod list | Saves the mod list with its metadata so it can be shared or restored | S to M |
-| 7 | Live and PTS branches | Keeps separate INI snapshots for the Live and PTS branches and swaps them | S to M |
-| 8 | INI watcher | Refreshes the tweak page when the INI files change outside the app. We re-read when a page opens | S |
-| 9 | Activity log | A log viewer with the history of what the manager did. We only show the last message | S to M |
-| 10 | Settings page | Paths, archive tool location, reset config, clear cache. We use flags, environment variables and the Dashboard | S to M |
-| 11 | Quick stats and dashboard links | Counts and shortcuts on the Dashboard | S |
-| 12 | Drag and drop import | Drop archives onto the window. Possible in the GUI only | S |
-| 13 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
-| 14 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
-| 15 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 1 | Bundles | Merges the loose files of several mods into one shared BA2 (or keeps them loose), adds files to a bundle, and moves a mod into a bundle. The largest mod-manager feature we lack | L |
+| 2 | Config file merging | When a mod ships INI, TXT or JSON snippets, merges them into the existing file instead of overwriting, and handles loose files that belong outside `Data` | M |
+| 3 | Vanilla file backup | Lets a mod replace a vanilla file after backing it up with the Steam build id, and restores it later. We refuse instead | M |
+| 4 | Add files to a mod | Adds files to an existing mod, with rollback | S |
+| 5 | Export and import of the mod list | Saves the mod list with its metadata so it can be shared or restored | S to M |
+| 6 | Live and PTS branches | Keeps separate INI snapshots for the Live and PTS branches and swaps them | S to M |
+| 7 | INI watcher | Refreshes the tweak page when the INI files change outside the app. We re-read when a page opens | S |
+| 8 | Activity log | A log viewer with the history of what the manager did. We only show the last message | S to M |
+| 9 | Settings page | Paths, archive tool location, reset config, clear cache. We use flags, environment variables and the Dashboard | S to M |
+| 10 | Quick stats and dashboard links | Counts and shortcuts on the Dashboard | S |
+| 11 | Drag and drop import | Drop archives onto the window. Possible in the GUI only | S |
+| 12 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
+| 13 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 14 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. Launch the game (item 1).
-2. Bundles (item 2), once the smaller items are done, since it is the biggest.
+1. Move the flows that are still written twice (see Gaps inside this port) into the shared library.
+2. Bundles (item 1), once the smaller items are done, since it is the biggest.

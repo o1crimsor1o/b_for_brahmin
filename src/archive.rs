@@ -72,7 +72,7 @@ fn validate_raw_entry_name(raw: &[u8]) -> Result<()> {
 pub fn extract_zip(archive_path: &Path, target: &Path, limits: &Limits) -> Result<()> {
     let file = fs::File::open(archive_path)?;
     let mut zip = ZipArchive::new(file).context("invalid ZIP archive")?;
-    anyhow::ensure!(zip.len() > 0, "archive is empty");
+    anyhow::ensure!(!zip.is_empty(), "archive is empty");
     anyhow::ensure!(zip.len() <= limits.max_entries, "archive contains too many entries");
     let mut declared_total = 0_u64;
     let mut written_total = 0_u64;

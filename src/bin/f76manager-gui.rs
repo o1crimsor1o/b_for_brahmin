@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, ModEntry, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
-use f76manager_tui::{archive::{self}, ba2, deploy::{self, BackupEntry, BackupKind}, health};
+use f76manager_tui::{archive::{self}, ba2, deploy::{self, BackupEntry, BackupKind}, health, launch};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -27,7 +27,7 @@ impl GuiApp {
         let mut state: State = fs::read(&state_file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let migration = migrate_legacy_library(&mut state, data.data_dir());
         if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
-        if state.prefix.as_ref().map_or(true, |prefix| !(prefix.join("drive_c").is_dir() || prefix.join("Documents").is_dir() || prefix.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
+        if state.prefix.as_ref().is_none_or(|prefix| !(prefix.join("drive_c").is_dir() || prefix.join("Documents").is_dir() || prefix.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
         if !state.virtual_mode_configured { state.virtual_mode = true; state.virtual_mode_configured = true; }
         let bootstrap = bootstrap_ini_mods(&mut state, data.data_dir());
         state.mods.sort_by_key(|entry| entry.load_order);
@@ -96,7 +96,7 @@ impl GuiApp {
         let name = source.file_name().context("folder has no name")?.to_string_lossy().to_string();
         let target = self.mods_dir().join(&name);
         anyhow::ensure!(!target.exists(), "a mod named {name} already exists");
-        fs::create_dir_all(&self.mods_dir())?;
+        fs::create_dir_all(self.mods_dir())?;
         let staging = self.mods_dir().join(format!(".gui-import-{}", stamp()));
         fs::create_dir(&staging)?;
         let copy_result = (|| -> anyhow::Result<()> {
@@ -151,7 +151,7 @@ impl GuiApp {
         let target_name = format!("{} - Extracted", source.file_stem().unwrap_or_default().to_string_lossy());
         let target = self.mods_dir().join(&target_name);
         anyhow::ensure!(!target.exists(), "a mod named {target_name} already exists");
-        fs::create_dir_all(&self.mods_dir())?;
+        fs::create_dir_all(self.mods_dir())?;
         let staging = self.mods_dir().join(format!(".gui-ba2-{}", stamp())); fs::create_dir(&staging)?;
         let result = ba2::extract(&source, &staging);
         let (kind, count) = match result { Ok(value) => value, Err(error) => { let _ = fs::remove_dir_all(&staging); return Err(error); } };
@@ -191,6 +191,12 @@ impl GuiApp {
         Ok(())
     }
     fn deploy(&mut self) -> anyhow::Result<()> { let report = deploy::deploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health(health::Scan::Cheap); Ok(()) }
+    /// Deploy what is queued, then start the game through Steam. `run` starts the program; the button passes [`launch::spawn_detached`].
+    fn launch_game(&mut self, run: impl FnOnce(&std::path::Path, &[String]) -> anyhow::Result<()>) {
+        let result = launch::launch(&mut self.state, &self.state_file, run);
+        self.refresh_health(health::Scan::Cheap);
+        self.notice = match result { Ok(report) => report.summary(), Err(error) => format!("Launch failed: {error:#}") };
+    }
     fn undeploy(&mut self) -> anyhow::Result<()> { let report = deploy::undeploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health(health::Scan::Cheap); Ok(()) }
     fn load_backups(&mut self) -> anyhow::Result<()> {
         self.backup_entries = deploy::list_backups(&self.state_file, self.state.prefix.as_deref())?;
@@ -256,6 +262,8 @@ impl eframe::App for GuiApp {
                 for feature in nav_features() {
                     if ui.selectable_label(self.page == feature, feature.title()).on_hover_text(feature.summary()).clicked() { self.open(feature); }
                 }
+                ui.separator();
+                if ui.button("Launch game").on_hover_text("Deploy any queued changes, then start Fallout 76 (Live or PTS, whichever the game folder is) through Steam").clicked() { self.launch_game(launch::spawn_detached); }
             });
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.notice); });
@@ -998,7 +1006,7 @@ impl GuiApp {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = directories::ProjectDirs::from("org", "F76Manager", "F76Manager").context("user data directory unavailable")?;
     fs::create_dir_all(data_dir.data_dir())?;
-    let state_lock = fs::OpenOptions::new().create(true).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
+    let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
     state_lock.try_lock_exclusive().context("F76 Manager is already open; close the other GUI/TUI instance before starting this one")?;
     let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]), ..Default::default() };
     eframe::run_native("F76 Manager", options, Box::new(move |_cc| Ok(Box::new(GuiApp::new(state_lock)))))?;
@@ -1060,10 +1068,12 @@ mod gui_feature_tests {
     impl Headless {
         fn new() -> Self { Self { ctx: egui::Context::default(), frame: 0 } }
         fn frame(&mut self, app: &mut GuiApp, events: Vec<egui::Event>) {
-            let mut input = egui::RawInput::default();
-            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0)));
-            input.time = Some(f64::from(self.frame) * 0.1);
-            input.events = events;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))),
+                time: Some(f64::from(self.frame) * 0.1),
+                events,
+                ..Default::default()
+            };
             self.frame += 1;
             let _ = self.ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Mods)); });
         }
@@ -1110,6 +1120,18 @@ mod gui_feature_tests {
         assert_eq!(app.drag_mod, Some(from), "the drag began on that row");
         headless.frame(app, vec![press(end, false)]);
         headless.frame(app, vec![]);
+    }
+
+    #[test]
+    fn launching_a_game_outside_steam_explains_why_and_starts_nothing() {
+        let sandbox = Sandbox::new("launch");
+        let mut app = sandbox.app(&[]);
+        fs::create_dir_all(sandbox.0.join("game/Data")).unwrap();
+        app.state.game_dir = Some(sandbox.0.join("game"));
+        let mut started = false;
+        app.launch_game(|_, _| { started = true; Ok(()) });
+        assert!(!started);
+        assert!(app.notice.starts_with("Launch failed:") && app.notice.contains("not inside a Steam library"), "{}", app.notice);
     }
 
     #[test]

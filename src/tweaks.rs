@@ -432,7 +432,7 @@ pub fn read(docs: &IniDocs, id: &str) -> Option<Value> {
         "rendergrass" => prefs("Grass", "bRenderGrass").map(|v| Value::Bool(v == "1")),
         "grassfade" => float(prefs("Grass", "fGrassStartFadeDistance")).map(|v| Value::Number(v.max(0.0) as i64)),
         "shadows" => float(prefs("Display", "fShadowDistance")).map(|v| Value::choice(if v <= 6500.0 { "Low" } else if v <= 10000.0 { "Medium" } else if v <= 17000.0 { "High" } else { "Ultra" })),
-        "shadowres" => prefs("Display", "iShadowMapResolution").filter(|v| ["512", "1024", "2048", "4096"].contains(&v.as_str())).map(|v| Value::Choice(v)),
+        "shadowres" => prefs("Display", "iShadowMapResolution").filter(|v| ["512", "1024", "2048", "4096"].contains(&v.as_str())).map(Value::Choice),
         "shadowfilter" => prefs("Display", "uiShadowFilter").and_then(|v| match v.as_str() { "0" => Some("Low"), "1" => Some("Medium"), "2" | "3" => Some("High"), _ => None }).map(Value::choice),
         "focusshadows" => prefs("Display", "iMaxFocusShadows").and_then(|v| v.trim().parse::<i64>().ok()).map(|count| Value::Bool(count != 0)),
         "volumquality" => level(prefs("Display", "iVolumetricLightingQuality"), &["Low", "Medium", "High"]),
@@ -885,7 +885,7 @@ mod tests {
         session.set("godrays", Value::Bool(false)).unwrap();
         let before = session.docs().text(IniTarget::Custom).to_string();
         session.docs_mut().set(IniTarget::Prefs, "X", "y", "z"); // stand-in for the file write; apply() below must leave Custom alone
-        for id in ["godrays"] { apply(session.docs_mut(), id, &Value::Bool(false)).unwrap(); }
+        apply(session.docs_mut(), "godrays", &Value::Bool(false)).unwrap();
         assert_eq!(session.docs().text(IniTarget::Custom), before);
     }
 

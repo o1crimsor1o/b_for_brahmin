@@ -3,7 +3,35 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
-## 0.8.0 (2026-11-26)
+## 0.9.0 (2026-11-25)
+
+### Added
+
+- Launch the game. `G` in the TUI and a Launch game button at the top of the
+  GUI deploy whatever is queued and then start Fallout 76 through Steam, as the
+  original app does. The deploy is skipped when the game folder already matches
+  the enabled mods, and the game is not started when the deploy fails.
+- Live or PTS is chosen from the Steam app manifest (`appmanifest_1151340.acf`
+  or `appmanifest_1836200.acf`) whose install folder is the configured game
+  folder, so the branch that starts is the one that was just deployed into.
+  Installs outside a Steam library are refused with a message.
+- The launch logic lives in the shared library (`launch.rs`), so both
+  interfaces behave the same. The program that is run is passed in, so the
+  tests never start Steam.
+
+### Fixed
+
+- The TUI worked out the mod library folder from the real user data folder
+  instead of the folder holding the state file, as the GUI does. Tests that
+  imported a mod through the TUI could write into the real library.
+- All Clippy warnings.
+
+### Removed
+
+- `patch/f76manager-0.7.0.patch` and the stale root `UPSTREAM.md`; git history
+  and `docs/UPSTREAM.md` replace them.
+
+## 0.8.0 (2026-11-25)
 
 ### Added
 
@@ -51,7 +79,7 @@ is bumped together with every entry here.
   Conflicts page logic, the health message, and one test each for the TUI and
   the GUI that run the whole flow including saving the state file.
 
-## 0.7.1 (2026-11-26)
+## 0.7.1 (2026-11-25)
 
 ### Added
 

@@ -1,4 +1,4 @@
-.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.8.0" "User Commands"
+.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.9.0" "User Commands"
 .SH NAME
 f76manager-tui \- Fallout 76 mod manager for Linux terminals
 .SH SYNOPSIS
@@ -44,6 +44,9 @@ Additional compatibility prefix locations to scan for Fallout 76 INI files.
 .B VISUAL, EDITOR
 Editor used by the full-file INI action. Defaults to vi.
 .SH INTERACTIVE KEYS
+.TP
+.B G
+On any page, deploy queued changes and then start Fallout 76 through Steam. The Live game or the Public Test Server is chosen from the Steam app manifest of the configured game folder. Nothing is started when the deploy fails, and installs outside a Steam library are refused.
 .TP
 .B 1 through 9, 0
 Open Dashboard, Mods, Profiles, Configuration, BA2, Conflicts, Backups, Tweaks, Mod Groups, or Pip-Boy colors.

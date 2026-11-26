@@ -30,6 +30,7 @@ The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_D
 - `features.rs`: the parity mechanism (see below).
 - `health.rs`, `conflicts.rs`, `modorder.rs`, `profiles.rs`, `tweaks.rs`, `pipboy.rs`, `theme.rs`: each page's logic. Frontends drive session objects (`TweakSession`, `PipboySession`, `ConflictBrowser`) instead of keeping their own logic.
 - `ini_docs.rs`: the Custom.ini/Prefs.ini pair held in memory. Custom.ini overrides Prefs.ini in game, so most tweaks and Pip-Boy colors write to both.
+- `launch.rs`: deploy-if-needed then start the game through Steam; Live vs PTS comes from the `appmanifest_*.acf` whose `installdir` is the game folder. The program runner is injected so tests never start Steam.
 - `shared_config.rs`: Steam/Lutris/Heroic/Bottles/Wine discovery and `Fallout76Custom.ini` archive-list management.
 - `archive.rs` / `ba2.rs`: ZIP import through the `zip` crate, 7z/RAR through an external `7zz`/`7z`/`7za`, and BA2 (GNRL/DX10) listing, extraction and building, with path validation and size caps.
 
@@ -50,5 +51,5 @@ The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_D
 
 - Code style is dense: long lines and many one-line `fn`/`match` bodies. Follow the style of the file you're editing.
 - Tests are inline `#[cfg(test)]` modules. Filesystem tests use `test_util::TempDir` (in `lib.rs`; it cleans up on drop) or the similar sandbox helpers in the binaries, never real game paths.
-- On a release, bump the version in `Cargo.toml` and in both man pages (`man/*.1`) together with a new `CHANGELOG.md` entry (newest first).
+- On a release, bump the version in `Cargo.toml` and in both man pages (`man/*.1`) together with a new `CHANGELOG.md` entry (newest first), and put an annotated `vX.Y.Z` tag on that commit so it can become a release.
 - User-facing behavior changes usually need matching updates to `README.md` and the man pages.
