@@ -3,6 +3,28 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.15.0 (2026-11-25)
+
+### Added
+
+- Live and PTS branches. `b` on the TUI Dashboard and a Switch to PTS / Live
+  button on the GUI Dashboard switch between the two installs. Each branch
+  keeps its own game folder, Proton prefix, deployed files and INI archive
+  aliases, so deploying into one never loses track of the other. The first
+  switch finds the other install and its prefix through Steam. The mod
+  library, load order, groups and profiles are shared. A deploy is queued when
+  the enabled mods no longer match what is in the install you switch to. The
+  original app swaps INI snapshots instead; that is not needed under Proton,
+  where each branch already has its own prefix and INI files.
+
+### Fixed
+
+- Game discovery missed the Live install when Steam put it in
+  `steamapps/common/Fallout76` (the folder name Steam uses), especially when
+  an empty `Fallout 76` folder was also there. Discovery now reads the Steam
+  app manifest to find the real install folder and its prefix, and also tries
+  `Fallout76` without a manifest.
+
 ## 0.14.0 (2026-11-25)
 
 ### Added

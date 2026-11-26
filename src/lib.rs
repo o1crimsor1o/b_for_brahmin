@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io::{Read, Write}, path::{Component, Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 pub mod archive;
+pub mod branches;
 pub mod ba2;
 pub mod conflicts;
 pub mod deploy;
@@ -85,6 +86,8 @@ pub struct State {
     #[serde(default)] pub profiles: Vec<Profile>,
     #[serde(default)] pub deployed_files: Vec<DeployedFile>,
     #[serde(default)] pub deployment_pending: bool,
+    /// The Live or PTS install that is not active, with its own deployment record (see [`branches`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub parked_branches: Vec<branches::Parked>,
 }
 fn default_virtual_mode() -> bool { true }
 impl State {
@@ -94,7 +97,7 @@ impl State {
     pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new() } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }

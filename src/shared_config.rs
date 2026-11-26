@@ -160,12 +160,13 @@ pub fn discover_game_in(home: &Path, var: EnvLookup) -> Option<PathBuf> {
         let path = PathBuf::from(value);
         if let Some(game) = normalize_game_dir(&path) { return Some(game); }
     }
+    if let Some((game, _)) = steam_install_in(home, var, LIVE_APP_ID) { return Some(game); }
     let mut candidates = Vec::new();
     for root in steam_roots(home, var) {
-        candidates.push(root.join("steamapps/common/Fallout 76"));
+        candidates.extend([root.join("steamapps/common/Fallout76"), root.join("steamapps/common/Fallout 76")]);
         for vdf in [root.join("steamapps/libraryfolders.vdf"), root.join("config/libraryfolders.vdf")] {
             if let Ok(text) = fs::read_to_string(vdf) {
-                for library in steam_library_paths(&text) { candidates.push(library.join("steamapps/common/Fallout 76")); }
+                for library in steam_library_paths(&text) { candidates.extend([library.join("steamapps/common/Fallout76"), library.join("steamapps/common/Fallout 76")]); }
             }
         }
     }
@@ -182,6 +183,7 @@ pub fn discover_prefix_in(home: &Path, var: EnvLookup) -> Option<PathBuf> {
     for env_name in ["WINEPREFIX", "PROTON_PREFIX", "FALLOUT76_PREFIX", "F76_PREFIX"] {
         if let Some(path) = var(env_name) { candidates.push(PathBuf::from(path)); }
     }
+    if let Some((_, Some(prefix))) = steam_install_in(home, var, LIVE_APP_ID) { candidates.push(prefix); }
     for root in steam_roots(home, var) { candidates.push(root.join("steamapps/compatdata/1151340/pfx")); }
     for base in heroic_config_roots(home) {
         for parent in [base.join("Prefixes/default"), base.join("Prefixes")] {
@@ -215,6 +217,41 @@ fn has_fallout_ini_dir(prefix: &Path) -> bool {
         ["Documents/My Games/Fallout 76", "My Documents/My Games/Fallout 76"].iter().any(|suffix| user.path().join(suffix).is_dir())
     })
 }
+const LIVE_APP_ID: u32 = 1151340;
+
+/// Every Steam library folder: the Steam roots and the libraries their `libraryfolders.vdf` lists, without duplicates.
+fn steam_libraries(home: &Path, var: EnvLookup) -> Vec<PathBuf> {
+    let mut libraries = Vec::new();
+    for root in steam_roots(home, var) {
+        libraries.push(root.clone());
+        for vdf in [root.join("steamapps/libraryfolders.vdf"), root.join("config/libraryfolders.vdf")] {
+            if let Ok(text) = fs::read_to_string(vdf) { libraries.extend(steam_library_paths(&text)); }
+        }
+    }
+    let mut seen = HashSet::new();
+    libraries.into_iter().filter(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone()))).collect()
+}
+
+/// The `installdir` named in a Steam app manifest (`appmanifest_<id>.acf`), if it names one.
+pub(crate) fn manifest_install_dir(manifest: &Path) -> Option<String> {
+    let text = fs::read_to_string(manifest).ok()?;
+    text.lines().find_map(|line| match vdf_quoted_fields(line).as_slice() { [key, value] if key.eq_ignore_ascii_case("installdir") => Some(value.clone()), _ => None })
+}
+
+/// Where Steam installed app `app_id`, found through its app manifest, with its Proton prefix when that exists. The prefix lives in
+/// the same library as the game.
+pub fn steam_install(app_id: u32) -> Option<(PathBuf, Option<PathBuf>)> { steam_install_in(BaseDirs::new()?.home_dir(), &|name| std::env::var_os(name), app_id) }
+
+pub fn steam_install_in(home: &Path, var: EnvLookup, app_id: u32) -> Option<(PathBuf, Option<PathBuf>)> {
+    steam_libraries(home, var).into_iter().find_map(|library| {
+        let steamapps = library.join("steamapps");
+        let installdir = manifest_install_dir(&steamapps.join(format!("appmanifest_{app_id}.acf")))?;
+        let game = normalize_game_dir(&steamapps.join("common").join(installdir))?;
+        let prefix = steamapps.join(format!("compatdata/{app_id}/pfx"));
+        Some((game, prefix.join("drive_c").is_dir().then_some(prefix)))
+    })
+}
+
 fn steam_roots(home: &Path, var: EnvLookup) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     for env_name in ["STEAM_DIR", "STEAM_COMPAT_CLIENT_INSTALL_PATH"] {
@@ -593,6 +630,42 @@ mod tests {
         let home = TempDir::new("game-steam");
         let game = make_game(&home.path().join(".local/share/Steam/steamapps/common/Fallout 76"));
         assert_eq!(discover_game_in(home.path(), &env(&[])), Some(game));
+    }
+
+    fn manifest(library: &Path, app_id: u32, installdir: &str) {
+        let path = library.join(format!("steamapps/appmanifest_{app_id}.acf"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("\"AppState\"\n{{\n\t\"appid\"\t\t\"{app_id}\"\n\t\"installdir\"\t\t\"{installdir}\"\n}}\n")).unwrap();
+    }
+
+    #[test]
+    fn the_install_folder_comes_from_the_steam_manifest_even_next_to_an_empty_fallout_76_folder() {
+        let home = TempDir::new("game-manifest");
+        let steam = home.path().join(".local/share/Steam");
+        fs::create_dir_all(steam.join("steamapps/common/Fallout 76")).unwrap();
+        let live = make_game(&steam.join("steamapps/common/Fallout76"));
+        manifest(&steam, 1151340, "Fallout76");
+        fs::create_dir_all(steam.join("steamapps/compatdata/1151340/pfx/drive_c")).unwrap();
+        assert_eq!(discover_game_in(home.path(), &env(&[])), Some(live.clone()));
+        assert_eq!(steam_install_in(home.path(), &env(&[]), 1151340), Some((live, Some(steam.join("steamapps/compatdata/1151340/pfx")))));
+        assert_eq!(steam_install_in(home.path(), &env(&[]), 1836200), None, "no PTS manifest, no PTS install");
+    }
+
+    #[test]
+    fn the_pts_is_found_in_another_library_with_its_own_prefix() {
+        let home = TempDir::new("game-manifest-pts");
+        let library = home.path().join("mnt/games/SteamLibrary");
+        home.write(".steam/steam/steamapps/libraryfolders.vdf", format!("\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n", library.display()).as_bytes());
+        let pts = make_game(&library.join("steamapps/common/Fallout 76 Playtest"));
+        manifest(&library, 1836200, "Fallout 76 Playtest");
+        assert_eq!(steam_install_in(home.path(), &env(&[]), 1836200), Some((pts, None)), "no prefix until the PTS has been started once");
+    }
+
+    #[test]
+    fn a_fallout76_folder_is_found_even_without_a_manifest() {
+        let home = TempDir::new("game-nospace");
+        let live = make_game(&home.path().join(".local/share/Steam/steamapps/common/Fallout76"));
+        assert_eq!(discover_game_in(home.path(), &env(&[])), Some(live));
     }
 
     #[test]

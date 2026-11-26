@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{ba2, deploy::{self, BackupEntry, BackupKind}, health, launch, library, modlist, stats};
+use f76manager_tui::{ba2, deploy::{self, BackupEntry, BackupKind}, branches, health, launch, library, modlist, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -96,6 +96,13 @@ impl GuiApp {
     }
     fn import_folder(&mut self, source: &Path) -> anyhow::Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> anyhow::Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); self.page = Feature::Mods; Ok(()) }
+    /// Switch between the Live and PTS installs (see [`branches`]). Open INI pages re-read the other prefix's files.
+    fn switch_branch(&mut self, to: launch::Branch) {
+        match branches::switch_here(&mut self.state, &self.state_file, to) {
+            Ok(message) => { self.notice = message; self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_text.clear(); self.refresh_health(health::Scan::Cheap); }
+            Err(error) => self.notice = format!("Could not switch branch: {error:#}"),
+        }
+    }
     fn export_list(&mut self, path: &Path) { self.notice = modlist::export_to(&self.state, path).unwrap_or_else(|error| format!("Export failed: {error:#}")); }
     fn import_list(&mut self, path: &Path) {
         match modlist::import_from(&mut self.state, &self.state_file, path) {
@@ -368,6 +375,18 @@ impl GuiApp {
                 ui.label(RichText::new("Proton / Wine prefix").strong());
                 ui.label(self.state.prefix.as_deref().map_or("Not configured".into(), |path| path.display().to_string()));
                 if ui.button("Choose prefix…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { self.state.prefix = Some(path); self.save(); self.bootstrap_ini_mods(); self.refresh_health(health::Scan::Cheap); } }
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Branch").strong());
+                match branches::active(&self.state) {
+                    Ok(branch) => {
+                        ui.label(branch.name());
+                        let other = branches::other(branch);
+                        if ui.button(format!("Switch to {}", other.name())).on_hover_text("Each branch keeps its own install, prefix and deployed files; mods, load order and profiles are shared").clicked() { self.switch_branch(other); }
+                    }
+                    Err(_) => { ui.label(RichText::new("Not a Steam install").weak()); }
+                }
             });
         });
         ui.add_space(16.0);
@@ -1165,6 +1184,16 @@ mod gui_feature_tests {
         assert_eq!(order(&app), "A B");
         app.import_list(&sandbox.0.join("missing.json"));
         assert!(app.notice.starts_with("Import failed"), "{}", app.notice);
+    }
+
+    #[test]
+    fn switching_branches_outside_steam_explains_why() {
+        let sandbox = Sandbox::new("branch");
+        let mut app = sandbox.app(&[]);
+        app.state.game_dir = Some(sandbox.0.join("game"));
+        app.switch_branch(launch::Branch::Pts);
+        assert!(app.notice.starts_with("Could not switch branch") && app.notice.contains("needs a Steam install"), "{}", app.notice);
+        assert_eq!(app.state.game_dir, Some(sandbox.0.join("game")));
     }
 
     #[test]

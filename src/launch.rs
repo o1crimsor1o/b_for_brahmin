@@ -2,12 +2,13 @@
 //! configured install is the Live game or the Public Test Server is read from Steam's app manifests, so the game that starts is the one
 //! that was just deployed into. Both frontends call [`launch`], and the program that is run is passed in so tests never start Steam.
 
-use crate::{deploy::{self, DeployReport}, shared_config::vdf_quoted_fields, State};
+use crate::{deploy::{self, DeployReport}, shared_config::manifest_install_dir, State};
 use anyhow::{Context, Result};
 use std::{ffi::OsStr, fs, path::{Path, PathBuf}, process::{Command, Stdio}};
 
 /// Which Steam app the configured game folder belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Branch { Live, Pts }
 
 impl Branch {
@@ -19,16 +20,11 @@ impl Branch {
 }
 
 /// The install folder (the one holding `Fallout76.exe`), whether the configured path is that folder or its `Data` folder.
-fn install_root(state: &State) -> Result<PathBuf> {
+pub fn install_root(state: &State) -> Result<PathBuf> {
     let data = state.data_dir()?;
     data.parent().map(Path::to_path_buf).context("the game folder has no parent folder")
 }
 
-/// The `installdir` named in a Steam app manifest, if the manifest exists and names one.
-fn manifest_install_dir(manifest: &Path) -> Option<String> {
-    let text = fs::read_to_string(manifest).ok()?;
-    text.lines().find_map(|line| match vdf_quoted_fields(line).as_slice() { [key, value] if key.eq_ignore_ascii_case("installdir") => Some(value.clone()), _ => None })
-}
 
 /// Work out whether `root` is the Live game or the PTS from the app manifests in its Steam library (`steamapps/common/<installdir>`).
 /// A Steam library folder without a matching manifest counts as Live; a folder outside any Steam library is not a Steam install.

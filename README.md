@@ -22,7 +22,7 @@ cargo run --release --bin f76manager-tui -- --game-dir "$HOME/.steam/steam/steam
   --prefix "$HOME/.steam/steam/steamapps/compatdata/1151340/pfx"
 ```
 
-Both paths are optional. Discovery checks Steam `libraryfolders.vdf` entries and common Lutris, Heroic, Bottles, and Wine locations. Set `FALLOUT76_GAME_DIR` or `F76_GAME_DIR` to override game discovery; `WINEPREFIX`, `PROTON_PREFIX`, or `FALLOUT76_PREFIX` can identify a non-Steam prefix. Pass `--help` for options. The installed manual is `man f76manager-tui` (also in [`man/f76manager-tui.1`](man/f76manager-tui.1)).
+Both paths are optional. Discovery reads Steam's app manifests to find the install folder Steam actually used (`Fallout76` for Live), then checks Steam `libraryfolders.vdf` entries and common Lutris, Heroic, Bottles, and Wine locations. Set `FALLOUT76_GAME_DIR` or `F76_GAME_DIR` to override game discovery; `WINEPREFIX`, `PROTON_PREFIX`, or `FALLOUT76_PREFIX` can identify a non-Steam prefix. Pass `--help` for options. The installed manual is `man f76manager-tui` (also in [`man/f76manager-tui.1`](man/f76manager-tui.1)).
 
 ## TUI keys
 
@@ -41,7 +41,7 @@ Both paths are optional. Discovery checks Steam `libraryfolders.vdf` entries and
 - Profiles: `s` saves the current setup under a name you type (blank picks the next free number), `u` updates the selected profile from the current setup, `r` renames it, `l` loads it (mods, load order and settings), `m` loads only the mods and load order, and `D` deletes it after a confirmation. A profile also stores the tweak and Pip-Boy values that are set in your INI files, and loading it writes them back with a backup.
 - `q` quits; `?` shows key help.
 - Themes: `t` opens the theme list (the six original themes, the four from the original app, and your own). `Enter` uses a theme, `i` imports a `.f76theme` or `.json` file, `c` copies the selected theme, `e` changes a color of your own theme by typing `role=#hex` (for example `primary=#ff8800`) and `D` deletes it.
-- Dashboard: quick stats at the top (mods enabled, BA2s per INI list, deployed files and whether a deploy is queued, groups, profiles, health) with the key that opens each one's page in brackets, then the health check. `r` runs a full check, `j`/`k` selects a finding and `Enter` opens the page where it is fixed.
+- Dashboard: `b` switches between the Live game and the Public Test Server (see [Live and PTS](#live-and-pts)). Quick stats at the top (mods enabled, BA2s per INI list, deployed files and whether a deploy is queued, groups, profiles, health) with the key that opens each one's page in brackets, then the health check. `r` runs a full check, `j`/`k` selects a finding and `Enter` opens the page where it is fixed.
 
 ## Port status
 
@@ -66,6 +66,10 @@ These come from the original F76Manager and work the same way in the TUI and the
 `G` in the TUI and the **Launch game** button at the top of the GUI do what the original app's launch does: deploy, then start the game through Steam. The deploy only runs when something is queued or the game folder is out of step with the enabled mods, and if it fails the game is not started.
 
 Whether the configured game folder is the Live game (Steam app 1151340) or the Public Test Server (1836200) is read from the `appmanifest_*.acf` files in its Steam library, so the game that starts is always the one that was just deployed into. To mod the PTS, point the manager at its install folder (Steam names it `Fallout 76 Playtest`). The URL is handed to `steam` when it is on `PATH`, otherwise to `xdg-open`, which reaches Flatpak Steam through its `steam://` handler. Installs outside a Steam library (Lutris, Heroic, plain Wine) are refused with a message; start those from their own launcher after deploying.
+
+## Live and PTS
+
+Steam installs the PTS as its own app (1836200) with its own folder (`Fallout 76 Playtest`) and its own Proton prefix, so its INI files are already separate from Live's. The manager keeps a separate record for each: the game folder, the prefix, the files deployed into it and the BA2 aliases in its INI lists. Switching on the Dashboard (`b` in the TUI, **Switch to PTS / Live** in the GUI) sets the active branch's record aside and brings back the other one's, found through Steam the first time. Your mod library, load order, groups and profiles are shared by both. Deploying, undeploying and launching always act on the active branch only, and a deploy is queued when the enabled mods no longer match what is in that install.
 
 ## Load order
 

@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch, library, modlist, stats};
+use f76manager_tui::{ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, health, launch, library, modlist, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -99,6 +99,14 @@ impl App {
     }
     fn import_folder(&mut self, source: &Path) -> Result<()> { let added = library::import_folder(&mut self.state, &self.state_file, source)?; self.after_add(added); Ok(()) }
     fn import_archive(&mut self, path: &Path) -> Result<()> { let added = library::import_archive(&mut self.state, &self.state_file, path)?; self.after_add(added); Ok(()) }
+    /// Switch between the Live and PTS installs (see [`branches`]). INI editors re-read the other prefix's files.
+    fn switch_branch(&mut self) -> Result<()> {
+        let to = branches::other(branches::active(&self.state).context("switching branches needs a Steam install of Fallout 76 as the game folder")?);
+        self.notice = branches::switch_here(&mut self.state, &self.state_file, to)?;
+        self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_path = None; self.ini_content.clear();
+        self.refresh_health_quietly();
+        Ok(())
+    }
     fn export_list(&mut self, path: &Path) -> Result<()> { self.notice = modlist::export_to(&self.state, path)?; Ok(()) }
     fn import_list(&mut self, path: &Path) -> Result<()> {
         let applied = modlist::import_from(&mut self.state, &self.state_file, path)?;
@@ -701,6 +709,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::BackTab => app.cycle_feature(-1),
                     KeyCode::Char('G') => app.launch_game(launch::spawn_detached),
                     KeyCode::Char('r') if app.page == Feature::Dashboard => app.refresh_health(),
+                    KeyCode::Char('b') if app.page == Feature::Dashboard => { let result = app.switch_branch(); report(app, "Could not switch branch", result); },
                     KeyCode::Char('R') if app.page == Feature::Mods => {
                         match bootstrap_ini_mods(&mut app.state, app.state_file.parent().unwrap_or(Path::new("."))) {
                     Ok(result) => { let total = app.state.mods.len(); app.save()?; app.notice = if result.removed > 0 { format!("Removed {} missing mod(s); {total} remain. Press d to clean up deployment", result.removed) } else if result.imported + result.discovered > 0 { format!("Found {} new mod(s); {total} total", result.imported + result.discovered) } else if total > 0 { format!("Library scan complete; {total} mod(s) registered") } else { format!("No mods found. Expected library: {}", app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()) }; }
@@ -709,7 +718,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -813,7 +822,8 @@ fn draw(f: &mut Frame, app: &App) {
             let game = app.state.game_dir.as_ref().map_or_else(|| "Not discovered".to_string(), |path| path.display().to_string());
             let data = app.data_dir().ok();
             let game_state = if data.as_ref().is_some_and(|path| path.is_dir()) { "Ready" } else { "Needs attention" };
-            f.render_widget(Paragraph::new(format!("{game_state}\n{game}\nG deploys and launches")).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("GAME INSTALL")).wrap(Wrap { trim: true }), cards[0]);
+            let branch = branches::active(&app.state).map(|branch| format!("{} • b switches to {}", branch.name(), branches::other(branch).name())).unwrap_or_else(|_| "not a Steam install".into());
+            f.render_widget(Paragraph::new(format!("{game_state} • {branch}\n{game}\nG deploys and launches")).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("GAME INSTALL")).wrap(Wrap { trim: true }), cards[0]);
             let lines: Vec<Line> = quick.iter().map(|stat| {
                 let key = stat.goto.map(|feature| format!("[{}] ", key_for_feature(feature))).unwrap_or_else(|| "    ".into());
                 let value = Span::styled(stat.value.clone(), Style::default().fg(if stat.attention { theme.warn } else { theme.text }).add_modifier(Modifier::BOLD));
@@ -1620,6 +1630,15 @@ mod tui_feature_tests {
         app.import_list(&path).unwrap();
         assert_eq!(app.state.mods.iter().map(|entry| (entry.name.as_str(), entry.enabled)).collect::<Vec<_>>(), [("Rocks", true), ("Trees", true)]);
         assert!(app.notice.starts_with("Applied the mod list to 2 mod(s)"), "{}", app.notice);
+    }
+
+    #[test]
+    fn switching_branches_needs_a_steam_install_and_says_why() {
+        let dir = Scratch::new("tui-branch");
+        let mut app = app_with_game(&dir);
+        app.open_feature(Feature::Dashboard);
+        assert!(app.switch_branch().unwrap_err().to_string().contains("needs a Steam install"));
+        assert!(rendered(&app).contains("not a Steam install"));
     }
 
     #[test]
