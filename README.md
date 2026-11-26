@@ -1,0 +1,100 @@
+# F76 Manager (Linux)
+
+A Rust terminal application being built as a Linux port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager). It targets Fallout 76 under Steam Proton and keeps manager data under the platform's user data directory.
+
+## Build and install
+
+Install Rust and Cargo, then run:
+
+```sh
+make
+make install # default prefix is /usr/local; use sudo when needed
+```
+
+`make` builds both `f76manager-tui` and the native desktop app `f76manager-gui`. Both interfaces use the same state file and mod library, and an advisory lock prevents them from running at the same time. Mods live under the XDG application data directory in `f76manager-mods`; removed mods go to the sibling `f76-manager-trash` folder. Deployment defaults to managed symlinks. On first startup, the manager reads both BA2 lists in `Fallout76Custom.ini` and matches their filenames against `f76manager-mods`, preserving list membership and order. New BA2s default to `sResourceIndexFileList`; each mod can be switched to `sResourceArchive2List`. Enabled archives get short sequential links (`f76i1.ba2`, … for the index list; `f76a1.ba2`, … for Archive2), and deployment updates both INI lists while preserving source filenames in the library and UI.
+
+For a per-user install, use `make install PREFIX="$HOME/.local"`. `DESTDIR` is supported for staged/package installs, and `make uninstall` removes both executables, their man pages, and the GUI desktop entry. ZIP import is built in. 7z and RAR import require a 7-Zip CLI (`7zz`, `7z`, or `7za`) on `PATH`; RAR support depends on that build.
+
+To run from source with explicit Steam paths:
+
+```sh
+cargo run --release --bin f76manager-tui -- --game-dir "$HOME/.steam/steam/steamapps/common/Fallout 76" \
+  --prefix "$HOME/.steam/steam/steamapps/compatdata/1151340/pfx"
+```
+
+Both paths are optional. Discovery checks Steam `libraryfolders.vdf` entries and common Lutris, Heroic, Bottles, and Wine locations. Set `FALLOUT76_GAME_DIR` or `F76_GAME_DIR` to override game discovery; `WINEPREFIX`, `PROTON_PREFIX`, or `FALLOUT76_PREFIX` can identify a non-Steam prefix. Pass `--help` for options. The installed manual is `man f76manager-tui` (also in [`man/f76manager-tui.1`](man/f76manager-tui.1)).
+
+## TUI keys
+
+- `Tab` / `Shift-Tab` step through every page. `1`–`9`, `0` and `t` jump straight to one: Dashboard, Mods, Profiles, Configuration, BA2, Conflicts, Backups, Tweaks, Mod Groups, Pip-Boy colors (`0`) and Themes (`t`).
+- `j`/`k`: move selection. Load order: `[` and `]` move the selected mod one step, `{` and `}` jump it to the very top or bottom of the whole list, and `e` moves every enabled mod to the top, keeping their order, so the enabled mods form one continuous run again after you uncheck some. The selection follows the mod. After any of these, press `d` once to apply.
+- Mods: `Space` toggles, `i` imports a folder, `a` imports ZIP/7z/RAR, `b` imports a BA2, `v` inspects a BA2, `p` builds BA2 bundle(s) from the selected loose mod, `r` then `y` moves a disabled mod into recoverable Trash, `d` deploys enabled mods, and `u` undeploys manager-owned files.
+- Virtual deployment: `m` switches between copying files and creating managed symlinks in the game `Data` directory. The next `d` deploy converts tracked files to the selected mode. BA2 output aliases are numbered automatically in enabled load order. Press `L` on a selected BA2 to switch its INI list between `sResourceIndexFileList` and `sResourceArchive2List`. Loose-file paths keep their game-required names.
+- Mod groups: `g` on Mods assigns the selected mod to a named group (blank clears it). On Groups, `c` creates a group, `e` renames it, `Space` enables all members or disables all when already enabled, and `r` removes the group and leaves its mods ungrouped.
+- Pip-Boy colors: `0` opens true 24-bit RGB editing for the Pip-Boy, Quick-Boy and Power Armor screens. `j`/`k` pick Red, Green or Blue, `h`/`l` change it by 1 and `H`/`L` by 10, `[`/`]` switch screen, `p` cycles the presets, `x` types a hex code, `y` syncs all three screens, `s` saves (with a backup) and `d` discards. The preview uses exact color in a truecolor terminal and the closest of 256 colors otherwise.
+- BA2 page: `x` extracts the open BA2 into a loose-file mod; `5` opens the BA2 browser page.
+- Conflicts: `6` scans enabled mods; `j`/`k` navigates findings. Data-directory collisions show the later load-order winner; BA2 asset overlaps are marked as game-dependent.
+- Configuration: `c`/`p` opens Custom.ini or Prefs.ini, `e` edits a `Section|Key|Value`, `f` opens the complete file in `$VISUAL`/`$EDITOR`, and `b` opens backup management.
+- Backups: `7` lists INI and deployment/undeployment snapshots; `j`/`k` selects and `r` then `y` restores. Restored game files are tracked as manager-owned and current files are saved to a rollback snapshot.
+- Tweaks: `8` opens the performance, graphics, network and mod options from the original app. `j`/`k` select, `h`/`l` or `Space` change a value (`H`/`L` for big steps), `c` switches category, `F1` to `F4` stage a preset (`p` cycles them), `s` saves with a backup and `d` discards. Nothing is written until you save. In the Mods and archives category, `i` and `a` register the enabled BA2 aliases in either archive list.
+- Profiles: `s` saves the current setup under a name you type (blank picks the next free number), `u` updates the selected profile from the current setup, `r` renames it, `l` loads it (mods, load order and settings), `m` loads only the mods and load order, and `D` deletes it after a confirmation. A profile also stores the tweak and Pip-Boy values that are set in your INI files, and loading it writes them back with a backup.
+- `q` quits; `?` shows key help.
+- Themes: `t` opens the theme list (the six original themes, the four from the original app, and your own). `Enter` uses a theme, `i` imports a `.f76theme` or `.json` file, `c` copies the selected theme, `e` changes a color of your own theme by typing `role=#hex` (for example `primary=#ff8800`) and `D` deletes it.
+- Dashboard: shows the health check. `r` runs a full check, `j`/`k` selects a finding and `Enter` opens the page where it is fixed.
+
+## Port status
+
+The Rust port currently provides Steam library discovery (including nonstandard libraries), Lutris/Heroic game-entry discovery, common Bottles/Wine prefix discovery, a refreshable dashboard health check, mod inventory and named groups, folder and ZIP/7z/RAR import, BA2 GNRL/DX10 listing, extraction and creation, editable load order, profile snapshots, copy or symlink deployment of loose mods and ordinal BA2 symlinks, conflict analysis, key-level and full-file INI editing, the original app's performance, graphics and network tweaks with four presets, true RGB Pip-Boy, Quick-Boy and Power Armor colors, INI/deployment backup browsing and restore, and shared themes (built-in, imported and your own). The health check validates paths, sources, BA2s, deployment hashes and symlink targets, profiles, and detectable conflicts. BA2 archives are listed with `v`, extracted from the BA2 page with `x`, and built from a selected loose mod with `p` on the Mods page. The conflict browser reports duplicate Data paths and overlapping loose-file/BA2 asset paths among enabled mods. It identifies the later load-order winner for deployment conflicts; BA2 runtime precedence is game-dependent. ZIP and 7z imports validate paths and links and apply extraction limits. BA2 processing is capped at 4 GiB input, 512 MiB per extracted entry, and 1 GiB source data when building archives. 7z/RAR import needs an external 7-Zip CLI.
+
+When enabled mods provide the same file, the later mod in load order wins. Deployment refuses to overwrite unmanaged files or files changed outside the manager. Removed mods go to `f76-manager-trash/`; removed/replaced game files and INIs are backed up under `Backups/`. The Mods page shows the current character count of the `sResourceIndexFileList=` line.
+
+Pip-Boy colors are stored as 0 to 1 floats in the `[Pipboy]` section (`fPipboyEffectColor`, `fQuickBoyEffectColor` and `fPAEffectColor`, each with R, G and B) of both `Fallout76Custom.ini` and `Fallout76Prefs.ini`, because Custom.ini overrides Prefs.ini in game. The Nexus integration, GPU frame limiter (Windows only) and Xbox/Game Pass paths of the original app are not ported. The upstream MIT license is included as `LICENSE.upstream`.
+
+## Tweaks, Pip-Boy colors and themes
+
+These come from the original F76Manager and work the same way in the TUI and the GUI, because both use one shared implementation.
+
+- **Tweaks** are 47 options in three groups (Performance, Graphics, Network) plus a Mods and archives group with loose-file support. Each one writes exactly the INI keys the original app writes, and is detected the same way when you open the page. Choose a value, or stage a whole preset (Vanilla+, Performance, Ultra, Potato PC), then save. Only the options you changed are written, existing INI files are backed up first, and options you did not touch are never rewritten.
+- **Differences from the original app**: FOV options write their keys even when `Fallout76Custom.ini` does not have them yet; Water Medium is told apart from Low when read back; turning Depth of Field back on clears the zeroed values from both INI files; `fovpipboy` and the Windows-only GPU limiter are left out.
+- **Pip-Boy colors** cover three screens with exact 0 to 255 channels, presets (Classic green, Amber, Blue, White), hex entry and an optional sync of all three screens.
+- **Themes** have twelve color roles. Built-in themes cannot be overwritten, so changes are saved as your own theme. Your themes are JSON files in the `themes` folder next to the state file, and `.f76theme` packages from the original app can be imported. Themes are checked for readable contrast and warn without blocking.
+
+## Load order
+
+The list order is the load order. Mods are deployed first to last and a later mod wins a conflict, so the **top** of the list has the lowest priority and the **bottom** the highest. Both interfaces offer the same ways to reorder:
+
+- move a mod up or down one step;
+- jump a mod to the top or the bottom of the whole list;
+- move all enabled mods to the top, keeping their order, with the disabled mods following in theirs. This does not change which mod wins any conflict, because the enabled mods keep their order relative to each other.
+
+In the GUI you can also drag a mod by its handle (the three bars at the start of its row) and drop it anywhere in the list. A line shows where it will land and a label shows the load order it will get. The list scrolls when you drag near its top or bottom edge, and Escape cancels the drag. Dropping a mod where it already is changes nothing.
+
+Reordering only queues a deployment. Apply it once, from the Deploy button or the `d` key, after you have made all your changes.
+
+## Health check
+
+Both Dashboards show the same list of findings, each marked OK, INFO, WARN or ERROR, and most name the page where the problem is fixed. It checks:
+
+- the game folder, `Fallout76.exe`, the prefix and the INI files;
+- every mod source, the validity of each BA2, empty mods, symlinks inside mods and duplicate load orders;
+- that the files the manager deployed are still present and unchanged;
+- **deployment sync**: a dry run of what a deploy would add, remove or update, so you can see that a deploy is needed before running one;
+- **INI archive lists**: whether `sResourceIndexFileList` and `sResourceArchive2List` name exactly the aliases the enabled archives need, with a warning for aliases that are missing or left over from mods you disabled;
+- **INI structure**: problems that make this manager's edits silently not apply, namely a section or key that appears twice (only the first is edited), a section header without a closing bracket, lines outside any section, and a file that is not valid UTF-8 text (such a file is never overwritten);
+- profiles that mention removed mods, conflicts between enabled mods, and how many backups are stored.
+
+The full check runs at startup and when you refresh it. After a deploy, undeploy, backup restore or profile load a quick check runs by itself, which skips re-reading every BA2 and the conflict scan.
+
+## Profiles
+
+A profile is a named snapshot of which mods are enabled, their load order, and the game settings: the tweak values and Pip-Boy colors that were set in your INI files when you saved it. Loading a profile applies all of it, and only values that differ are written, with a backup first. Options a profile does not list are left exactly as they are, so a profile never writes a value you did not choose (for example it will not invent an FOV). Profiles saved by older versions hold only mods and still load. The TUI and the GUI offer the same actions: save as new, update from current, rename, delete, load, and load mods only.
+
+See `docs/UPSTREAM.md` for what the original app does that this port does not yet, ordered by value.
+
+## Keeping the TUI and GUI in step
+
+The pages are defined once, in `src/features.rs`. Both interfaces match on that list with no fallback arm, so adding a feature does not compile until the TUI and the GUI both handle it. All option, color and theme logic lives in the library (`tweaks`, `pipboy`, `theme`), and both interfaces only draw it. A feature that is missing from one interface on purpose has to be listed with a reason in `EXCEPTIONS`, and `MEDIUM_SPECIFIC` records the few things that only make sense in one medium (for example the GUI color picker and the TUI `role=#hex` editor).
+
+## Desktop GUI
+
+Run `f76manager-gui` after building, or `cargo run --release --bin f76manager-gui`. The GUI has the same pages as the TUI, and its Dashboard shows the same health check (with a Refresh button and an Open button on each finding): mods (with drag and drop load order), groups, profiles, tweaks, Pip-Boy colors (with RGB sliders, a color picker and hex entry), themes (with a color picker for every role and live preview), the INI editor, archives and BA2 tools, conflicts and backups. Health-check details remain easiest to see in the TUI.

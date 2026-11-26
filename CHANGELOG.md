@@ -1,0 +1,348 @@
+# Changelog
+
+Newest version first. The version number in Cargo.toml and in the two man pages
+is bumped together with every entry here.
+
+## 0.7.0 (2026-11-25)
+
+### Added
+
+- A way to move all enabled mods to the top while keeping their order. Uncheck a
+  mod, press it, and the enabled mods become one continuous run again with the
+  disabled ones following in their own order. It does not change which mod wins
+  any conflict, because the enabled mods stay in the same order relative to each
+  other. In the TUI it is the `e` key. In the GUI it is the "Enabled mods to
+  top" button.
+- A way to jump a mod to the very top or very bottom of the whole list in one
+  step. In the TUI these are `{` and `}`, next to the existing `[` and `]` that
+  move one step. In the GUI each row has Top and End buttons next to the arrows.
+- Drag and drop in the GUI. Every mod row has a handle at its start. Drag it and
+  drop it anywhere in the list. A line shows where it will land and a label
+  shows the load order it will get. The list scrolls when you drag near its top
+  or bottom, Escape cancels, and dropping a mod where it already is changes
+  nothing.
+- The messages say what top and bottom mean: the top loads first and has the
+  lowest priority, and the bottom loads last and wins conflicts.
+
+### Changed
+
+- All reordering now lives in one shared module that both interfaces use. The TUI
+  and the GUI each had their own code for moving one step. Both call the same
+  functions now and queue a deployment only when the order really changed.
+- The GUI no longer swaps neighbors while it is still drawing the list. Rows
+  record what was asked for and the change is applied once afterwards.
+- A reorder that fails no longer ends the TUI session. The error is shown in the
+  status line.
+- The Mods page title in the TUI was a single very long line that was cut off at
+  the edge of the terminal, so several key hints were never visible (the new
+  keys, and the older `d deploy` and `u undeploy`). The title is shorter and the
+  key hints are on the bottom border, most important first.
+- `GuiApp::new` now builds the app through a separate `with_state` function that
+  does not touch the user's data folder. This is what makes the GUI testable.
+
+### Tests
+
+- 281 tests, up from 257. The shared ordering code has 12 of its own, including
+  one showing that moving the enabled mods to the top never changes which mod
+  wins a conflict.
+- The drag and drop is tested through the real GUI code. The tests run the Mods
+  page without a display and send it synthetic mouse events (press on a handle,
+  drag, release), checking a drop in the middle, at the top and bottom ends, back
+  on the same spot, and a cancel with Escape. Breaking the drop position math on
+  purpose makes them fail.
+
+## 0.6.0 (2026-11-24)
+
+### Added
+
+- The GUI Dashboard now has the health check. Only the TUI had one before. It
+  lists the same findings, colored from the active theme, with a Refresh button
+  and an Open button on each finding that has a page where it is fixed.
+- A deployment sync check. It does a dry run of the next deploy and says how
+  many files it would add, remove or update, including files whose library
+  source changed, files whose spelling changed, and files deployed in the other
+  mode (symlink or copy). You can see that a deploy is needed before running one.
+- An INI archive lists check. It compares `sResourceIndexFileList` and
+  `sResourceArchive2List` with the aliases the enabled archives need, and warns
+  about aliases that are missing and about aliases left over from mods that are
+  no longer enabled. Library file names listed directly are mentioned as a note.
+- An INI structure check for the mistakes that make this manager's edits not
+  apply: a section or key that appears twice (only the first one is edited), a
+  section header with no closing bracket, lines before the first section, lines
+  that are not key=value, and a file that is not valid UTF-8.
+- `deploy::preview`, the dry run behind the sync check.
+
+### Changed
+
+- All health checks moved into the shared library. The TUI had about 110 lines
+  of them and the GUI had none. Both interfaces now show the same findings, and
+  each finding names the page it belongs to. The TUI used a fixed list of
+  finding titles to decide where Enter goes.
+- After a deploy, undeploy, backup restore or profile load, a quick check runs
+  by itself so the findings do not go stale. It skips re-reading every BA2 and
+  the conflict scan. The full check runs at startup and from the refresh key or
+  button.
+- The TUI health list uses the theme's success, warning and error colors
+  instead of fixed green, yellow and red.
+- The INI files finding no longer claims it could not locate the Documents
+  folder. It says no INI files exist yet and where they will be created.
+- Health text uses a plain hyphen where it used a long dash.
+
+### Fixed
+
+- An INI file that was not valid UTF-8 (for example a comment saved as Latin-1)
+  loaded as empty. Saving a tweak would then have rewritten the whole file from
+  nothing, keeping only the changed keys. Such a file is now never rewritten:
+  saving is refused with a message, and the health check reports it.
+
+### Tests
+
+- 257 tests, up from 226. The health check had no tests of its own. There are
+  now 20 for it, covering each check's good and bad cases, the quick and full
+  scans, and the INI problem detector, plus tests for the dry run, the data-loss
+  guard, and the TUI Dashboard, Enter navigation and automatic refresh.
+
+## 0.5.0 (2026-11-21)
+
+### Changed
+
+- Deploying, undeploying, listing and restoring backups, conflict analysis and
+  copying folders into the library now live in one shared module. The TUI and
+  the GUI each had their own copy of about 800 lines of this code, written
+  slightly differently. Both now call the same functions and show the same
+  messages. The TUI's `main.rs` went from 1929 to 1704 lines and the GUI from
+  1230 to 991.
+- Files are installed in a fixed order, so two deploys of the same setup do the
+  same thing in the same sequence.
+- INI backups now appear on the Backups page of the TUI even when no prefix is
+  set. Restoring one then asks you to set the prefix. Before, they were hidden.
+- A deployed file that was edited by hand now always produces the same clear
+  "modified outside the manager" message. One of the two checks gave a vaguer
+  one.
+
+### Fixed
+
+- In the GUI, renaming a mod file so that only its letter case changed left the
+  old file behind in the game folder, untracked. The TUI cleaned it up. Both do
+  now.
+- On a filesystem that ignores letter case, the same cleanup would have deleted
+  the file it had just installed, because both spellings are one file. The old
+  path is now only removed when it is a different file.
+- In the GUI, a failure to write the state file after a deploy, undeploy or
+  restore was ignored. It is now reported, as it already was in the TUI.
+- The GUI did not report which mods overwrote each other during a deploy. It
+  does now.
+- Restoring an INI backup in the GUI only looked in three hard-coded Wine user
+  folders. It uses the same lookup as everything else now.
+- A deploy that fails partway now has a test proving it puts back every file it
+  touched, in both symlink and copy mode.
+
+### Added
+
+- `docs/UPSTREAM.md`, a comparison of the original F76Manager with this port. It
+  lists what is done, what is different on purpose, what is still missing and a
+  rough effort for each. It also records a parity gap found in this port: the
+  Dashboard health check exists only in the TUI.
+
+### Tests
+
+- 226 tests, up from 189. The deploy code had no full-flow tests before. There
+  are now 38 for it, covering symlink and copy mode, load order conflicts, BA2
+  aliases and the INI lists, refusing to touch files the manager does not own,
+  hand-edited files, case-only renames, rollback after an injected failure,
+  undeploy, listing and restoring backups, and conflict analysis.
+
+## 0.4.0 (2026-11-21)
+
+### Added
+
+- Profiles now save game settings as well as mods, like the original F76Manager.
+  A profile stores the enabled mods, their load order, and the tweak and
+  Pip-Boy values that are set in your INI files. Loading it writes those values
+  back, changing only what differs and backing the INI files up first.
+- Only options that were set when the profile was saved are stored. Options a
+  profile does not list are left alone when it loads, so a profile never writes
+  a value you did not choose.
+- Profile actions that were missing from both interfaces: name a profile when
+  saving it, update an existing profile from the current setup, rename, delete
+  (after a confirmation), and load only the mods and load order without
+  touching the INI files.
+- After a profile loads, the load report says how many tweaks and colors were
+  written, which saved mods no longer exist, and anything it had to skip, such
+  as a tweak option that has since been removed.
+
+### Changed
+
+- Profile logic is shared. Both interfaces call one `perform` function and show
+  the same messages, and both build their controls from one list of profile
+  actions, so a new action does not compile until the TUI and the GUI handle it.
+- Loading a profile redeploys when enabled BA2 mods changed. In the TUI, a
+  deploy that fails during a profile load is now shown in the status line.
+  Before, that error could end the whole session.
+- Loading a profile that changes the INI discards any open tweak or Pip-Boy
+  editor, so they cannot hold stale values.
+- The TUI profile keys are `s` save, `u` update, `r` rename, `l` load, `m` mods
+  only and `D` delete. `s` and `l` keep their old meaning.
+- Profiles saved by older versions load as before. The new settings field is
+  only written for profiles that have settings.
+
+### Fixed
+
+- Loading a profile in the TUI did not restore the saved load order. It sorted
+  the mods by the profile's order and then sorted them again by their current
+  load order numbers, which undid it. The GUI did this correctly.
+- The TUI could only name profiles "Profile N". Profiles can now be named in
+  both interfaces.
+
+### Tests
+
+- 189 tests, up from 164. New coverage includes saving and loading settings,
+  switching between two profiles, load order restoration, missing mods, skipped
+  settings, applying the same profile twice, and the full TUI flow against real
+  INI files.
+
+## 0.3.0 (2026-11-21)
+
+### Added
+
+- A Tweaks page in both the TUI and the GUI with the performance, graphics and
+  network options from the original F76Manager: 47 options, each writing the
+  same INI keys the original writes and detected the same way when the page
+  opens. There are four presets (Vanilla+, Performance, Ultra, Potato PC).
+  Changes are staged and only written when you save, only the options you
+  changed are written, and the INI files are backed up first.
+- A Mods and archives group on the Tweaks page with loose-file support as a
+  real on/off option, plus buttons to register the enabled BA2 aliases in
+  either archive list. This replaces the three-item Presets page the TUI had.
+- True RGB Pip-Boy colors for the Pip-Boy, Quick-Boy and Power Armor screens,
+  stored in both INI files. The GUI has 0 to 255 sliders with gradient bars, a
+  color picker, hex entry, presets and a sync-all option. The TUI has the same
+  three channels as keyboard-driven bars with hex entry. It does work in a
+  terminal: the preview uses exact 24-bit color when the terminal advertises
+  it and falls back to the closest of 256 colors otherwise.
+- Themes in the GUI, which had none. There are twelve color roles, a color
+  picker for each with a live preview, and your own themes are saved as JSON
+  files next to the state file. Themes can be imported from the original app's
+  `.f76theme` packages or from `.json` files. A warning appears when a theme's
+  text would be hard to read.
+- The TUI now uses the same theme list: the six it always had, the four from the
+  original app, and your own. Pressing `t` opens a Themes page where you can
+  choose, import, copy, edit (as `role=#hex`) and delete themes. `Tab` and
+  `Shift-Tab` step through every page.
+- Backups of the INI files are now limited to the newest 50 per file.
+
+### Changed
+
+- Both interfaces take their pages from one shared list in `features.rs` and
+  match on it with no fallback arm, so adding a page no longer compiles until
+  the TUI and the GUI both handle it. Anything one interface deliberately lacks
+  has to be listed with a reason. Option, color and theme logic lives in the
+  library, and the interfaces only draw it.
+- The TUI's `t` key no longer cycles themes. It opens the Themes page.
+- The Pip-Boy page no longer uses the 16-color ANSI palette.
+- Old state files keep their theme. A new `theme_id` setting is used when
+  present, and the old `theme` value is the fallback.
+- The GUI now finds `Fallout76Custom.ini` the same way as the TUI. It used to
+  check three hard-coded Wine user names.
+- The GUI saves its state file atomically, as the TUI already did, and the TUI
+  now creates the state folder if it is missing.
+- The INI editors in both interfaces and the Pip-Boy and Tweaks pages write
+  through the same atomic, fsynced write.
+- Prefix and game discovery can be given a home folder and environment, which
+  is what made it possible to test it.
+- A new `Kind::Range` step lets the TUI move sliders in sensible amounts, for
+  example 1000 at a time for tree distance.
+
+### Fixed
+
+- Backups made while syncing the archive lists were named without `.bak`, so
+  they never showed up on the Backups pages and could not be restored from
+  them. They use the normal name now, and older ones are renamed the first time
+  backups are pruned.
+- Water quality "Medium" read back as "Low" in the original app, because both
+  levels write the same two values it checked. It now looks at the refractions
+  key, which differs.
+- Turning Depth of Field back on only cleaned the zeroed blur values out of
+  Custom.ini in the original app, so Prefs.ini kept them and the effect stayed
+  off. They are now removed from both files.
+- The FOV options did nothing unless the key already existed in Custom.ini.
+  They now write the key.
+- Pip-Boy colors used to be written to Prefs.ini only, where Custom.ini could
+  silently override them. They go to both files.
+- The `sResourceIndexFileList` character count looked at that key in any
+  section. It now only counts it inside `[Archive]`.
+- A missing key was added after the blank lines at the end of its section
+  instead of before them.
+- The Tweaks header in the TUI was one line too short and hid the unsaved
+  changes line.
+
+### Tests
+
+- 164 tests, up from 67. New coverage includes a round trip of every value of
+  every tweak, the INI backup and pruning rules, theme parsing, import and
+  contrast, Pip-Boy float precision for all 256 values, discovery with a fake
+  home, and TUI flows driven through real INI files, including rendering every
+  page at several terminal sizes.
+
+## 0.2.0 (2026-11-18)
+
+### Fixed
+
+- The project did not build. lib.rs declared a `shared_config` module but
+  src/shared_config.rs was not in the tree. The module now exists and holds the
+  INI and discovery code that used to be copied into both frontends.
+- Every deploy rewrote Fallout76Custom.ini and added a new backup, even when
+  nothing had changed. The code compared its LF-normalized result against the
+  raw file, so any CRLF file (which is what Proton writes) always looked
+  modified. It now compares against the normalized original.
+- The GUI only looked for prefixes in Steam and ~/.wine. It now uses the same
+  discovery as the TUI, which also checks Heroic, Lutris and Bottles.
+- The GUI never tried to find the game install folder on its own. It now does
+  this at startup, the same way the TUI does.
+- A failed final rename during a TUI import left the staging folder behind.
+  Imports now always clean up after themselves, in both frontends.
+- Link detection for 7z listings in the GUI matched the word "link" anywhere in
+  the attributes. It now uses the stricter per-token check from the TUI.
+
+### Security
+
+- ZIP extraction now counts the bytes it actually writes instead of trusting
+  the size in the archive header. A header that understates the size can no
+  longer push past the size limits, and an entry whose real size differs from
+  its header is refused.
+- The zip 9 crate turns hostile entry names into harmless-looking ones instead
+  of rejecting them ("/etc/passwd" became "etc/passwd", "C:/x" became "x").
+  Nothing escaped the target folder, but a broken archive was being quietly
+  rewritten. The raw entry name is now checked first and such archives are
+  refused, as they were with zip 0.6. A leading "./" is still accepted.
+- BA2 extraction now adds up each entry's declared size before decompressing
+  it. Before, the size limit was only checked after the whole payload had
+  already been allocated.
+
+### Changed
+
+- Updated the zip crate from 0.6 to 9.7.
+- Archive import (ZIP, 7z, RAR) lives in a new `archive` module in the library.
+  Both frontends call one `import_archive` function instead of keeping their own
+  copies of the extraction, validation and staging code.
+- `ba2.rs` moved into the library, so it is compiled once instead of once per
+  binary.
+- `ba2_alias_for` and `ordered_ba2_aliases` now share one helper, so the alias
+  shown in the UI always matches the alias written to the INI. Added
+  `is_ba2_file`, and `validate_relative` and `fold_path` moved to the library.
+- `ArchiveList` now derives `Debug`.
+- `make test` runs `cargo test --all-targets`. It used `--bins`, which skipped
+  the library tests.
+- Added Cargo.lock.
+
+### Tests
+
+- Went from 6 tests to 67. New coverage includes INI reading and writing,
+  bootstrap and sync of the archive lists, alias numbering, BA2 pack, list and
+  extract (general and texture), ZIP extraction and its limits, the 7z listing
+  parser, the import flow, and real 7z imports when 7-Zip is installed (those
+  tests skip themselves otherwise).
+
+## 0.1.1
+
+The version this changelog starts from. There was no changelog before this.

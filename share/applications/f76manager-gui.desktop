@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=F76 Manager
+Comment=Manage Fallout 76 mods and configuration
+Exec=f76manager-gui
+Terminal=false
+Type=Application
+Categories=Game;Utility;
+Keywords=Fallout;Fallout76;Mods;Proton;

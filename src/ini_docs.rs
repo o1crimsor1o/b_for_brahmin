@@ -1,0 +1,164 @@
+//! The `Fallout76Custom.ini` / `Fallout76Prefs.ini` pair held in memory, so tweaks can be applied, inspected and tested without
+//! touching disk. Custom.ini overrides Prefs.ini in game, which is why most tweaks write to both files.
+
+use crate::{atomic_write, backup_ini, custom_ini_path, ini_value, normalize_ini, remove_ini_value, set_ini_value};
+use anyhow::Result;
+use std::{fs, path::{Path, PathBuf}};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IniTarget { Custom, Prefs }
+
+pub struct IniDocs {
+    custom_path: PathBuf,
+    prefs_path: PathBuf,
+    custom: String,
+    prefs: String,
+    original_custom: String,
+    original_prefs: String,
+    /// Files that exist but could not be read as UTF-8 text. They are loaded as empty, so saving is refused to avoid rewriting them.
+    unreadable: Vec<String>,
+}
+
+impl IniDocs {
+    /// Read both INI files of a Wine/Proton prefix (a missing file is an empty document).
+    pub fn load(prefix: &Path) -> Self {
+        let custom_path = custom_ini_path(prefix);
+        let prefs_path = custom_path.with_file_name("Fallout76Prefs.ini");
+        let mut unreadable = Vec::new();
+        let mut read = |path: &Path| match fs::read(path) {
+            Ok(bytes) => match String::from_utf8(bytes) { Ok(text) => normalize_ini(&text), Err(_) => { unreadable.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()); String::new() } },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => { unreadable.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()); String::new() }
+        };
+        let (custom, prefs) = (read(&custom_path), read(&prefs_path));
+        Self { custom_path, prefs_path, original_custom: custom.clone(), original_prefs: prefs.clone(), custom, prefs, unreadable }
+    }
+
+    /// In-memory documents with no backing files (`save` is refused). Used by tests and previews.
+    pub fn from_text(custom: &str, prefs: &str) -> Self {
+        let (custom, prefs) = (normalize_ini(custom), normalize_ini(prefs));
+        Self { custom_path: PathBuf::new(), prefs_path: PathBuf::new(), original_custom: custom.clone(), original_prefs: prefs.clone(), custom, prefs, unreadable: Vec::new() }
+    }
+
+    pub fn path(&self, target: IniTarget) -> &Path { match target { IniTarget::Custom => &self.custom_path, IniTarget::Prefs => &self.prefs_path } }
+    pub fn text(&self, target: IniTarget) -> &str { match target { IniTarget::Custom => &self.custom, IniTarget::Prefs => &self.prefs } }
+    fn text_mut(&mut self, target: IniTarget) -> &mut String { match target { IniTarget::Custom => &mut self.custom, IniTarget::Prefs => &mut self.prefs } }
+
+    pub fn get(&self, target: IniTarget, section: &str, key: &str) -> Option<String> { ini_value(self.text(target), section, key) }
+
+    /// The value the game effectively sees: Custom.ini wins when it holds a non-empty value, otherwise Prefs.ini.
+    pub fn merged(&self, section: &str, key: &str) -> Option<String> {
+        match self.get(IniTarget::Custom, section, key) { Some(value) if !value.is_empty() => Some(value), _ => self.get(IniTarget::Prefs, section, key) }
+    }
+
+    pub fn set(&mut self, target: IniTarget, section: &str, key: &str, value: &str) {
+        let updated = set_ini_value(self.text(target), section, key, value);
+        *self.text_mut(target) = updated;
+    }
+    /// Write to Custom.ini and Prefs.ini.
+    pub fn set_both(&mut self, section: &str, key: &str, value: &str) { self.set(IniTarget::Custom, section, key, value); self.set(IniTarget::Prefs, section, key, value); }
+
+    pub fn remove(&mut self, target: IniTarget, section: &str, key: &str) {
+        let updated = remove_ini_value(self.text(target), section, key);
+        *self.text_mut(target) = updated;
+    }
+    pub fn remove_both(&mut self, section: &str, key: &str) { self.remove(IniTarget::Custom, section, key); self.remove(IniTarget::Prefs, section, key); }
+
+    pub fn is_changed(&self, target: IniTarget) -> bool { match target { IniTarget::Custom => self.custom != self.original_custom, IniTarget::Prefs => self.prefs != self.original_prefs } }
+    pub fn is_dirty(&self) -> bool { self.is_changed(IniTarget::Custom) || self.is_changed(IniTarget::Prefs) }
+
+    /// Write every changed file (CRLF, atomically), backing up the existing file first. Returns the backups that were made.
+    pub fn save(&mut self, backups_dir: &Path) -> Result<Vec<PathBuf>> {
+        anyhow::ensure!(!self.custom_path.as_os_str().is_empty(), "these INI documents are not backed by files");
+        anyhow::ensure!(self.unreadable.is_empty(), "{} could not be read as UTF-8 text, so saving would overwrite it with only the changed keys. Fix or remove the non-text bytes first", self.unreadable.join(" and "));
+        let mut backups = Vec::new();
+        for target in [IniTarget::Custom, IniTarget::Prefs] {
+            if !self.is_changed(target) { continue; }
+            let path = self.path(target).to_path_buf();
+            if let Some(backup) = backup_ini(&path, backups_dir)? { backups.push(backup); }
+            atomic_write(&path, self.text(target).replace('\n', "\r\n").as_bytes())?;
+            match target { IniTarget::Custom => self.original_custom = self.custom.clone(), IniTarget::Prefs => self.original_prefs = self.prefs.clone() }
+        }
+        Ok(backups)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::TempDir;
+
+    #[test]
+    fn merged_prefers_a_non_empty_custom_value_and_falls_back_to_prefs() {
+        let docs = IniDocs::from_text("[Display]\nfGamma=1.2\nempty=\n", "[Display]\nfGamma=1.0\nempty=fallback\nonly=prefs\n");
+        assert_eq!(docs.merged("Display", "fGamma").as_deref(), Some("1.2"));
+        assert_eq!(docs.merged("Display", "empty").as_deref(), Some("fallback"), "an empty Custom value does not hide Prefs");
+        assert_eq!(docs.merged("Display", "only").as_deref(), Some("prefs"));
+        assert_eq!(docs.merged("Display", "nothing"), None);
+    }
+
+    #[test]
+    fn set_and_remove_target_the_right_files_and_track_changes() {
+        let mut docs = IniDocs::from_text("[A]\nk=1\n", "[A]\nk=1\n");
+        assert!(!docs.is_dirty());
+        docs.set(IniTarget::Prefs, "A", "k", "2");
+        assert!(docs.is_changed(IniTarget::Prefs) && !docs.is_changed(IniTarget::Custom));
+        docs.set_both("A", "z", "9");
+        assert_eq!((docs.get(IniTarget::Custom, "A", "z").as_deref(), docs.get(IniTarget::Prefs, "A", "z").as_deref()), (Some("9"), Some("9")));
+        docs.remove_both("A", "z");
+        assert_eq!(docs.get(IniTarget::Custom, "A", "z"), None);
+        assert_eq!(docs.get(IniTarget::Prefs, "A", "z"), None);
+        docs.set(IniTarget::Prefs, "A", "k", "1");
+        assert!(!docs.is_dirty(), "putting a value back leaves nothing to save");
+    }
+
+    #[test]
+    fn save_writes_only_changed_files_as_crlf_with_a_backup_and_creates_missing_ones() {
+        let dir = TempDir::new("ini-docs-save");
+        let prefix = dir.path().join("prefix");
+        dir.write("prefix/Documents/My Games/Fallout 76/Fallout76Custom.ini", b"[A]\r\nk=1\r\n");
+        let mut docs = IniDocs::load(&prefix);
+        let backups = dir.path().join("Backups");
+        docs.set_both("A", "k", "2");
+        let made = docs.save(&backups).unwrap();
+        assert_eq!(made.len(), 1, "only the existing Custom.ini needed a backup");
+        let custom = fs::read_to_string(docs.path(IniTarget::Custom)).unwrap();
+        assert_eq!(custom, "[A]\r\nk=2\r\n");
+        assert_eq!(fs::read_to_string(docs.path(IniTarget::Prefs)).unwrap(), "[A]\r\nk=2\r\n", "a missing Prefs.ini is created");
+        assert!(!docs.is_dirty());
+        assert!(docs.save(&backups).unwrap().is_empty(), "saving again writes nothing");
+        let prefs_before = fs::metadata(docs.path(IniTarget::Prefs)).unwrap().modified().unwrap();
+        docs.set(IniTarget::Custom, "A", "k", "3");
+        docs.save(&backups).unwrap();
+        assert_eq!(fs::metadata(docs.path(IniTarget::Prefs)).unwrap().modified().unwrap(), prefs_before, "an unchanged file is not rewritten");
+    }
+
+    #[test]
+    fn in_memory_documents_refuse_to_save() {
+        assert!(IniDocs::from_text("", "").save(Path::new("/tmp/nowhere")).is_err());
+    }
+
+    #[test]
+    fn an_ini_that_is_not_utf8_is_never_rewritten_from_nothing() {
+        let dir = TempDir::new("ini-docs-latin1");
+        let prefix = dir.path().join("prefix");
+        let path = dir.path().join("prefix/Documents/My Games/Fallout 76/Fallout76Custom.ini");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = b"[Display]\r\n; caf\xe9 note\r\nfGamma=1.2\r\n".to_vec();
+        fs::write(&path, &original).unwrap();
+        let mut docs = IniDocs::load(&prefix);
+        docs.set(IniTarget::Custom, "Display", "iPresentInterval", "0");
+        let error = docs.save(&dir.path().join("Backups")).unwrap_err().to_string();
+        assert!(error.contains("Fallout76Custom.ini") && error.contains("UTF-8"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), original, "the file is untouched");
+    }
+
+    #[test]
+    fn a_missing_file_is_simply_empty_and_can_be_created() {
+        let dir = TempDir::new("ini-docs-missing");
+        let mut docs = IniDocs::load(&dir.path().join("prefix"));
+        docs.set_both("A", "k", "v");
+        assert_eq!(docs.save(&dir.path().join("Backups")).unwrap().len(), 0);
+        assert!(docs.path(IniTarget::Custom).is_file());
+    }
+}

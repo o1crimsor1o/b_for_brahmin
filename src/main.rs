@@ -1,0 +1,1835 @@
+use anyhow::{Context, Result};
+use clap::Parser;
+use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen}};
+use directories::ProjectDirs;
+use fs2::FileExt;
+use f76manager_tui::{atomic_write, backup_ini, fold_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
+use f76manager_tui::{archive::{self}, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind, Conflict}, health};
+use f76manager_tui::{features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
+use ratatui::{prelude::*, widgets::*};
+use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
+#[derive(Parser)]
+#[command(version, about = "Fallout 76 mod manager for Linux")]
+struct Args {
+    /// Fallout 76 install directory (the folder containing Fallout76.exe or Data/)
+    #[arg(long)] game_dir: Option<PathBuf>,
+    /// Fallout 76 Proton prefix (optional; used to locate INI files)
+    #[arg(long)] prefix: Option<PathBuf>,
+}
+#[derive(Clone, Copy)]
+struct UiTheme { background: Color, panel: Color, accent: Color, border: Color, select_fg: Color, select_bg: Color, text: Color, muted: Color, warn: Color, ok: Color, error: Color }
+
+/// A theme color for the terminal: exact 24-bit when the terminal advertises it, otherwise the closest 256-color entry.
+fn tui_color(color: theme::Color, behind: theme::Color, truecolor: bool) -> Color {
+    let flat = color.over(behind);
+    if truecolor { Color::Rgb(flat.r, flat.g, flat.b) } else { Color::Indexed(flat.ansi256()) }
+}
+fn rgb_color(color: Rgb, truecolor: bool) -> Color { if truecolor { Color::Rgb(color.r, color.g, color.b) } else { Color::Indexed(color.ansi256()) } }
+fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
+    let paint = |color: theme::Color, behind: theme::Color| tui_color(color, behind, truecolor);
+    UiTheme {
+        background: paint(theme.background, theme.background), panel: paint(theme.surface, theme.background), accent: paint(theme.primary, theme.surface), border: paint(theme.border, theme.surface),
+        select_fg: paint(theme.on_primary, theme.primary), select_bg: paint(theme.primary, theme.surface), text: paint(theme.text, theme.surface), muted: paint(theme.text_muted, theme.surface),
+        warn: paint(theme.warning, theme.surface), ok: paint(theme.success, theme.surface), error: paint(theme.danger, theme.surface),
+    }
+}
+#[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: Vec<Conflict>, conflict_selected: usize, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>,
+    tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
+    pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_channel: Channel,
+    themes: Vec<Theme>, theme_warnings: Vec<String>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool }
+fn main() -> Result<()> {
+    let args = Args::parse();
+    let dirs = ProjectDirs::from("org", "F76Manager", "F76Manager").context("cannot determine data directory")?;
+    fs::create_dir_all(dirs.data_dir())?;
+    let state_file = dirs.data_dir().join("state.json");
+    let lock_file = fs::OpenOptions::new().create(true).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
+    lock_file.try_lock_exclusive().context("F76 Manager is already open; close the other GUI/TUI instance before starting this one")?;
+    let mut state: State = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let migrated_library = migrate_legacy_library(&mut state, dirs.data_dir())?;
+    if !state.virtual_mode_configured { state.virtual_mode = true; state.virtual_mode_configured = true; }
+    normalize_load_order(&mut state.mods);
+    for entry in &state.mods { if let Some(group) = &entry.group { if !state.groups.iter().any(|known| known.eq_ignore_ascii_case(group)) { state.groups.push(group.clone()); } } }
+    if let Some(game_dir) = args.game_dir { state.game_dir = Some(game_dir); }
+    else if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
+    if let Some(prefix) = args.prefix { state.prefix = Some(prefix); }
+    else if state.prefix.as_ref().map_or(true, |path| !(path.join("drive_c").is_dir() || path.join("Documents").is_dir() || path.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
+    let bootstrap = bootstrap_ini_mods(&mut state, dirs.data_dir())?;
+    let mut app = App::new(state, state_file);
+    app.refresh_health();
+    if bootstrap.removed > 0 { app.notice = format!("Removed {} missing mod(s) from the library index; press d to clean up deployment", bootstrap.removed); }
+    else if bootstrap.imported > 0 || bootstrap.discovered > 0 { app.notice = format!("Loaded {} INI-listed BA2(s) and discovered {} additional library mod(s)", bootstrap.imported, bootstrap.discovered); }
+    else if !bootstrap.missing.is_empty() { app.notice = format!("Some INI-listed BA2s are missing from f76manager-mods: {}", bootstrap.missing.join(", ")); }
+    else if app.state.mods.is_empty() { app.notice = format!("No mods registered. Expected library: {}", app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()); }
+    app.save()?;
+    if let Some(old_library) = migrated_library {
+        if !app.state.deployed_files.is_empty() { app.deploy()?; }
+        fs::remove_dir_all(old_library)?;
+    }
+    run(&mut app)
+}
+fn migrate_legacy_library(state: &mut State, data_dir: &Path) -> Result<Option<PathBuf>> {
+    let old = data_dir.join("Mods");
+    let new = data_dir.join("f76manager-mods");
+    let migrated = if old.is_dir() && !new.exists() {
+        copy_tree(&old, &new)?;
+        for entry in &mut state.mods {
+            if let Ok(relative) = entry.source.strip_prefix(&old) { entry.source = new.join(relative); }
+        }
+        Some(old.clone())
+    } else { None };
+    let old_trash = data_dir.join("Trash");
+    let new_trash = data_dir.join("f76-manager-trash");
+    if old_trash.is_dir() && !new_trash.exists() { fs::rename(old_trash, new_trash)?; }
+    Ok(migrated)
+}
+impl App {
+    fn new(state: State, state_file: PathBuf) -> Self {
+        let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
+        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: "F76 Manager - Linux TUI, press ? for keys".into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
+            backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: Vec::new(),
+            conflict_selected: 0, health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()),
+            tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
+            themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)) }
+    }
+    fn save(&self) -> Result<()> {
+        atomic_write(&self.state_file, &serde_json::to_vec_pretty(&self.state)?)
+    }
+    fn mods_dir(&self) -> PathBuf {
+        ProjectDirs::from("org", "F76Manager", "F76Manager").unwrap().data_dir().join("f76manager-mods")
+    }
+    fn import_folder(&mut self, source: &Path) -> Result<()> {
+        let source = source.canonicalize().context("source folder not found")?;
+        anyhow::ensure!(source.is_dir(), "source must be a folder");
+        let name = source.file_name().context("folder has no name")?.to_string_lossy().to_string();
+        let target = self.mods_dir().join(&name);
+        anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
+        copy_tree(&source, &target)?;
+        self.register_import(name, target)
+    }
+    fn register_import(&mut self, name: String, target: PathBuf) -> Result<()> {
+        let load_order = self.state.mods.iter().map(|m| m.load_order).max().unwrap_or(0) + 1;
+        self.state.mods.push(ModEntry { name: name.clone(), source: target, enabled: true, load_order, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        self.notice = format!("Imported {name}. Press d on the Mods page to deploy enabled mods.");
+        self.save()
+    }
+    fn refresh_conflicts(&mut self) -> Result<()> {
+        self.conflicts = deploy::analyze_conflicts(&self.state.mods)?;
+        self.conflict_selected = self.conflict_selected.min(self.conflicts.len().saturating_sub(1));
+        self.page = Feature::Conflicts;
+        self.notice = format!("{} conflicts among enabled mods; asset overlaps involving BA2 have game-dependent precedence", self.conflicts.len());
+        Ok(())
+    }
+    /// Enter on a health finding: go to the page where it is fixed, or show its detail when there is no such page.
+    fn open_selected_finding(&mut self) {
+        let Some(finding) = self.health.get(self.health_selected.min(self.health.len().saturating_sub(1))).cloned() else { return };
+        match finding.goto { Some(feature) => self.open_feature(feature), None => self.notice = finding.detail }
+    }
+    fn refresh_health(&mut self) {
+        self.run_health(health::Scan::Full);
+        self.notice = format!("Health refreshed: {}", health::summary(&self.health));
+    }
+    /// After an action, bring the findings up to date without re-reading every archive.
+    fn refresh_health_quietly(&mut self) { self.run_health(health::Scan::Cheap); }
+    fn run_health(&mut self, scan: health::Scan) {
+        self.health = health::check(&self.state, &self.state_file, scan);
+        self.health_selected = self.health_selected.min(self.health.len().saturating_sub(1));
+    }
+    fn import_ba2(&mut self, source: &Path) -> Result<()> {
+        let source = source.canonicalize().context("BA2 file not found")?;
+        anyhow::ensure!(source.is_file() && source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "select a .ba2 file");
+        let (kind, entries) = ba2::list(&source)?;
+        let name = source.file_name().context("BA2 file has no name")?.to_string_lossy().to_string();
+        let mods_dir = self.mods_dir();
+        fs::create_dir_all(&mods_dir)?;
+        let target = mods_dir.join(&name);
+        anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
+        fs::copy(&source, &target)?;
+        self.register_import(name.clone(), target)?;
+        self.notice = format!("Imported {kind} BA2 {name} ({} entries)", entries.len());
+        Ok(())
+    }
+    fn open_selected_ba2(&mut self) -> Result<()> {
+        let entry = self.state.mods.get(self.selected).context("no mod is selected")?;
+        anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "select an imported BA2 file first");
+        let path = entry.source.clone();
+        let (kind, entries) = ba2::list(&path)?;
+        self.ba2_path = Some(path.clone());
+        self.ba2_type = kind;
+        self.ba2_entries = entries;
+        self.ba2_selected = 0;
+        self.page = Feature::Archives;
+        self.notice = format!("{} entries in {}", self.ba2_entries.len(), path.display());
+        Ok(())
+    }
+    fn extract_open_ba2(&mut self) -> Result<()> {
+        let archive = self.ba2_path.clone().context("open a BA2 archive first")?;
+        let base = archive.file_stem().context("BA2 filename missing")?.to_string_lossy();
+        let name = format!("{base} - Extracted");
+        let mods_dir = self.mods_dir();
+        fs::create_dir_all(&mods_dir)?;
+        let target = mods_dir.join(&name);
+        anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let temp = mods_dir.join(format!(".ba2-extract-{nonce}"));
+        fs::create_dir(&temp)?;
+        let result = ba2::extract(&archive, &temp);
+        let (kind, count) = match result { Ok(value) => value, Err(error) => { let _ = fs::remove_dir_all(&temp); return Err(error); } };
+        let roots = fs::read_dir(&temp)?.collect::<std::result::Result<Vec<_>, _>>()?;
+        if roots.len() == 1 && roots[0].file_type()?.is_dir() {
+            fs::rename(roots[0].path(), &target)?;
+            fs::remove_dir_all(&temp)?;
+        } else { fs::rename(&temp, &target)?; }
+        self.register_import(name, target)?;
+        self.selected = self.state.mods.len().saturating_sub(1);
+        self.notice = format!("Extracted {count} {kind} entries from {}", archive.display());
+        self.page = Feature::Mods;
+        Ok(())
+    }
+    fn pack_selected_mod(&mut self) -> Result<()> {
+        let mod_entry = self.state.mods.get(self.selected).context("no mod is selected")?;
+        anyhow::ensure!(mod_entry.source.is_dir(), "select a loose-file mod folder to build a BA2");
+        let source = mod_entry.source.clone();
+        let name = source.file_name().context("mod folder has no name")?.to_string_lossy().to_string();
+        let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
+        let (has_general, has_textures) = ba2::source_kinds(&root)?;
+        let mods_dir = self.mods_dir();
+        let general_name = if has_general && has_textures { format!("{name} - Main.ba2") } else { format!("{name}.ba2") };
+        let texture_name = format!("{name} - Textures.ba2");
+        let general_target = has_general.then(|| mods_dir.join(&general_name));
+        let texture_target = has_textures.then(|| mods_dir.join(&texture_name));
+        if let Some(path) = &general_target { anyhow::ensure!(!path.exists(), "{} already exists", path.display()); }
+        if let Some(path) = &texture_target { anyhow::ensure!(!path.exists(), "{} already exists", path.display()); }
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let temp = mods_dir.join(format!(".ba2-build-{nonce}"));
+        fs::create_dir(&temp)?;
+        let general_temp = has_general.then(|| temp.join(&general_name));
+        let texture_temp = has_textures.then(|| temp.join(&texture_name));
+        let result = ba2::pack(&root, general_temp.as_deref(), texture_temp.as_deref());
+        let (general_count, texture_count) = match result { Ok(value) => value, Err(error) => { let _ = fs::remove_dir_all(&temp); return Err(error); } };
+        let mut added = Vec::new();
+        let moved = (|| -> Result<()> {
+            if let (Some(from), Some(to)) = (&general_temp, &general_target) { fs::rename(from, to)?; added.push((general_name, to.clone())); }
+            if let (Some(from), Some(to)) = (&texture_temp, &texture_target) { fs::rename(from, to)?; added.push((texture_name, to.clone())); }
+            fs::remove_dir_all(&temp)?;
+            Ok(())
+        })();
+        if let Err(error) = moved {
+            for (_, path) in &added { let _ = fs::remove_file(path); }
+            let _ = fs::remove_dir_all(&temp);
+            return Err(error);
+        }
+        let previous_len = self.state.mods.len();
+        for (index, (mod_name, path)) in added.iter().enumerate() {
+            self.state.mods.push(ModEntry { name: mod_name.clone(), source: path.clone(), enabled: true, load_order: previous_len + index + 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        }
+        if let Err(error) = self.save() {
+            self.state.mods.truncate(previous_len);
+            for (_, path) in &added { let _ = fs::remove_file(path); }
+            return Err(error);
+        }
+        self.notice = format!("Built BA2 archive(s): {general_count} general file(s), {texture_count} texture(s)");
+        Ok(())
+    }
+    fn import_archive(&mut self, archive_path: &Path) -> Result<()> {
+        let imported = archive::import_archive(archive_path, &self.mods_dir())?;
+        self.register_import(imported.name, imported.target)
+    }
+    fn open_ini(&mut self, filename: &str) -> Result<()> {
+        let dir = ini_dir(self).context("Proton Documents folder was not found; configure --prefix")?;
+        let path = dir.join(filename);
+        self.ini_content = if path.is_file() { fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))? } else { String::new() };
+        self.ini_path = Some(path.clone());
+        self.backup_selected = 0;
+        self.notice = if self.ini_content.is_empty() && !path.exists() { format!("{} does not exist yet; editing will create it", path.display()) } else { format!("Opened {}", path.display()) };
+        Ok(())
+    }
+
+
+
+    fn edit_ini(&mut self, input: &str) -> Result<()> {
+        let path = self.ini_path.clone().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
+        let mut fields = input.splitn(3, '|');
+        let section = fields.next().unwrap_or_default().trim();
+        let key = fields.next().unwrap_or_default().trim();
+        let value = fields.next().context("enter Section|Key|Value")?;
+        anyhow::ensure!(!section.is_empty() && !key.is_empty(), "section and key cannot be empty");
+        anyhow::ensure!(!section.chars().any(|c| "[]\r\n".contains(c)) && !key.chars().any(|c| "=\r\n".contains(c)) && !value.chars().any(|c| "\r\n".contains(c)), "section, key, and value must each be on one line");
+        let original = if path.is_file() { fs::read_to_string(&path)? } else { String::new() };
+        let updated = set_ini_value(&original, section, key, value);
+        self.save_ini_contents(&updated, &format!("Updated [{section}] {key}"))
+    }
+
+    fn save_ini_contents(&mut self, contents: &str, description: &str) -> Result<()> {
+        let path = self.ini_path.clone().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
+        anyhow::ensure!(!contents.contains('\0'), "INI content cannot contain NUL bytes");
+        let backup_dir = self.state_file.parent().context("state directory missing")?.join("Backups");
+        let backup = backup_ini(&path, &backup_dir)?;
+        let normalized = contents.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
+        atomic_write(&path, normalized.as_bytes())?;
+        self.ini_content = contents.to_string();
+        self.notice = match &backup { Some(backup) => format!("{description}; backup: {}", backup.display()), None => description.to_string() };
+        Ok(())
+    }
+
+    // ---- shared navigation
+
+    fn open_feature(&mut self, feature: Feature) {
+        self.page = feature;
+        match feature {
+            Feature::Conflicts => { if let Err(e) = self.refresh_conflicts() { self.notice = format!("Conflict analysis failed: {e:#}"); } }
+            Feature::Backups => { if let Err(e) = self.load_backups() { self.notice = format!("Could not list backups: {e:#}"); } }
+            Feature::Groups => self.selected = self.selected.min(self.state.groups.len().saturating_sub(1)),
+            Feature::Tweaks => { self.ensure_tweaks(); self.selected = self.selected.min(self.tweak_items().len().saturating_sub(1)); }
+            Feature::Pipboy => self.ensure_pipboy(),
+            Feature::Themes => { self.reload_themes(); self.selected = self.themes.iter().position(|each| each.id == self.state.active_theme_id()).unwrap_or(0); }
+            Feature::Dashboard | Feature::Mods | Feature::Profiles | Feature::IniEditor | Feature::Archives => {}
+        }
+    }
+    fn cycle_feature(&mut self, direction: isize) {
+        let all = Feature::for_frontend(Frontend::Tui);
+        let position = all.iter().position(|each| *each == self.page).unwrap_or(0) as isize;
+        self.open_feature(all[(position + direction).rem_euclid(all.len() as isize) as usize]);
+    }
+    fn data_dir(&self) -> Result<PathBuf> { self.state.data_dir() }
+    fn deploy(&mut self) -> Result<()> { let report = deploy::deploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health_quietly(); Ok(()) }
+    fn undeploy(&mut self) -> Result<()> { let report = deploy::undeploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health_quietly(); Ok(()) }
+    fn load_backups(&mut self) -> Result<()> {
+        self.backups = deploy::list_backups(&self.state_file, self.state.prefix.as_deref())?;
+        self.backup_selected = 0;
+        self.page = Feature::Backups;
+        self.notice = format!("Found {} INI and deployment backup(s)", self.backups.len());
+        Ok(())
+    }
+    fn restore_backup(&mut self, selected: &BackupEntry) -> Result<()> {
+        let restored = deploy::restore_backup(&mut self.state, &self.state_file, selected)?;
+        if let Some(target) = &restored.ini_target { if self.ini_path.as_deref() == Some(target.as_path()) { self.ini_content = fs::read_to_string(target)?; } }
+        self.notice = restored.message;
+        self.refresh_health_quietly();
+        Ok(())
+    }
+    fn backups_dir(&self) -> PathBuf { self.state_file.parent().unwrap_or(Path::new(".")).join("Backups") }
+
+    // ---- tweaks
+
+    fn ensure_tweaks(&mut self) {
+        let prefix = self.state.prefix.clone();
+        if self.tweak_prefix != prefix || self.tweaks.as_ref().is_none_or(|session| !session.is_dirty()) {
+            self.tweaks = prefix.as_deref().map(TweakSession::load);
+            self.tweak_prefix = prefix;
+        }
+    }
+    fn tweak_items(&self) -> Vec<&'static tweaks::Tweak> { tweaks::in_category(self.tweak_category).collect() }
+    fn selected_tweak(&self) -> Option<&'static tweaks::Tweak> { self.tweak_items().get(self.selected).copied() }
+    fn tweak_session(&mut self) -> Result<&mut TweakSession> { self.tweaks.as_mut().context("set the Proton/Wine prefix first (--prefix, or choose one on the Dashboard)") }
+    fn tweak_adjust(&mut self, direction: i32, big: bool) -> Result<()> {
+        let tweak = self.selected_tweak().context("nothing selected")?;
+        let session = self.tweak_session()?;
+        let next = tweak.step_value(&session.value(tweak.id), direction, big);
+        session.set(tweak.id, next)
+    }
+    fn tweak_next_category(&mut self) {
+        let position = Category::ALL.iter().position(|each| *each == self.tweak_category).unwrap_or(0);
+        self.tweak_category = Category::ALL[(position + 1) % Category::ALL.len()];
+        self.selected = 0;
+    }
+    fn tweak_apply_preset(&mut self, id: &str) -> Result<()> {
+        let count = self.tweak_session()?.apply_preset(id)?;
+        self.notice = format!("Staged {count} change(s) from the preset. Press s to save them.");
+        Ok(())
+    }
+    fn tweak_next_preset(&mut self) -> Result<()> {
+        let active = self.tweak_session()?.active_preset();
+        let position = tweaks::PRESETS.iter().position(|preset| Some(preset.id) == active).map_or(0, |index| index + 1) % tweaks::PRESETS.len();
+        self.tweak_apply_preset(tweaks::PRESETS[position].id)
+    }
+    fn tweak_save(&mut self) -> Result<()> {
+        let backups = self.backups_dir();
+        let summary = self.tweak_session()?.save(&backups)?;
+        self.notice = format!("Saved {} option(s); {} backup(s) made", summary.applied, summary.backups.len());
+        Ok(())
+    }
+    fn tweak_reload(&mut self) -> Result<()> {
+        let prefix = self.state.prefix.clone().context("set the Proton/Wine prefix first")?;
+        self.tweak_session()?.reload(&prefix);
+        self.notice = "Reloaded the INI files".into();
+        Ok(())
+    }
+    fn tweak_register(&mut self, list: ArchiveList) -> Result<()> {
+        let mods = self.state.mods.clone();
+        let added = tweaks::register_ba2_aliases(self.tweak_session()?.docs_mut(), &mods, list)?;
+        self.notice = format!("Registered {added} new alias(es) in {}. Press s to save.", archive_list_key(list));
+        Ok(())
+    }
+
+    // ---- Pip-Boy colors
+
+    fn ensure_pipboy(&mut self) {
+        let prefix = self.state.prefix.clone();
+        if self.pipboy_prefix != prefix || self.pipboy.as_ref().is_none_or(|session| session.pending_count() == 0) {
+            let sync_all = self.pipboy.as_ref().is_some_and(|session| session.sync_all);
+            self.pipboy = prefix.as_deref().map(PipboySession::load);
+            if let Some(session) = self.pipboy.as_mut() { session.sync_all = sync_all; }
+            self.pipboy_prefix = prefix;
+        }
+    }
+    fn pipboy_session(&mut self) -> Result<&mut PipboySession> { self.pipboy.as_mut().context("set the Proton/Wine prefix first (--prefix, or choose one on the Dashboard)") }
+    fn pipboy_adjust(&mut self, delta: i16) -> Result<()> {
+        let (target, channel) = (self.pipboy_target, self.pipboy_channel);
+        let session = self.pipboy_session()?;
+        let color = session.color(target).nudge(channel, delta);
+        session.set_color(target, color);
+        Ok(())
+    }
+    fn pipboy_cycle_target(&mut self, direction: isize) {
+        let position = Target::ALL.iter().position(|each| *each == self.pipboy_target).unwrap_or(0) as isize;
+        self.pipboy_target = Target::ALL[(position + direction).rem_euclid(Target::ALL.len() as isize) as usize];
+    }
+    fn pipboy_set_hex(&mut self, text: &str) -> Result<()> {
+        let color = Rgb::parse_hex(text)?;
+        let target = self.pipboy_target;
+        self.pipboy_session()?.set_color(target, color);
+        self.notice = format!("{} set to {}. Press s to save.", target.label(), color.to_hex());
+        Ok(())
+    }
+    fn pipboy_next_preset(&mut self) -> Result<()> {
+        let target = self.pipboy_target;
+        let session = self.pipboy_session()?;
+        let current = session.color(target);
+        let position = pipboy::PRESETS.iter().position(|(_, color)| *color == current).map_or(0, |index| index + 1) % pipboy::PRESETS.len();
+        let (name, color) = pipboy::PRESETS[position];
+        session.set_color(target, color);
+        self.notice = format!("{} preset: {name}", target.label());
+        Ok(())
+    }
+    fn pipboy_save(&mut self) -> Result<()> {
+        let backups = self.backups_dir();
+        let summary = self.pipboy_session()?.save(&backups)?;
+        self.notice = format!("Saved {} color(s); {} backup(s) made", summary.applied, summary.backups.len());
+        Ok(())
+    }
+
+    // ---- profiles
+
+    fn selected_profile_name(&self) -> Option<String> { self.state.profiles.get(self.selected.min(self.state.profiles.len().saturating_sub(1))).map(|profile| profile.name.clone()) }
+    /// What pressing a profile key does. No wildcard arm: a new [`ActionKind`] must be given behavior here.
+    fn profile_key(&mut self, kind: ActionKind) {
+        if kind.needs_existing_profile() && self.state.profiles.is_empty() { self.notice = "There are no profiles yet. Press s to save the current setup as one".into(); return; }
+        let result = match kind {
+            ActionKind::SaveNew => { self.input_mode = InputMode::SaveProfile; self.input = Some(String::new()); self.notice = "Name for the new profile (blank for the next free number), then Enter (Esc cancels)".into(); Ok(()) }
+            ActionKind::Update => self.profile_update(),
+            ActionKind::Rename => { self.input_mode = InputMode::RenameProfile; self.input = self.selected_profile_name(); self.notice = "New name for the selected profile, then Enter".into(); Ok(()) }
+            ActionKind::Delete => { if let Some(name) = self.selected_profile_name() { self.notice = format!("Delete profile '{name}'? Press y to confirm or n to cancel"); self.pending_delete_profile = Some(name); } Ok(()) }
+            ActionKind::Load => self.profile_load(false),
+            ActionKind::LoadModsOnly => self.profile_load(true),
+        };
+        report(self, "Profile", result);
+    }
+    fn profile_do(&mut self, action: Action) -> Result<()> {
+        let backups = self.backups_dir();
+        let done = profiles::perform(&mut self.state, action, &backups)?;
+        self.save()?;
+        if done.ini_changed { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; } // the INI changed under any open editor
+        self.notice = done.message;
+        if done.redeploy { if let Err(error) = self.deploy() { self.notice = format!("{}. Deployment update failed: {error:#}", self.notice); } }
+        self.refresh_health_quietly();
+        Ok(())
+    }
+    fn profile_save_new(&mut self, name: &str) -> Result<()> {
+        self.profile_do(Action::SaveNew(name))?;
+        if let Some(index) = self.state.profiles.iter().position(|profile| profile.name.eq_ignore_ascii_case(name.trim())).or(self.state.profiles.len().checked_sub(1)) { self.selected = index; }
+        Ok(())
+    }
+    fn profile_update(&mut self) -> Result<()> { let name = self.selected_profile_name().context("no profile selected")?; self.profile_do(Action::Update(&name)) }
+    fn profile_rename(&mut self, new_name: &str) -> Result<()> { let name = self.selected_profile_name().context("no profile selected")?; self.profile_do(Action::Rename(&name, new_name)) }
+    fn profile_delete(&mut self, name: &str) -> Result<()> { self.profile_do(Action::Delete(name))?; self.selected = self.selected.min(self.state.profiles.len().saturating_sub(1)); Ok(()) }
+    fn profile_load(&mut self, mods_only: bool) -> Result<()> { let name = self.selected_profile_name().context("no profile selected")?; self.profile_do(Action::Load { name: &name, mods_only }) }
+
+    // ---- themes
+
+    fn reload_themes(&mut self) {
+        let (themes, warnings) = theme::load_all(&theme::themes_dir(&self.state_file));
+        self.themes = themes; self.theme_warnings = warnings;
+    }
+    fn selected_theme(&self) -> Option<&Theme> { self.themes.get(self.selected) }
+    fn theme_apply_selected(&mut self) -> Result<()> {
+        let chosen = self.selected_theme().context("no theme selected")?.clone();
+        self.state.theme_id = chosen.id.clone();
+        self.save()?;
+        self.notice = format!("Theme: {}", chosen.name);
+        Ok(())
+    }
+    fn theme_import(&mut self, path: &Path) -> Result<()> {
+        let dir = theme::themes_dir(&self.state_file);
+        let imported = theme::import_theme(path, &dir)?;
+        theme::save_user_theme(&dir, &imported)?;
+        self.reload_themes();
+        self.selected = self.themes.iter().position(|each| each.id == imported.id).unwrap_or(0);
+        self.notice = format!("Imported theme {}. Press Enter to use it.", imported.name);
+        Ok(())
+    }
+    fn theme_copy(&mut self, name: &str) -> Result<()> {
+        let dir = theme::themes_dir(&self.state_file);
+        let source = self.selected_theme().context("no theme selected")?.clone();
+        let name = if name.trim().is_empty() { format!("{} copy", source.name) } else { name.trim().to_string() };
+        let copy = Theme { id: theme::unique_id(&dir, &name), name, ..source };
+        theme::save_user_theme(&dir, &copy)?;
+        self.reload_themes();
+        self.selected = self.themes.iter().position(|each| each.id == copy.id).unwrap_or(0);
+        self.notice = format!("Created {}. Press e to change its colors, Enter to use it.", copy.name);
+        Ok(())
+    }
+    /// `role=#hex`, for example `primary=#ff8800`. Only your own themes can be edited; built-in ones are copied first.
+    fn theme_edit(&mut self, spec: &str) -> Result<()> {
+        let mut chosen = self.selected_theme().context("no theme selected")?.clone();
+        anyhow::ensure!(!theme::is_builtin(&chosen.id), "built-in themes cannot be changed. Press c to make a copy first");
+        let (key, value) = spec.split_once('=').context("use role=#hex, for example primary=#ff8800")?;
+        let role = Role::from_key(key).with_context(|| format!("unknown color '{}'. Roles: {}", key.trim(), Role::ALL.map(|role| role.key()).join(", ")))?;
+        chosen.set_color(role, theme::Color::parse(value)?);
+        theme::save_user_theme(&theme::themes_dir(&self.state_file), &chosen)?;
+        let id = chosen.id.clone();
+        self.reload_themes();
+        self.selected = self.themes.iter().position(|each| each.id == id).unwrap_or(0);
+        self.notice = format!("{} = {}", role.label(), chosen.color(role).to_hex());
+        Ok(())
+    }
+    fn theme_delete(&mut self, id: &str) -> Result<()> {
+        theme::delete_user_theme(&theme::themes_dir(&self.state_file), id)?;
+        if self.state.theme_id == id { self.state.theme_id = theme::DEFAULT_THEME_ID.into(); self.save()?; }
+        self.reload_themes();
+        self.selected = self.selected.min(self.themes.len().saturating_sub(1));
+        self.notice = "Deleted theme".into();
+        Ok(())
+    }
+    fn toggle_selected_archive_list(&mut self) -> Result<()> {
+        let index = self.selected.min(self.state.mods.len().saturating_sub(1));
+        anyhow::ensure!(self.state.mods.get(index).is_some_and(|entry| entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))), "select a BA2 mod first");
+        let entry = &mut self.state.mods[index];
+        entry.archive_list = match entry.archive_list { ArchiveList::Index => ArchiveList::Archive2, ArchiveList::Archive2 => ArchiveList::Index };
+        self.state.deployment_pending = true;
+        self.save()?;
+        self.notice = format!("{} now uses {}; press d to apply", self.state.mods[index].name, archive_list_key(self.state.mods[index].archive_list));
+        Ok(())
+    }
+
+    fn set_selected_mod_group(&mut self, value: &str) -> Result<()> {
+        let index = self.selected.min(self.state.mods.len().saturating_sub(1));
+        let group = value.trim();
+        anyhow::ensure!(group.len() <= 64 && !group.chars().any(char::is_control), "group names must be at most 64 characters and contain no control characters");
+        if group.is_empty() { self.state.mods[index].group = None; }
+        else {
+            if let Some(existing) = self.state.groups.iter().find(|known| known.eq_ignore_ascii_case(group)).cloned() {
+                self.state.mods[index].group = Some(existing);
+            } else {
+                self.state.groups.push(group.to_string());
+                self.state.mods[index].group = Some(group.to_string());
+            }
+        }
+        self.save()?;
+        self.notice = if group.is_empty() { format!("Removed {} from its group", self.state.mods[index].name) } else { format!("Assigned {} to group {group}", self.state.mods[index].name) };
+        Ok(())
+    }
+
+    fn create_group(&mut self, value: &str) -> Result<()> {
+        let name = value.trim();
+        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), "group name must be 1–64 characters without control characters");
+        anyhow::ensure!(!self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "a group with that name already exists");
+        self.state.groups.push(name.to_string());
+        self.state.groups.sort_by_key(|group| group.to_lowercase());
+        self.selected = self.state.groups.iter().position(|group| group == name).unwrap_or(0);
+        self.save()?;
+        self.notice = format!("Created group {name}; use g on the Mods page to assign mods");
+        Ok(())
+    }
+
+    fn rename_selected_group(&mut self, value: &str) -> Result<()> {
+        let index = self.selected.min(self.state.groups.len().saturating_sub(1));
+        let old = self.state.groups[index].clone();
+        let name = value.trim();
+        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), "group name must be 1–64 characters without control characters");
+        anyhow::ensure!(old.eq_ignore_ascii_case(name) || !self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "a group with that name already exists");
+        self.state.groups[index] = name.to_string();
+        for entry in &mut self.state.mods { if entry.group.as_deref().is_some_and(|group| group.eq_ignore_ascii_case(&old)) { entry.group = Some(name.to_string()); } }
+        self.save()?;
+        self.notice = format!("Renamed group {old} to {name}");
+        Ok(())
+    }
+
+    fn toggle_selected_group(&mut self) -> Result<()> {
+        let Some(group) = self.state.groups.get(self.selected.min(self.state.groups.len().saturating_sub(1))).cloned() else { return Ok(()); };
+        let members = self.state.mods.iter_mut().filter(|entry| entry.group.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&group))).collect::<Vec<_>>();
+        anyhow::ensure!(!members.is_empty(), "this group has no assigned mods yet");
+        let enable = members.iter().any(|entry| !entry.enabled);
+        let changed = members.len();
+        for entry in members { entry.enabled = enable; }
+        self.save()?;
+        if self.state.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) { self.deploy()?; }
+        self.notice = format!("{} {changed} mod(s) in {group}", if enable { "Enabled" } else { "Disabled" });
+        Ok(())
+    }
+
+    fn delete_selected_group(&mut self) -> Result<()> {
+        if self.state.groups.is_empty() { return Ok(()); }
+        let group = self.state.groups.remove(self.selected.min(self.state.groups.len() - 1));
+        let mut unassigned = 0usize;
+        for entry in &mut self.state.mods {
+            if entry.group.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&group)) { entry.group = None; unassigned += 1; }
+        }
+        self.selected = self.selected.min(self.state.groups.len().saturating_sub(1));
+        self.save()?;
+        self.notice = format!("Deleted group {group}; unassigned {unassigned} mod(s)");
+        Ok(())
+    }
+
+    /// Reorder the mod list (one step, to the top or bottom, or all enabled mods to the top). The selection follows the mod.
+    fn order_mod(&mut self, action: OrderAction) -> Result<()> {
+        if self.state.mods.is_empty() { self.notice = "There are no mods to move".into(); return Ok(()); }
+        let outcome = modorder::apply_to_state(&mut self.state, action, self.selected)?;
+        self.selected = outcome.index;
+        if outcome.changed { self.save()?; self.notice = format!("{}; press d once to apply", outcome.message); } else { self.notice = outcome.message; }
+        Ok(())
+    }
+    fn remove_mod(&mut self, index: usize) -> Result<()> {
+        anyhow::ensure!(index < self.state.mods.len(), "no mod is selected");
+        let entry = self.state.mods[index].clone();
+        anyhow::ensure!(!entry.enabled, "disable this mod before removing it");
+        if !self.state.deployed_files.is_empty() { self.deploy()?; }
+        let source = entry.source.canonicalize().context("managed mod folder is missing")?;
+        let mods_root = self.mods_dir().canonicalize().context("managed mod library is missing")?;
+        anyhow::ensure!(source.starts_with(&mods_root), "refusing to remove a folder outside the manager library");
+        if !source.is_file() {
+            let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
+            for result in walkdir::WalkDir::new(&root).follow_links(false) {
+                let file = result?;
+                if !file.file_type().is_file() { continue; }
+                let relative = file.path().strip_prefix(&root)?;
+                let key = fold_path(relative);
+                anyhow::ensure!(!self.state.deployed_files.iter().any(|managed| fold_path(&managed.path) == key), "this mod may still own deployed files; undeploy first");
+            }
+        }
+        let trash_root = self.state_file.parent().context("state file has no parent")?.join("f76-manager-trash");
+        fs::create_dir_all(&trash_root)?;
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let trash = trash_root.join(format!("{}-{timestamp}", entry.name));
+        fs::rename(&source, &trash).context("moving mod into recoverable Trash")?;
+        self.state.mods.remove(index);
+        if let Err(error) = self.save() {
+            self.state.mods.insert(index, entry);
+            let _ = fs::rename(&trash, &source);
+            return Err(error);
+        }
+        self.selected = self.selected.min(self.state.mods.len().saturating_sub(1));
+        self.notice = format!("Moved {} into {}", entry.name, trash.display());
+        if self.state.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) { self.deploy()?; }
+        Ok(())
+    }
+}
+fn normalize_load_order(mods: &mut [ModEntry]) {
+    mods.sort_by(|a, b| match (a.load_order, b.load_order) {
+        (0, 0) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        (0, _) => std::cmp::Ordering::Greater,
+        (_, 0) => std::cmp::Ordering::Less,
+        (a_order, b_order) => a_order.cmp(&b_order),
+    });
+    for (index, m) in mods.iter_mut().enumerate() { m.load_order = index + 1; }
+}
+fn mod_size_bytes(source: &Path) -> Result<u64> {
+    let metadata = fs::metadata(source)?;
+    if metadata.is_file() { return Ok(metadata.len()); }
+    if !metadata.is_dir() { return Ok(metadata.len()); }
+    let mut total = 0u64;
+    for result in walkdir::WalkDir::new(source).follow_links(false) {
+        let entry = result?;
+        if entry.file_type().is_file() { total = total.saturating_add(entry.metadata()?.len()); }
+    }
+    Ok(total)
+}
+fn format_mod_size(bytes: u64) -> String {
+    if bytes < 1024 { return format!("{bytes} B"); }
+    let units = ["KiB", "MiB", "GiB", "TiB"];
+    let mut size = bytes as f64;
+    let mut unit = units[0];
+    for candidate in units { size /= 1024.0; unit = candidate; if size < 1024.0 { break; } }
+    format!("{size:.1} {unit}")
+}
+fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
+    if let Some(cached) = app.mod_sizes.borrow().get(source).copied() { return cached; }
+    let size = mod_size_bytes(source).ok();
+    app.mod_sizes.borrow_mut().insert(source.to_path_buf(), size);
+    size
+}
+fn index_file_list_line_chars_for_prefix(prefix: Option<&Path>) -> usize {
+    let Some(prefix) = prefix else { return 0; };
+    fs::read_to_string(custom_ini_path(prefix)).map(|contents| index_file_list_line_chars(&contents)).unwrap_or(0)
+}
+fn ini_dir(app: &App) -> Option<PathBuf> {
+    let prefix = app.state.prefix.as_ref()?;
+    let direct = [
+        prefix.join("Documents/My Games/Fallout 76"),
+        prefix.join("My Documents/My Games/Fallout 76"),
+        prefix.join("drive_c/users/steamuser/Documents/My Games/Fallout 76"),
+        prefix.join("drive_c/users/steamuser/My Documents/My Games/Fallout 76"),
+    ];
+    if let Some(found) = direct.iter().find(|path| path.is_dir()) { return Some(found.clone()); }
+    let users = prefix.join("drive_c/users");
+    if let Ok(entries) = fs::read_dir(users) {
+        for entry in entries.flatten() {
+            for suffix in ["Documents/My Games/Fallout 76", "My Documents/My Games/Fallout 76"] {
+                let candidate = entry.path().join(suffix);
+                if candidate.is_dir() { return Some(candidate); }
+            }
+        }
+    }
+    direct.first().cloned()
+}
+fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
+    let _ = app.ini_path.as_ref().context("open Fallout76Custom.ini or Fallout76Prefs.ini first")?;
+    let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
+    let mut parts = editor.split_whitespace();
+    let executable = parts.next().context("VISUAL/EDITOR is empty")?;
+    let args = parts.collect::<Vec<_>>();
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let temp = app.state_file.parent().context("state directory missing")?.join(format!(".f76manager-edit-{nonce}.ini"));
+    fs::write(&temp, &app.ini_content)?;
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    terminal.show_cursor()?;
+    let editor_result = Command::new(executable).args(args).arg(&temp).status().context("launching configured editor");
+    let restore_result = (|| -> Result<()> {
+        enable_raw_mode()?;
+        execute!(terminal.backend_mut(), EnterAlternateScreen)?;
+        terminal.hide_cursor()?;
+        Ok(())
+    })();
+    restore_result?;
+    let status = match editor_result { Ok(status) => status, Err(error) => { let _ = fs::remove_file(&temp); return Err(error); } };
+    if !status.success() { let _ = fs::remove_file(&temp); anyhow::bail!("editor exited with status {status}"); }
+    let edited = fs::read_to_string(&temp);
+    let _ = fs::remove_file(&temp);
+    let contents = edited.context("editor removed its temporary file")?;
+    if contents != app.ini_content { app.save_ini_contents(&contents, "Saved full-file INI edit") }
+    else { app.notice = "INI file unchanged".into(); Ok(()) }
+}
+fn run(app: &mut App) -> Result<()> {
+    enable_raw_mode()?;
+    let mut stdout = io::stdout(); execute!(stdout, EnterAlternateScreen)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    let result = loop {
+        terminal.draw(|f| draw(f, app))?;
+        if event::poll(Duration::from_millis(200))? {
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press { continue; }
+                if let Some(index) = app.pending_remove.take() {
+                    match key.code {
+                        KeyCode::Char('y') => if let Err(e) = app.remove_mod(index) { app.notice = format!("Remove failed: {e:#}"); },
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Remove cancelled".into(),
+                        _ => app.pending_remove = Some(index),
+                    }
+                    continue;
+                }
+                if let Some(name) = app.pending_delete_profile.take() {
+                    match key.code {
+                        KeyCode::Char('y') => { let result = app.profile_delete(&name); report(app, "Could not delete profile", result); }
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Delete cancelled".into(),
+                        _ => app.pending_delete_profile = Some(name),
+                    }
+                    continue;
+                }
+                if let Some(id) = app.pending_delete_theme.take() {
+                    match key.code {
+                        KeyCode::Char('y') => { let result = app.theme_delete(&id); report(app, "Could not delete theme", result); }
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Delete cancelled".into(),
+                        _ => app.pending_delete_theme = Some(id),
+                    }
+                    continue;
+                }
+                if let Some(backup) = app.pending_restore.take() {
+                    match key.code {
+                        KeyCode::Char('y') => if let Err(e) = app.restore_backup(&backup) { app.notice = format!("Restore failed: {e:#}"); },
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Restore cancelled".into(),
+                        _ => app.pending_restore = Some(backup),
+                    }
+                    continue;
+                }
+                if app.input.is_some() {
+                    match key.code {
+                        KeyCode::Esc => app.input = None,
+                        KeyCode::Enter => {
+                            let value = app.input.take().unwrap();
+                            let result = match app.input_mode {
+                                InputMode::ImportFolder => app.import_folder(Path::new(&value)),
+                                InputMode::ImportArchive => app.import_archive(Path::new(&value)),
+                                InputMode::ImportBa2 => app.import_ba2(Path::new(&value)),
+                                InputMode::EditIni => app.edit_ini(&value),
+                                InputMode::SetModGroup => app.set_selected_mod_group(&value),
+                                InputMode::CreateGroup => app.create_group(&value),
+                                InputMode::RenameGroup => app.rename_selected_group(&value),
+                                InputMode::PipboyHex => app.pipboy_set_hex(&value),
+                                InputMode::ImportTheme => app.theme_import(Path::new(&value)),
+                                InputMode::CopyTheme => app.theme_copy(&value),
+                                InputMode::EditTheme => app.theme_edit(&value),
+                                InputMode::SaveProfile => app.profile_save_new(&value),
+                                InputMode::RenameProfile => app.profile_rename(&value),
+                            };
+                            if let Err(e) = result { app.notice = format!("Action failed: {e:#}"); }
+                        }
+                        KeyCode::Backspace => { app.input.as_mut().unwrap().pop(); }
+                        KeyCode::Char(c) => app.input.as_mut().unwrap().push(c),
+                        _ => {}
+                    }
+                    continue;
+                }
+                if let KeyCode::Char(c) = key.code { if let Some(feature) = feature_for_key(c) { app.open_feature(feature); continue; } }
+                match key.code {
+                    KeyCode::Char('q') => break Ok(()),
+                    KeyCode::Tab => app.cycle_feature(1),
+                    KeyCode::BackTab => app.cycle_feature(-1),
+                    KeyCode::Char('r') if app.page == Feature::Dashboard => app.refresh_health(),
+                    KeyCode::Char('R') if app.page == Feature::Mods => {
+                        match bootstrap_ini_mods(&mut app.state, app.state_file.parent().unwrap_or(Path::new("."))) {
+                    Ok(result) => { let total = app.state.mods.len(); app.save()?; app.notice = if result.removed > 0 { format!("Removed {} missing mod(s); {total} remain. Press d to clean up deployment", result.removed) } else if result.imported + result.discovered > 0 { format!("Found {} new mod(s); {total} total", result.imported + result.discovered) } else if total > 0 { format!("Library scan complete; {total} mod(s) registered") } else { format!("No mods found. Expected library: {}", app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()) }; }
+                            Err(error) => app.notice = format!("Library scan failed: {error:#}"),
+                        }
+                    },
+                    KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
+                    KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Groups: c create/e rename/Space toggle/r remove • j/k move • q quit".into(),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts && !app.conflicts.is_empty() => app.conflict_selected = (app.conflict_selected + 1).min(app.conflicts.len()-1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Conflicts => app.conflict_selected = app.conflict_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Dashboard && !app.health.is_empty() => app.health_selected = (app.health_selected + 1).min(app.health.len()-1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Dashboard => app.health_selected = app.health_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Backups && !app.backups.is_empty() => app.backup_selected = (app.backup_selected + 1).min(app.backups.len()-1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Backups => app.backup_selected = app.backup_selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Tweaks => app.selected = (app.selected + 1).min(app.tweak_items().len().saturating_sub(1)),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Tweaks => app.selected = app.selected.saturating_sub(1),
+                    KeyCode::Left | KeyCode::Char('h') if app.page == Feature::Tweaks => { let result = app.tweak_adjust(-1, false); report(app, "Tweak", result); },
+                    KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') if app.page == Feature::Tweaks => { let result = app.tweak_adjust(1, false); report(app, "Tweak", result); },
+                    KeyCode::Char('H') if app.page == Feature::Tweaks => { let result = app.tweak_adjust(-1, true); report(app, "Tweak", result); },
+                    KeyCode::Char('L') if app.page == Feature::Tweaks => { let result = app.tweak_adjust(1, true); report(app, "Tweak", result); },
+                    KeyCode::Char('c') if app.page == Feature::Tweaks => app.tweak_next_category(),
+                    KeyCode::Char('p') if app.page == Feature::Tweaks => { let result = app.tweak_next_preset(); report(app, "Preset", result); },
+                    KeyCode::F(number @ 1..=4) if app.page == Feature::Tweaks => { let result = app.tweak_apply_preset(tweaks::PRESETS[usize::from(number) - 1].id); report(app, "Preset", result); },
+                    KeyCode::Char('s') if app.page == Feature::Tweaks => { let result = app.tweak_save(); report(app, "Could not save tweaks", result); },
+                    KeyCode::Char('d') if app.page == Feature::Tweaks => { let result = app.tweak_reload(); report(app, "Reload", result); },
+                    KeyCode::Char('i') if app.page == Feature::Tweaks && app.tweak_category == Category::Mods => { let result = app.tweak_register(ArchiveList::Index); report(app, "Register", result); },
+                    KeyCode::Char('a') if app.page == Feature::Tweaks && app.tweak_category == Category::Mods => { let result = app.tweak_register(ArchiveList::Archive2); report(app, "Register", result); },
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Pipboy => app.pipboy_channel = Channel::ALL[(Channel::ALL.iter().position(|c| *c == app.pipboy_channel).unwrap_or(0) + 1).min(2)],
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Pipboy => app.pipboy_channel = Channel::ALL[Channel::ALL.iter().position(|c| *c == app.pipboy_channel).unwrap_or(0).saturating_sub(1)],
+                    KeyCode::Left | KeyCode::Char('h') if app.page == Feature::Pipboy => { let result = app.pipboy_adjust(-1); report(app, "Pip-Boy", result); },
+                    KeyCode::Right | KeyCode::Char('l') if app.page == Feature::Pipboy => { let result = app.pipboy_adjust(1); report(app, "Pip-Boy", result); },
+                    KeyCode::Char('H') if app.page == Feature::Pipboy => { let result = app.pipboy_adjust(-10); report(app, "Pip-Boy", result); },
+                    KeyCode::Char('L') if app.page == Feature::Pipboy => { let result = app.pipboy_adjust(10); report(app, "Pip-Boy", result); },
+                    KeyCode::Char('[') if app.page == Feature::Pipboy => app.pipboy_cycle_target(-1),
+                    KeyCode::Char(']') if app.page == Feature::Pipboy => app.pipboy_cycle_target(1),
+                    KeyCode::Char('p') if app.page == Feature::Pipboy => { let result = app.pipboy_next_preset(); report(app, "Pip-Boy", result); },
+                    KeyCode::Char('x') if app.page == Feature::Pipboy => { app.input_mode = InputMode::PipboyHex; app.input = Some(app.pipboy.as_ref().map(|s| s.color(app.pipboy_target).to_hex()).unwrap_or_default()); app.notice = "Type a hex color like #1EFF00, then Enter (Esc cancels)".into(); },
+                    KeyCode::Char('y') if app.page == Feature::Pipboy => { if let Some(session) = app.pipboy.as_mut() { session.sync_all = !session.sync_all; app.notice = format!("Sync all colors: {}", if session.sync_all { "on" } else { "off" }); } },
+                    KeyCode::Char('s') if app.page == Feature::Pipboy => { let result = app.pipboy_save(); report(app, "Could not save colors", result); },
+                    KeyCode::Char('d') if app.page == Feature::Pipboy => { if let Some(session) = app.pipboy.as_mut() { session.discard(); app.notice = "Discarded unsaved colors".into(); } },
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Themes => app.selected = (app.selected + 1).min(app.themes.len().saturating_sub(1)),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Themes => app.selected = app.selected.saturating_sub(1),
+                    KeyCode::Enter if app.page == Feature::Themes => { let result = app.theme_apply_selected(); report(app, "Could not set theme", result); },
+                    KeyCode::Char('i') if app.page == Feature::Themes => { app.input_mode = InputMode::ImportTheme; app.input = Some(String::new()); app.notice = "Path to a .f76theme or .json theme file, then Enter (Esc cancels)".into(); },
+                    KeyCode::Char('c') if app.page == Feature::Themes => { app.input_mode = InputMode::CopyTheme; app.input = Some(String::new()); app.notice = "Name for the copy (blank adds ' copy'), then Enter".into(); },
+                    KeyCode::Char('e') if app.page == Feature::Themes => { app.input_mode = InputMode::EditTheme; app.input = Some(String::new()); app.notice = format!("Type role=#hex. Roles: {}", Role::ALL.map(|role| role.key()).join(", ")); },
+                    KeyCode::Char('D') if app.page == Feature::Themes => { if let Some(chosen) = app.selected_theme().map(|t| t.id.clone()) { if theme::is_builtin(&chosen) { app.notice = "Built-in themes cannot be deleted".into(); } else { app.pending_delete_theme = Some(chosen); app.notice = "Delete this theme? Press y to confirm or n to cancel".into(); } } },
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Groups && !app.state.groups.is_empty() => app.selected = (app.selected + 1).min(app.state.groups.len()-1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Groups => app.selected = app.selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => app.selected = app.selected.saturating_add(1),
+                    KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
+                    KeyCode::Char('i') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportFolder; app.input = Some(String::new()); app.notice = "Enter path to a mod folder, then Enter (Esc cancels)".into(); },
+                    KeyCode::Char('a') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportArchive; app.input = Some(String::new()); app.notice = "Enter path to a .zip, .7z, or .rar mod archive, then Enter (Esc cancels)".into(); },
+                    KeyCode::Char('b') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportBa2; app.input = Some(String::new()); app.notice = "Enter path to a .ba2 archive, then Enter (Esc cancels)".into(); },
+                    KeyCode::Char('v') if app.page == Feature::Mods => { if let Err(e) = app.open_selected_ba2() { app.notice = format!("Could not open BA2: {e:#}"); } },
+                    KeyCode::Char('p') if app.page == Feature::Mods => { if let Err(e) = app.pack_selected_mod() { app.notice = format!("BA2 build failed: {e:#}"); } },
+                    KeyCode::Char('L') if app.page == Feature::Mods && !app.state.mods.is_empty() => { if let Err(e) = app.toggle_selected_archive_list() { app.notice = format!("Could not switch archive list: {e:#}"); } },
+                    KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = "Enter group name (blank removes group), then Enter".into(); },
+                    KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = format!("Deployment mode: {} (applies next time you deploy)", if app.state.virtual_mode { "virtual symlinks" } else { "copy files" }); },
+                    KeyCode::Char('x') if app.page == Feature::Archives => { if let Err(e) = app.extract_open_ba2() { app.notice = format!("BA2 extraction failed: {e:#}"); } },
+                    KeyCode::Char('r') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let index = app.selected.min(app.state.mods.len()-1); app.pending_remove = Some(index); app.notice = format!("Remove {} to recoverable Trash? Press y to confirm or n to cancel", app.state.mods[index].name); },
+                    KeyCode::Char(' ') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let i = app.selected.min(app.state.mods.len()-1); app.state.mods[i].enabled = !app.state.mods[i].enabled; app.state.deployment_pending = true; app.save()?; app.notice = "Mod selection saved; press d once to apply deployment changes".into(); },
+                    KeyCode::Char(c) if app.page == Feature::Mods && order_action_for_key(c).is_some() => { if let Some(action) = order_action_for_key(c) { let result = app.order_mod(action); report(app, "Reorder", result); } },
+                    KeyCode::Char('d') if app.page == Feature::Mods => { if let Err(e) = app.deploy() { app.notice = format!("Deploy failed: {e:#}"); } },
+                    KeyCode::Char('u') if app.page == Feature::Mods => { if let Err(e) = app.undeploy() { app.notice = format!("Undeploy failed: {e:#}"); } },
+                    KeyCode::Char('c') if app.page == Feature::IniEditor => { if let Err(e) = app.open_ini("Fallout76Custom.ini") { app.notice = format!("Could not open Custom.ini: {e:#}"); } },
+                    KeyCode::Char('p') if app.page == Feature::IniEditor => { if let Err(e) = app.open_ini("Fallout76Prefs.ini") { app.notice = format!("Could not open Prefs.ini: {e:#}"); } },
+                    KeyCode::Char('e') if app.page == Feature::IniEditor => { app.input_mode = InputMode::EditIni; app.input = Some(String::new()); app.notice = "Enter Section|Key|Value, then Enter (Esc cancels)".into(); },
+                    KeyCode::Char('f') if app.page == Feature::IniEditor => { if let Err(e) = edit_ini_external(app, &mut terminal) { app.notice = format!("Full-file edit failed: {e:#}"); } },
+                    KeyCode::Char('b') if app.page == Feature::IniEditor => { if let Err(e) = app.load_backups() { app.notice = format!("Could not list backups: {e:#}"); } },
+                    KeyCode::Char('r') if app.page == Feature::Backups && !app.backups.is_empty() => { let backup = app.backups[app.backup_selected.min(app.backups.len()-1)].clone(); app.pending_restore = Some(backup.clone()); app.notice = format!("Restore {}? Current contents will be backed up. Press y to confirm or n to cancel", backup.label); },
+                    KeyCode::Char('c') if app.page == Feature::Groups => { app.input_mode = InputMode::CreateGroup; app.input = Some(String::new()); app.notice = "Enter a new mod group name, then Enter".into(); },
+                    KeyCode::Char('e') if app.page == Feature::Groups && !app.state.groups.is_empty() => { app.input_mode = InputMode::RenameGroup; app.input = Some(app.state.groups[app.selected.min(app.state.groups.len()-1)].clone()); app.notice = "Edit group name, then Enter".into(); },
+                    KeyCode::Char('r') if app.page == Feature::Groups && !app.state.groups.is_empty() => { if let Err(e) = app.delete_selected_group() { app.notice = format!("Could not delete group: {e:#}"); } },
+                    KeyCode::Char(' ') if app.page == Feature::Groups => { if let Err(e) = app.toggle_selected_group() { app.notice = format!("Could not toggle group: {e:#}"); } },
+                    KeyCode::Char(c) if app.page == Feature::Profiles && profile_kind_for_key(c).is_some() => { if let Some(kind) = profile_kind_for_key(c) { app.profile_key(kind); } },
+                    _ => {}
+                }
+            }
+        }
+    };
+    disable_raw_mode()?; execute!(terminal.backend_mut(), LeaveAlternateScreen)?; terminal.show_cursor()?;
+    result
+}
+fn draw(f: &mut Frame, app: &App) {
+    let chunks = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(3), Constraint::Min(5), Constraint::Length(3)].as_ref()).split(f.area());
+    let theme = ui_theme(theme::find_or_default(&app.themes, app.state.active_theme_id()), app.truecolor);
+    f.render_widget(Block::default().style(Style::default().bg(theme.background)), f.area());
+    let nav_spans = Feature::for_frontend(Frontend::Tui).into_iter().flat_map(|feature| {
+        let style = if feature == app.page { Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD) };
+        [Span::styled(format!("[{}]{}", key_for_feature(feature), nav_label(feature)), style), Span::styled(" ", Style::default().bg(theme.panel))]
+    }).collect::<Vec<_>>();
+    let nav = Paragraph::new(Line::from(nav_spans)).style(Style::default().fg(theme.accent).bg(theme.panel))
+        .block(themed_block(theme).title("F76 Manager • Linux")); f.render_widget(nav, chunks[0]);
+    match app.page {
+        Feature::Dashboard => {
+            let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(7), Constraint::Min(3)].as_ref()).split(chunks[1]);
+            let cards = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Ratio(1, 3), Constraint::Ratio(1, 3), Constraint::Ratio(1, 3)].as_ref()).split(sections[0]);
+            let game = app.state.game_dir.as_ref().map_or_else(|| "Not discovered".to_string(), |path| path.display().to_string());
+            let data = app.data_dir().ok();
+            let game_state = if data.as_ref().is_some_and(|path| path.is_dir()) { "Ready" } else { "Needs attention" };
+            f.render_widget(Paragraph::new(format!("{game_state}\n{game}" )).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("GAME INSTALL")).wrap(Wrap { trim: true }), cards[0]);
+            let enabled = app.state.mods.iter().filter(|entry| entry.enabled).count();
+            let ba2_count = app.state.mods.iter().filter(|entry| entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))).count();
+            f.render_widget(Paragraph::new(format!("{enabled} enabled / {} total\n{ba2_count} BA2 archive(s)", app.state.mods.len())).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("MOD LIBRARY")).wrap(Wrap { trim: true }), cards[1]);
+            let tracked = app.state.deployed_files.len();
+            f.render_widget(Paragraph::new(format!("{tracked} tracked file(s)\n{} profile(s)", app.state.profiles.len())).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("DEPLOYMENT & PROFILES")).wrap(Wrap { trim: true }), cards[2]);
+            let (errors, warnings) = health::counts(&app.health);
+            let items = if app.health.is_empty() { vec![ListItem::new("Health check has not run.")] }
+                else { app.health.iter().map(|item| ListItem::new(format!("[{}] {} - {}", item.level.label(), item.title, item.detail)).style(Style::default().fg(health_color(theme, item.level)))).collect::<Vec<_>>() };
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("HEALTH CHECK - {errors} error(s) - {warnings} warning(s) - r refresh - Enter opens the page - j/k browse"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut health_state = ListState::default(); if !app.health.is_empty() { health_state.select(Some(app.health_selected.min(app.health.len()-1))); } f.render_stateful_widget(list, sections[1], &mut health_state);
+        }
+        Feature::Mods => {
+            let mut mods = app.state.mods.iter().collect::<Vec<_>>(); mods.sort_by_key(|m| m.load_order);
+            let items: Vec<ListItem> = if mods.is_empty() { vec![ListItem::new(format!("No mods found. Put BA2 files in {} and press r to rescan.", app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()))] } else { mods.iter().enumerate().map(|(index, m)| {
+                let archive = if m.source.is_file() && m.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")) {
+                    format!("  [{} • {}]", if m.archive_list == ArchiveList::Index { "Index" } else { "Archive2" }, ba2_alias_for(&app.state.mods, index).unwrap_or_else(|| "disabled".into()))
+                } else { String::new() };
+                let size = cached_mod_size(app, &m.source).map(format_mod_size).unwrap_or_else(|| "size unavailable".into());
+                ListItem::new(format!("{:>3}  {}  {}  [{size}]{}{}", m.load_order, if m.enabled { "[x]" } else { "[ ]" }, m.name, m.group.as_ref().map(|group| format!("  <{group}>")).unwrap_or_default(), archive))
+            }).collect() };
+            let mode = if app.state.virtual_mode { "symlink" } else { "copy" };
+            let index_chars = index_file_list_line_chars_for_prefix(app.state.prefix.as_deref());
+            let pending = if app.state.deployment_pending { " • APPLY PENDING (d)" } else { "" };
+            let order = order_help();
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars"))
+                .title_bottom(format!("Space toggle • {order} • d deploy • u undeploy • g group • L BA2 list • S sizes • R rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
+        }
+        Feature::Profiles => {
+            let items = app.state.profiles.iter().map(|p| ListItem::new(profiles::describe(p))).collect::<Vec<_>>();
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Profiles - {}", ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - ")))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut state = ListState::default(); if !app.state.profiles.is_empty() { state.select(Some(app.selected.min(app.state.profiles.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
+        }
+        Feature::IniEditor => {
+            let title = app.ini_path.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_else(|| "Choose an INI file".into());
+            let text = if app.ini_path.is_some() { app.ini_content.clone() } else { "Press c to open Fallout76Custom.ini or p to open Fallout76Prefs.ini. Use e for a key edit, f for a full-file editor, b for backup management, or 8 for tweak presets.".into() };
+            f.render_widget(Paragraph::new(text).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Configuration • {title} • c Custom • p Prefs • e key • f full file • b backups • 8 tweaks"))).wrap(Wrap { trim: false }), chunks[1]);
+        }
+        Feature::Archives => {
+            let title = app.ba2_path.as_ref().map(|p| format!("{} • {}", p.display(), app.ba2_type)).unwrap_or_else(|| "No archive open".into());
+            let items = app.ba2_entries.iter().map(|entry| ListItem::new(entry.clone())).collect::<Vec<_>>();
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("BA2 contents • {title} • x extract as loose mod • 2 back"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut list_state = ListState::default(); if !app.ba2_entries.is_empty() { list_state.select(Some(app.ba2_selected.min(app.ba2_entries.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+        }
+        Feature::Conflicts => {
+            let items = if app.conflicts.is_empty() {
+                vec![ListItem::new("No overlapping paths found among enabled mods.")]
+            } else {
+                app.conflicts.iter().map(|conflict| ListItem::new(format!("{}\nMods: {}\n{}", conflict.path, conflict.mods.join(" → "), conflict.resolution))).collect::<Vec<_>>()
+            };
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Conflicts • enabled mods • j/k select • 6 refresh • 2 back")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut list_state = ListState::default(); if !app.conflicts.is_empty() { list_state.select(Some(app.conflict_selected.min(app.conflicts.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+        }
+        Feature::Backups => {
+            let items = if app.backups.is_empty() { vec![ListItem::new("No backups found.")] }
+                else { app.backups.iter().map(|backup| ListItem::new(format!("{}  {}", match backup.kind { BackupKind::Ini => "INI", BackupKind::Deployment => "DEPLOY" }, backup.label))).collect::<Vec<_>>() };
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Backups • INI + deploy/undeploy • j/k select • r restore (y confirm) • 7 refresh")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut list_state = ListState::default(); if !app.backups.is_empty() { list_state.select(Some(app.backup_selected.min(app.backups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+        }
+        Feature::Tweaks => draw_tweaks(f, app, theme, chunks[1]),
+        Feature::Groups => {
+            let items = if app.state.groups.is_empty() { vec![ListItem::new("No groups yet. Press c to create one.")] }
+                else { app.state.groups.iter().map(|group| {
+                    let members = app.state.mods.iter().filter(|entry| entry.group.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(group))).collect::<Vec<_>>();
+                    let enabled = members.iter().filter(|entry| entry.enabled).count();
+                    ListItem::new(format!("{group}  •  {enabled}/{} enabled", members.len()))
+                }).collect::<Vec<_>>() };
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("Mod Groups • c create • e rename • Space toggle members • r delete group • g assign on Mods page")).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let mut list_state = ListState::default(); if !app.state.groups.is_empty() { list_state.select(Some(app.selected.min(app.state.groups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+        }
+        Feature::Pipboy => draw_pipboy(f, app, theme, chunks[1]),
+        Feature::Themes => draw_themes(f, app, theme, chunks[1]),
+    }
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
+    f.render_widget(Paragraph::new(footer).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme)), chunks[2]);
+}
+/// Color for a health finding. No wildcard arm: a new [`health::Level`] must be given a color here.
+fn health_color(theme: UiTheme, level: health::Level) -> Color {
+    match level { health::Level::Ok => theme.ok, health::Level::Info => theme.accent, health::Level::Warn => theme.warn, health::Level::Error => theme.error }
+}
+fn nav_label(feature: Feature) -> &'static str {
+    match feature {
+        Feature::Dashboard => "Dash", Feature::Mods => "Mods", Feature::Groups => "Groups", Feature::Profiles => "Profiles", Feature::Tweaks => "Tweaks", Feature::Pipboy => "Pip-Boy",
+        Feature::Themes => "Themes", Feature::IniEditor => "INI", Feature::Archives => "BA2", Feature::Conflicts => "Conf", Feature::Backups => "Back",
+    }
+}
+/// The key that opens each page. Digits keep their old meaning; `t` is Themes. No wildcard arm, so a new feature cannot be forgotten.
+fn key_for_feature(feature: Feature) -> char {
+    match feature {
+        Feature::Dashboard => '1', Feature::Mods => '2', Feature::Profiles => '3', Feature::IniEditor => '4', Feature::Archives => '5', Feature::Conflicts => '6', Feature::Backups => '7',
+        Feature::Tweaks => '8', Feature::Groups => '9', Feature::Pipboy => '0', Feature::Themes => 't',
+    }
+}
+/// The key for each reordering action on the Mods page. No wildcard arm: a new [`OrderAction`] must be given a key here.
+fn order_key_for(action: OrderAction) -> char {
+    match action { OrderAction::Up => '[', OrderAction::Down => ']', OrderAction::ToTop => '{', OrderAction::ToBottom => '}', OrderAction::EnabledToTop => 'e' }
+}
+fn order_action_for_key(key: char) -> Option<OrderAction> { OrderAction::ALL.into_iter().find(|action| order_key_for(*action) == key) }
+fn order_short_label(action: OrderAction) -> &'static str {
+    match action { OrderAction::Up => "up", OrderAction::Down => "down", OrderAction::ToTop => "top", OrderAction::ToBottom => "bottom", OrderAction::EnabledToTop => "enabled first" }
+}
+fn order_help() -> String { OrderAction::ALL.iter().map(|action| format!("{} {}", order_key_for(*action), order_short_label(*action))).collect::<Vec<_>>().join(" • ") }
+
+/// The key for each profile action on the Profiles page.
+fn profile_key_for(kind: ActionKind) -> char {
+    match kind { ActionKind::SaveNew => 's', ActionKind::Update => 'u', ActionKind::Rename => 'r', ActionKind::Delete => 'D', ActionKind::Load => 'l', ActionKind::LoadModsOnly => 'm' }
+}
+fn profile_kind_for_key(key: char) -> Option<ActionKind> { ActionKind::ALL.into_iter().find(|kind| profile_key_for(*kind) == key) }
+fn feature_for_key(key: char) -> Option<Feature> { Feature::for_frontend(Frontend::Tui).into_iter().find(|feature| key_for_feature(*feature) == key) }
+fn report(app: &mut App, what: &str, result: Result<()>) { if let Err(error) = result { app.notice = format!("{what}: {error:#}"); } }
+
+fn plain(theme: UiTheme) -> Style { Style::default().fg(theme.text).bg(theme.panel) }
+fn selected_style(theme: UiTheme) -> Style { Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD) }
+fn needs_prefix(f: &mut Frame, theme: UiTheme, area: Rect, title: &str, what: &str) {
+    f.render_widget(Paragraph::new(format!("Set the Proton/Wine prefix first: start with --prefix PATH, or let the Dashboard find one. {what}")).style(plain(theme)).block(themed_block(theme).title(title.to_string())).wrap(Wrap { trim: true }), area);
+}
+
+fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
+    let Some(session) = app.tweaks.as_ref() else { needs_prefix(f, theme, area, "Tweaks", "Tweaks edit its Fallout76Custom.ini and Fallout76Prefs.ini."); return; };
+    let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(5), Constraint::Min(5)].as_ref()).split(area);
+    let mut categories = vec![Span::styled(" Category: ", Style::default().fg(theme.muted).bg(theme.panel))];
+    for each in Category::ALL { categories.push(Span::styled(format!(" {} ", each.label()), if each == app.tweak_category { selected_style(theme) } else { plain(theme) })); }
+    let presets = tweaks::PRESETS.iter().enumerate().map(|(index, preset)| format!("F{} {}{}", index + 1, preset.name, if session.active_preset() == Some(preset.id) { " (staged)" } else { "" })).collect::<Vec<_>>().join("   ");
+    let unsaved = if session.is_dirty() { format!("{} unsaved change(s)", session.pending_count()) } else { "no unsaved changes".to_string() };
+    let header = Paragraph::new(vec![Line::from(categories), Line::from(Span::styled(format!(" Presets: {presets}   p next"), plain(theme))), Line::from(Span::styled(format!(" {unsaved}   s save with backup   d discard/reload   c next category"), Style::default().fg(if session.is_dirty() { theme.warn } else { theme.muted }).bg(theme.panel)))])
+        .style(plain(theme)).block(themed_block(theme).title("Tweaks - performance, graphics and network options"));
+    f.render_widget(header, parts[0]);
+    let columns = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(58), Constraint::Percentage(42)].as_ref()).split(parts[1]);
+    let tweaks_here = app.tweak_items();
+    let items = tweaks_here.iter().map(|tweak| {
+        let value = session.value(tweak.id);
+        ListItem::new(format!("{} {:<30} {}", if session.is_pending(tweak.id) { "*" } else { " " }, tweak.label, tweak.display(&value)))
+    }).collect::<Vec<_>>();
+    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title("j/k select - h/l or Space change - H/L big step")).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+    let mut state = ListState::default(); if !tweaks_here.is_empty() { state.select(Some(app.selected.min(tweaks_here.len() - 1))); }
+    f.render_stateful_widget(list, columns[0], &mut state);
+    let mut lines = Vec::new();
+    if let Some(tweak) = tweaks_here.get(app.selected.min(tweaks_here.len().saturating_sub(1))) {
+        lines.push(Line::from(Span::styled(tweak.label, Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
+        lines.push(Line::from(tweak.description));
+        if let Some(warning) = tweak.warning { lines.push(Line::from(Span::styled(format!("Warning: {warning}"), Style::default().fg(theme.warn).bg(theme.panel)))); }
+        lines.push(Line::from(""));
+        lines.push(Line::from(match session.current(tweak.id) { Some(value) => format!("In the INI now: {}", tweak.display(value)), None => "Not set in the INI, so the game default applies".to_string() }));
+        if session.is_pending(tweak.id) { lines.push(Line::from(Span::styled(format!("Staged: {}", tweak.display(&session.value(tweak.id))), Style::default().fg(theme.warn).bg(theme.panel)))); }
+        if tweak.category == Category::Mods { lines.push(Line::from("")); lines.push(Line::from("i registers enabled Index BA2 aliases, a registers Archive2 aliases (keeps what is already listed).")); }
+    }
+    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title("Details")).wrap(Wrap { trim: true }), columns[1]);
+}
+
+fn draw_pipboy(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
+    let Some(session) = app.pipboy.as_ref() else { needs_prefix(f, theme, area, "Pip-Boy colors", "Colors are saved in its Fallout76Custom.ini and Fallout76Prefs.ini."); return; };
+    let columns = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(55), Constraint::Percentage(45)].as_ref()).split(area);
+    let target = app.pipboy_target;
+    let color = session.color(target);
+    let mut tabs = vec![Span::styled(" Screen: ", Style::default().fg(theme.muted).bg(theme.panel))];
+    for each in Target::ALL { tabs.push(Span::styled(format!(" {}{} ", each.label(), if session.is_pending(each) { " *" } else { "" }), if each == target { selected_style(theme) } else { plain(theme) })); }
+    let mut lines = vec![Line::from(tabs), Line::from("")];
+    for channel in Channel::ALL {
+        let value = color.channel(channel);
+        let hue = match channel { Channel::Red => Rgb::new(255, 70, 70), Channel::Green => Rgb::new(70, 255, 70), Channel::Blue => Rgb::new(90, 140, 255) };
+        let filled = usize::from(value) * 32 / 255;
+        let marker = if channel == app.pipboy_channel { "▶ " } else { "  " };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{marker}{:<6}", channel.label()), if channel == app.pipboy_channel { selected_style(theme) } else { plain(theme) }),
+            Span::styled(format!(" {}", "█".repeat(filled)), Style::default().fg(rgb_color(hue, app.truecolor)).bg(theme.panel)),
+            Span::styled("░".repeat(32 - filled), Style::default().fg(theme.muted).bg(theme.panel)),
+            Span::styled(format!(" {value:>3}"), plain(theme)),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(format!("  Hex {}   RGB({}, {}, {})", color.to_hex(), color.r, color.g, color.b)));
+    lines.push(Line::from(format!("  Sync all screens: {}   (y)", if session.sync_all { "on" } else { "off" })));
+    lines.push(Line::from(format!("  Presets (p): {}", pipboy::PRESETS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "))));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(if session.pending_count() > 0 { format!("  {} unsaved color(s): s saves with backup, d discards", session.pending_count()) } else { "  No unsaved changes".to_string() }, Style::default().fg(if session.pending_count() > 0 { theme.warn } else { theme.muted }).bg(theme.panel))));
+    lines.push(Line::from(Span::styled("  Saved to both INI files, because Custom.ini overrides Prefs.ini. Restart the game to see it.", Style::default().fg(theme.muted).bg(theme.panel))));
+    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title("Pip-Boy colors - j/k channel - h/l +-1 - H/L +-10 - [ ] screen - x hex")).wrap(Wrap { trim: false }), columns[0]);
+    let screen = Style::default().fg(rgb_color(color, app.truecolor)).bg(Color::Black);
+    let mut preview = vec![
+        Line::from(Span::styled(format!("  {}  *  76  *  2102  ", target.label().to_uppercase()), screen.add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled("  STATUS  SPECIAL  PERKS  INV  DATA  MAP  ", screen)),
+        Line::from(Span::styled("  HP  ████████░░   AP  ██████░░░░  ", screen)),
+        Line::from(Span::styled(format!("  {}  ", color.to_hex()), screen)),
+    ];
+    if !app.truecolor { preview.push(Line::from(Span::styled("  This terminal does not advertise 24-bit color (COLORTERM), so the preview is the closest of 256 colors. The saved color is still exact.", Style::default().fg(theme.warn).bg(Color::Black)))); }
+    f.render_widget(Paragraph::new(preview).style(Style::default().bg(Color::Black)).block(themed_block(theme).title("Preview")).wrap(Wrap { trim: true }), columns[1]);
+}
+
+fn draw_themes(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
+    let columns = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(45), Constraint::Percentage(55)].as_ref()).split(area);
+    let active = app.state.active_theme_id();
+    let items = app.themes.iter().map(|each| {
+        let mut spans = Vec::new();
+        for role in [Role::BackgroundDark, Role::Surface, Role::Primary, Role::Accent, Role::Text] { spans.push(Span::styled("██", Style::default().fg(tui_color(each.color(role), each.background, app.truecolor)).bg(theme.panel))); }
+        spans.push(Span::styled(format!(" {}{}{}", each.name, if theme::is_builtin(&each.id) { "" } else { " (custom)" }, if each.id == active { "  <- in use" } else { "" }), plain(theme)));
+        ListItem::new(Line::from(spans))
+    }).collect::<Vec<_>>();
+    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title("Themes - j/k select - Enter use - i import - c copy - e edit - D delete")).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+    let mut state = ListState::default(); if !app.themes.is_empty() { state.select(Some(app.selected.min(app.themes.len() - 1))); }
+    f.render_stateful_widget(list, columns[0], &mut state);
+    let mut lines = Vec::new();
+    if let Some(shown) = app.selected_theme() {
+        lines.push(Line::from(Span::styled(format!("{}  ({})", shown.name, if theme::is_builtin(&shown.id) { "built-in, press c to copy it and edit the copy" } else { "yours, press e to edit" }), Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
+        for role in Role::ALL {
+            let color = shown.color(role);
+            lines.push(Line::from(vec![Span::styled(format!("{:<16}{:<10} ", role.label(), color.to_hex()), plain(theme)), Span::styled("████", Style::default().fg(tui_color(color, shown.surface, app.truecolor)).bg(theme.panel))]));
+        }
+        lines.push(Line::from(format!("Edit a color with e, typing role=#hex, for example primary=#ff8800. Roles: {}", Role::ALL.map(|role| role.key()).join(", "))));
+        for problem in shown.problems() { lines.push(Line::from(Span::styled(format!("Warning: {problem}"), Style::default().fg(theme.warn).bg(theme.panel)))); }
+    }
+    for warning in &app.theme_warnings { lines.push(Line::from(Span::styled(warning.clone(), Style::default().fg(theme.warn).bg(theme.panel)))); }
+    if !app.truecolor { lines.push(Line::from(Span::styled("This terminal does not advertise 24-bit color (COLORTERM); colors are shown as the closest of 256.", Style::default().fg(theme.muted).bg(theme.panel)))); }
+    f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title("Colors")).wrap(Wrap { trim: true }), columns[1]);
+}
+fn themed_block(theme: UiTheme) -> Block<'static> {
+    Block::default().borders(Borders::ALL).border_style(Style::default().fg(theme.border)).title_style(Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))
+}
+
+#[cfg(test)]
+mod virtual_deployment_tests {
+    use super::*;
+    use f76manager_tui::validate_relative;
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("f76manager-{label}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn deployment_paths_reject_traversal_and_absolute_names() {
+        assert!(validate_relative(Path::new("Meshes/armor.nif")).is_ok());
+        assert!(validate_relative(Path::new("../outside.ba2")).is_err());
+        assert!(validate_relative(Path::new("/absolute.ba2")).is_err());
+    }
+
+    #[test]
+    fn shared_state_lock_excludes_a_second_manager() {
+        let root = temp_root("lock"); let path = root.join("manager.lock");
+        let first = fs::OpenOptions::new().create(true).read(true).write(true).open(&path).unwrap();
+        let second = fs::OpenOptions::new().create(true).read(true).write(true).open(&path).unwrap();
+        FileExt::try_lock_exclusive(&first).unwrap();
+        assert!(FileExt::try_lock_exclusive(&second).is_err());
+        drop(first);
+        FileExt::try_lock_exclusive(&second).unwrap();
+        drop(second); fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tui_feature_tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, Terminal};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!("f76manager-tui-{label}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path { &self.0 }
+        fn write(&self, relative: &str, contents: &str) -> PathBuf { let path = self.0.join(relative); fs::create_dir_all(path.parent().unwrap()).unwrap(); fs::write(&path, contents).unwrap(); path }
+    }
+    impl Drop for Scratch { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    const INI_DIR: &str = "prefix/Documents/My Games/Fallout 76";
+    fn app_in(dir: &Scratch, with_prefix: bool) -> App {
+        fs::create_dir_all(dir.path().join("prefix/drive_c")).unwrap();
+        let state = State { prefix: with_prefix.then(|| dir.path().join("prefix")), ..State::default() };
+        App::new(state, dir.path().join("state/state.json"))
+    }
+    fn ini(dir: &Scratch, name: &str) -> String { fs::read_to_string(dir.path().join(INI_DIR).join(name)).unwrap_or_default() }
+    fn select_tweak(app: &mut App, id: &str) { app.selected = app.tweak_items().iter().position(|tweak| tweak.id == id).unwrap_or_else(|| panic!("{id} is not in {:?}", app.tweak_category)); }
+
+    // ---- parity with the shared feature list
+
+    #[test]
+    fn every_feature_has_its_own_key_and_a_nav_label() {
+        let mut keys = std::collections::HashSet::new();
+        for feature in Feature::for_frontend(Frontend::Tui) {
+            let key = key_for_feature(feature);
+            assert!(keys.insert(key), "{feature:?} shares the key {key}");
+            assert_eq!(feature_for_key(key), Some(feature));
+            assert!(!nav_label(feature).is_empty());
+        }
+        assert_eq!(keys.len(), Feature::ALL.len() - f76manager_tui::features::EXCEPTIONS.iter().filter(|(_, frontend, _)| *frontend == Frontend::Tui).count());
+        assert_eq!(feature_for_key('q'), None, "q still quits");
+        for old in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] { assert!(feature_for_key(old).is_some(), "digit {old} still opens a page"); }
+        assert_eq!(feature_for_key('8'), Some(Feature::Tweaks));
+        assert_eq!(feature_for_key('0'), Some(Feature::Pipboy));
+    }
+
+    #[test]
+    fn tab_cycles_through_every_page_and_wraps() {
+        let dir = Scratch::new("tab");
+        let mut app = app_in(&dir, false);
+        let mut visited = vec![app.page];
+        for _ in 0..Feature::ALL.len() - 1 { app.cycle_feature(1); visited.push(app.page); }
+        assert_eq!(visited, Feature::for_frontend(Frontend::Tui));
+        app.cycle_feature(1);
+        assert_eq!(app.page, Feature::Dashboard);
+        app.cycle_feature(-1);
+        assert_eq!(app.page, *Feature::ALL.last().unwrap());
+    }
+
+    #[test]
+    fn every_page_renders_at_normal_and_tiny_sizes_with_and_without_a_prefix() {
+        for (with_prefix, width, height) in [(true, 140, 40), (false, 140, 40), (true, 40, 12), (false, 20, 6)] {
+            let dir = Scratch::new("render");
+            let mut app = app_in(&dir, with_prefix);
+            for feature in Feature::ALL {
+                app.open_feature(feature);
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|f| draw(f, &app)).unwrap_or_else(|e| panic!("{feature:?} at {width}x{height}: {e}"));
+            }
+        }
+    }
+
+    fn rendered(app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap();
+        terminal.draw(|f| draw(f, app)).unwrap();
+        terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn the_new_pages_show_their_controls_and_the_navigation_lists_every_page() {
+        let dir = Scratch::new("pages");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Tweaks);
+        let screen = rendered(&app);
+        for expected in ["Tweaks - performance", "Godrays", "Presets", "F2 Performance", "Category"] { assert!(screen.contains(expected), "Tweaks page is missing {expected:?}"); }
+        for feature in Feature::ALL { assert!(screen.contains(nav_label(feature)), "navigation is missing {feature:?}"); }
+        app.open_feature(Feature::Pipboy);
+        let screen = rendered(&app);
+        for expected in ["Pip-Boy colors", "Red", "Green", "Blue", "Hex #1AFF80", "Quick-Boy", "Power Armor", "Preview"] { assert!(screen.contains(expected), "Pip-Boy page is missing {expected:?}"); }
+        app.open_feature(Feature::Themes);
+        let screen = rendered(&app);
+        for expected in ["Classic", "Fallout", "Vault-Tec Blue", "Enclave", "Background", "in use"] { assert!(screen.contains(expected), "Themes page is missing {expected:?}"); }
+    }
+
+    #[test]
+    fn without_a_prefix_the_prefix_pages_say_what_to_do_and_actions_fail_clearly() {
+        let dir = Scratch::new("noprefix");
+        let mut app = app_in(&dir, false);
+        app.open_feature(Feature::Tweaks);
+        assert!(rendered(&app).contains("Set the Proton/Wine prefix first"));
+        assert!(app.tweak_adjust(1, false).unwrap_err().to_string().contains("prefix"));
+        assert!(app.tweak_save().is_err());
+        app.open_feature(Feature::Pipboy);
+        assert!(rendered(&app).contains("Set the Proton/Wine prefix first"));
+        assert!(app.pipboy_adjust(1).unwrap_err().to_string().contains("prefix"));
+    }
+
+    // ---- the original TUI look is preserved
+
+    #[test]
+    fn the_tui_keeps_its_original_colors_for_the_built_in_themes() {
+        let classic = ui_theme(theme::find_or_default(&theme::builtin_themes(), "classic"), true);
+        assert_eq!((classic.background, classic.panel, classic.accent, classic.border), (Color::Rgb(12, 18, 24), Color::Rgb(20, 31, 38), Color::Rgb(63, 220, 176), Color::Rgb(90, 123, 132)));
+        assert_eq!((classic.select_fg, classic.select_bg), (Color::Rgb(0, 0, 0), Color::Rgb(63, 220, 176)));
+        let amber = ui_theme(theme::find_or_default(&theme::builtin_themes(), "amber"), true);
+        assert_eq!((amber.background, amber.accent), (Color::Rgb(25, 17, 8), Color::Rgb(255, 184, 77)));
+        let mono = ui_theme(theme::find_or_default(&theme::builtin_themes(), "mono"), true);
+        assert_eq!((mono.background, mono.accent, mono.select_fg), (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0)));
+    }
+
+    #[test]
+    fn terminals_without_truecolor_get_the_closest_256_colors_instead() {
+        let themes = theme::builtin_themes();
+        let fallback = ui_theme(theme::find_or_default(&themes, "classic"), false);
+        assert!(matches!(fallback.accent, Color::Indexed(_)) && matches!(fallback.background, Color::Indexed(_)));
+        assert_eq!(rgb_color(Rgb::new(255, 0, 0), true), Color::Rgb(255, 0, 0));
+        assert_eq!(rgb_color(Rgb::new(255, 0, 0), false), Color::Indexed(196));
+    }
+
+    // ---- tweaks
+
+    #[test]
+    fn changing_and_saving_a_tweak_writes_the_ini_and_makes_a_backup() {
+        let dir = Scratch::new("tweak-save");
+        dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nbVolumetricLightingEnable=1\r\nkeep=me\r\n");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Tweaks);
+        select_tweak(&mut app, "godrays");
+        app.tweak_adjust(1, false).unwrap();
+        assert_eq!(app.tweaks.as_ref().unwrap().pending_count(), 1);
+        assert!(rendered(&app).contains("1 unsaved change(s)"));
+        assert!(ini(&dir, "Fallout76Prefs.ini").contains("bVolumetricLightingEnable=1"), "nothing is written before saving");
+        app.tweak_save().unwrap();
+        let prefs = ini(&dir, "Fallout76Prefs.ini");
+        assert!(prefs.contains("bVolumetricLightingEnable=0\r\n") && prefs.contains("keep=me"), "{prefs}");
+        assert!(app.notice.contains("Saved 1 option(s); 1 backup(s) made"), "{}", app.notice);
+        assert!(app.backups_dir().read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("ini-")));
+        assert_eq!(app.tweaks.as_ref().unwrap().pending_count(), 0);
+        assert!(rendered(&app).contains("no unsaved changes"));
+    }
+
+    #[test]
+    fn choices_cycle_and_ranges_step_the_same_way_as_the_shared_logic() {
+        let dir = Scratch::new("tweak-step");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Tweaks);
+        select_tweak(&mut app, "shadows");
+        app.tweak_adjust(1, false).unwrap();
+        assert_eq!(app.tweaks.as_ref().unwrap().value("shadows"), tweaks::Value::choice("Ultra"), "High moves to Ultra");
+        select_tweak(&mut app, "treedist");
+        app.tweak_adjust(1, true).unwrap();
+        assert_eq!(app.tweaks.as_ref().unwrap().value("treedist"), tweaks::Value::Number(35000));
+        select_tweak(&mut app, "treedist");
+        app.tweak_adjust(-1, false).unwrap();
+        assert_eq!(app.tweaks.as_ref().unwrap().value("treedist"), tweaks::Value::Number(34000));
+    }
+
+    #[test]
+    fn presets_stage_everything_and_p_walks_through_all_four_then_wraps() {
+        let dir = Scratch::new("tweak-presets");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Tweaks);
+        app.tweak_apply_preset("potato").unwrap();
+        assert!(app.tweaks.as_ref().unwrap().pending_count() > 20 && app.notice.contains("Staged"));
+        let mut seen = Vec::new();
+        for _ in 0..5 { app.tweak_next_preset().unwrap(); seen.push(app.tweaks.as_ref().unwrap().active_preset().unwrap()); }
+        assert_eq!(seen, vec!["vanilla", "performance", "ultra", "potato", "vanilla"]);
+        app.tweak_save().unwrap();
+        assert!(ini(&dir, "Fallout76Prefs.ini").contains("fTreeLoadDistance=25000.0000"), "the last staged preset (Vanilla+) was written");
+    }
+
+    #[test]
+    fn categories_cycle_and_reset_the_selection() {
+        let dir = Scratch::new("tweak-categories");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Tweaks);
+        app.selected = 5;
+        let mut seen = vec![app.tweak_category];
+        for _ in 0..Category::ALL.len() { app.tweak_next_category(); seen.push(app.tweak_category); assert_eq!(app.selected, 0); }
+        assert_eq!(seen[..4], Category::ALL);
+        assert_eq!(seen[4], Category::Performance, "wraps around");
+    }
+
+    #[test]
+    fn registering_aliases_from_the_mods_category_writes_them_on_save() {
+        let dir = Scratch::new("tweak-register");
+        let source = dir.write("lib/a.ba2", "x");
+        let mut app = app_in(&dir, true);
+        app.state.mods.push(ModEntry { name: "a.ba2".into(), source, enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        app.open_feature(Feature::Tweaks);
+        app.tweak_category = Category::Mods;
+        app.tweak_register(ArchiveList::Index).unwrap();
+        assert!(app.tweaks.as_ref().unwrap().is_dirty());
+        app.tweak_save().unwrap();
+        assert!(ini(&dir, "Fallout76Custom.ini").contains("sResourceIndexFileList=f76i1.ba2"));
+        assert!(app.tweak_register(ArchiveList::Archive2).is_err(), "nothing enabled for the Archive2 list");
+    }
+
+    #[test]
+    fn discarding_reloads_the_ini_and_drops_staged_changes() {
+        let dir = Scratch::new("tweak-discard");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Tweaks);
+        select_tweak(&mut app, "godrays");
+        app.tweak_adjust(1, false).unwrap();
+        assert!(app.tweaks.as_ref().unwrap().is_dirty());
+        app.tweak_reload().unwrap();
+        assert!(!app.tweaks.as_ref().unwrap().is_dirty());
+        app.tweak_adjust(1, false).unwrap();
+        app.open_feature(Feature::Mods);
+        app.open_feature(Feature::Tweaks);
+        assert!(app.tweaks.as_ref().unwrap().is_dirty(), "leaving and returning keeps unsaved changes");
+    }
+
+    // ---- Pip-Boy
+
+    #[test]
+    fn pipboy_channels_adjust_with_small_and_big_steps_and_stay_in_range() {
+        let dir = Scratch::new("pipboy-adjust");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Pipboy);
+        let start = app.pipboy.as_ref().unwrap().color(Target::Pipboy);
+        assert_eq!(start, Rgb::GAME_DEFAULT);
+        app.pipboy_channel = Channel::Green;
+        app.pipboy_adjust(-100).unwrap();
+        assert_eq!(app.pipboy.as_ref().unwrap().color(Target::Pipboy), Rgb::new(26, 155, 128));
+        app.pipboy_adjust(-1000).unwrap();
+        assert_eq!(app.pipboy.as_ref().unwrap().color(Target::Pipboy).g, 0, "stops at 0");
+        app.pipboy_channel = Channel::Red;
+        app.pipboy_adjust(10).unwrap();
+        assert_eq!(app.pipboy.as_ref().unwrap().color(Target::Pipboy).r, 36);
+    }
+
+    #[test]
+    fn pipboy_hex_presets_screens_and_sync_work_and_save_to_both_ini_files() {
+        let dir = Scratch::new("pipboy-save");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Pipboy);
+        app.pipboy_set_hex("#FFB642").unwrap();
+        assert_eq!(app.pipboy.as_ref().unwrap().color(Target::Pipboy), Rgb::new(255, 182, 66));
+        assert!(app.pipboy_set_hex("not a color").is_err());
+        assert_eq!(app.pipboy.as_ref().unwrap().color(Target::Pipboy), Rgb::new(255, 182, 66), "a bad code changes nothing");
+        app.pipboy_cycle_target(1);
+        assert_eq!(app.pipboy_target, Target::QuickBoy);
+        app.pipboy_next_preset().unwrap();
+        assert_eq!(app.pipboy.as_ref().unwrap().color(Target::QuickBoy), pipboy::PRESETS[0].1, "first preset from a non-preset color");
+        app.pipboy_cycle_target(-1); app.pipboy_cycle_target(-1);
+        assert_eq!(app.pipboy_target, Target::PowerArmor, "wraps backward");
+        app.pipboy.as_mut().unwrap().sync_all = true;
+        app.pipboy_set_hex("#46C7FF").unwrap();
+        app.pipboy_save().unwrap();
+        assert!(app.notice.contains("Saved 3 color(s)"), "{}", app.notice);
+        for file in ["Fallout76Custom.ini", "Fallout76Prefs.ini"] {
+            let text = ini(&dir, file);
+            for key in ["fPipboyEffectColorR=0.275", "fQuickBoyEffectColorG=0.780", "fPAEffectColorB=1.000"] { assert!(text.contains(key), "{file} is missing {key}:\n{text}"); }
+        }
+    }
+
+    // ---- themes
+
+    #[test]
+    fn choosing_a_theme_is_saved_and_survives_a_restart() {
+        let dir = Scratch::new("theme-choose");
+        let mut app = app_in(&dir, false);
+        app.open_feature(Feature::Themes);
+        assert_eq!(app.themes[app.selected].id, "classic", "the theme in use starts selected");
+        app.selected = app.themes.iter().position(|t| t.id == "vault-tec").unwrap();
+        app.theme_apply_selected().unwrap();
+        let saved: State = serde_json::from_slice(&fs::read(dir.path().join("state/state.json")).unwrap()).unwrap();
+        assert_eq!(saved.active_theme_id(), "vault-tec");
+        let restarted = App::new(saved, dir.path().join("state/state.json"));
+        assert_eq!(restarted.state.active_theme_id(), "vault-tec");
+    }
+
+    #[test]
+    fn copying_editing_and_deleting_a_user_theme() {
+        let dir = Scratch::new("theme-edit");
+        let mut app = app_in(&dir, false);
+        app.open_feature(Feature::Themes);
+        app.selected = app.themes.iter().position(|t| t.id == "ocean").unwrap();
+        assert!(app.theme_edit("primary=#ff0000").unwrap_err().to_string().contains("copy"), "built-in themes are copied, not edited");
+        app.theme_copy("My Ocean").unwrap();
+        assert_eq!(app.themes[app.selected].id, "my-ocean");
+        app.theme_edit("primary=#FF8800").unwrap();
+        assert_eq!(app.themes[app.selected].primary, theme::Color::rgb(255, 136, 0));
+        app.theme_edit(" muted = rgba(255,255,255,0.5) ").unwrap();
+        assert_eq!(app.themes[app.selected].text_muted.a, 128);
+        for bad in ["primary", "nonsense=#fff", "primary=red"] { assert!(app.theme_edit(bad).is_err(), "{bad}"); }
+        assert!(app.theme_edit("nonsense=#fff").unwrap_err().to_string().contains("Roles:"), "the error lists the valid roles");
+        app.theme_apply_selected().unwrap();
+        assert!(rendered(&app).contains("My Ocean"));
+        app.theme_copy("").unwrap();
+        assert_eq!(app.themes[app.selected].name, "My Ocean copy");
+        let copy_id = app.themes[app.selected].id.clone();
+        app.theme_delete("my-ocean").unwrap();
+        assert_eq!(app.state.active_theme_id(), "classic", "deleting the theme in use falls back to the default");
+        assert!(app.themes.iter().all(|t| t.id != "my-ocean") && app.themes.iter().any(|t| t.id == copy_id));
+        assert!(app.theme_delete("classic").is_err());
+    }
+
+    #[test]
+    fn importing_theme_files_into_the_tui() {
+        let dir = Scratch::new("theme-import");
+        let mut shared = theme::builtin_themes().remove(1);
+        shared.name = "Friend's Amber".into();
+        let file = dir.write("friend.json", &serde_json::to_string_pretty(&shared).unwrap());
+        let mut app = app_in(&dir, false);
+        app.open_feature(Feature::Themes);
+        app.theme_import(&file).unwrap();
+        assert_eq!(app.themes[app.selected].name, "Friend's Amber");
+        assert!(app.theme_import(&dir.path().join("missing.json")).is_err());
+        assert!(app.theme_import(&dir.write("notes.txt", "x")).is_err());
+        assert!(!theme::is_builtin(&app.themes[app.selected].id));
+    }
+
+    // ---- profiles
+
+    fn add_mods(app: &mut App, dir: &Scratch, names: &[(&str, bool)]) {
+        for (index, (name, enabled)) in names.iter().enumerate() {
+            app.state.mods.push(ModEntry { name: (*name).into(), source: dir.write(&format!("lib/{name}"), "x"), enabled: *enabled, load_order: index + 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        }
+    }
+    fn mod_names(app: &App) -> Vec<String> { app.state.mods.iter().map(|m| m.name.clone()).collect() }
+
+    #[test]
+    fn every_profile_action_has_its_own_key_and_the_old_keys_still_work() {
+        let mut keys = std::collections::HashSet::new();
+        for kind in ActionKind::ALL {
+            let key = profile_key_for(kind);
+            assert!(keys.insert(key), "{kind:?} shares the key {key}");
+            assert_eq!(profile_kind_for_key(key), Some(kind));
+        }
+        assert_eq!((profile_key_for(ActionKind::SaveNew), profile_key_for(ActionKind::Load)), ('s', 'l'), "the original keys are unchanged");
+        assert_eq!(profile_kind_for_key('q'), None);
+    }
+
+    #[test]
+    fn profiles_save_load_and_restore_the_mod_order_the_tui_used_to_lose() {
+        let dir = Scratch::new("profile-order");
+        let mut app = app_in(&dir, false);
+        add_mods(&mut app, &dir, &[("a", true), ("b", false), ("c", true)]);
+        app.open_feature(Feature::Profiles);
+        app.profile_save_new("Base").unwrap();
+        assert_eq!(app.state.profiles[0].name, "Base");
+        assert!(app.notice.contains("Saved profile 'Base'") && app.notice.contains("2 enabled"), "{}", app.notice);
+        app.state.mods.reverse();
+        for (index, entry) in app.state.mods.iter_mut().enumerate() { entry.load_order = index + 1; entry.enabled = !entry.enabled; }
+        app.selected = 0;
+        app.profile_load(false).unwrap();
+        assert_eq!(mod_names(&app), vec!["a", "b", "c"], "the saved order is restored even though the load_order numbers said otherwise");
+        assert_eq!(app.state.mods.iter().filter(|m| m.enabled).map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["a", "c"]);
+        let saved: State = serde_json::from_slice(&fs::read(dir.path().join("state/state.json")).unwrap()).unwrap();
+        assert_eq!(saved.profiles.len(), 1, "the change is written to the state file");
+    }
+
+    #[test]
+    fn a_profile_carries_tweak_and_pipboy_settings_and_loading_it_writes_them_back() {
+        let dir = Scratch::new("profile-settings");
+        dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nbVolumetricLightingEnable=0\r\nkeep=me\r\n");
+        let mut app = app_in(&dir, true);
+        app.open_feature(Feature::Pipboy);
+        app.pipboy_set_hex("#FFB642").unwrap();
+        app.pipboy_save().unwrap();
+        app.profile_save_new("Amber look").unwrap();
+        assert!(app.notice.contains("1 tweak(s), 1 Pip-Boy color(s)") || app.notice.contains("tweak(s)"), "{}", app.notice);
+        let settings = app.state.profiles[0].settings.clone().unwrap();
+        assert_eq!(settings.tweaks.get("godrays"), Some(&tweaks::Value::Bool(false)));
+        assert_eq!(settings.pipboy.get("pipboy").map(String::as_str), Some("#FFB642"));
+
+        // change the game settings behind the profile's back, with the editors open
+        app.open_feature(Feature::Tweaks);
+        select_tweak(&mut app, "godrays");
+        app.tweak_adjust(1, false).unwrap();
+        app.tweak_save().unwrap();
+        app.open_feature(Feature::Pipboy);
+        app.pipboy_set_hex("#46C7FF").unwrap();
+        app.pipboy_save().unwrap();
+        assert!(ini(&dir, "Fallout76Prefs.ini").contains("bVolumetricLightingEnable=1"));
+
+        app.selected = 0;
+        app.profile_load(false).unwrap();
+        let prefs = ini(&dir, "Fallout76Prefs.ini");
+        assert!(prefs.contains("bVolumetricLightingEnable=0") && prefs.contains("keep=me"), "{prefs}");
+        assert!(prefs.contains("fPipboyEffectColorR=1.000") && ini(&dir, "Fallout76Custom.ini").contains("fPipboyEffectColorR=1.000"), "the Pip-Boy color is back in both files");
+        assert!(app.tweaks.is_none() && app.pipboy.is_none(), "editors that held the old values are dropped");
+        app.open_feature(Feature::Tweaks);
+        assert_eq!(app.tweaks.as_ref().unwrap().value("godrays"), tweaks::Value::Bool(false));
+        app.open_feature(Feature::Pipboy);
+        assert_eq!(app.pipboy.as_ref().unwrap().color(Target::Pipboy), Rgb::new(255, 182, 66));
+    }
+
+    #[test]
+    fn loading_mods_only_leaves_the_game_settings_alone() {
+        let dir = Scratch::new("profile-mods-only");
+        dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nbVolumetricLightingEnable=0\r\n");
+        let mut app = app_in(&dir, true);
+        add_mods(&mut app, &dir, &[("a", true)]);
+        app.profile_save_new("P").unwrap();
+        dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nbVolumetricLightingEnable=1\r\n");
+        app.selected = 0;
+        app.profile_load(true).unwrap();
+        assert!(ini(&dir, "Fallout76Prefs.ini").contains("bVolumetricLightingEnable=1"));
+        assert!(!app.notice.contains("tweak(s)"), "{}", app.notice);
+    }
+
+    #[test]
+    fn update_rename_and_delete_with_confirmation() {
+        let dir = Scratch::new("profile-manage");
+        let mut app = app_in(&dir, false);
+        add_mods(&mut app, &dir, &[("a", true), ("b", true)]);
+        app.profile_key(ActionKind::Update);
+        assert!(app.notice.contains("no profiles yet") && app.state.profiles.is_empty(), "{}", app.notice);
+        app.profile_save_new("").unwrap();
+        app.profile_save_new("Second").unwrap();
+        assert_eq!((app.state.profiles[0].name.as_str(), app.selected), ("Profile 1", 1), "the new profile is selected");
+        app.state.mods[1].enabled = false;
+        app.profile_update().unwrap();
+        assert_eq!(app.state.profiles[1].enabled, vec!["a"]);
+        assert!(app.notice.starts_with("Updated profile 'Second'"));
+        app.profile_rename("Renamed").unwrap();
+        assert_eq!(app.state.profiles[1].name, "Renamed");
+        assert!(app.profile_rename("profile 1").is_err(), "names must stay unique");
+        app.profile_key(ActionKind::Delete);
+        assert_eq!(app.pending_delete_profile.as_deref(), Some("Renamed"));
+        assert_eq!(app.state.profiles.len(), 2, "nothing is deleted until confirmed");
+        app.profile_delete("Renamed").unwrap();
+        assert_eq!(app.state.profiles.len(), 1);
+        assert_eq!(app.selected, 0);
+        assert!(app.profile_delete("Renamed").is_err());
+        app.profile_key(ActionKind::SaveNew);
+        assert!(app.input.is_some() && matches!(app.input_mode, InputMode::SaveProfile));
+    }
+
+    #[test]
+    fn the_profiles_page_lists_what_each_profile_holds_and_the_keys() {
+        let dir = Scratch::new("profile-render");
+        dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nbVolumetricLightingEnable=0\r\n");
+        let mut app = app_in(&dir, true);
+        add_mods(&mut app, &dir, &[("a", true), ("b", true)]);
+        app.profile_save_new("Daily").unwrap();
+        app.open_feature(Feature::Profiles);
+        let screen = rendered(&app);
+        for expected in ["Daily (2 enabled", "tweak(s)", "s save as new profile", "u update from current", "r rename", "D delete", "l load", "m load mods only"] { assert!(screen.contains(expected), "Profiles page is missing {expected:?}"); }
+    }
+
+    // ---- deploying through the shared module
+
+    /// A mod that is a folder of loose files (add_mods makes single-file mods).
+    fn add_folder_mod(app: &mut App, dir: &Scratch, name: &str, files: &[(&str, &str)]) {
+        for (relative, contents) in files { dir.write(&format!("lib/{name}/{relative}"), contents); }
+        let order = app.state.mods.len() + 1;
+        app.state.mods.push(ModEntry { name: name.into(), source: dir.path().join("lib").join(name), enabled: true, load_order: order, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+    }
+
+    fn app_with_game(dir: &Scratch) -> App {
+        fs::create_dir_all(dir.path().join("game/Data")).unwrap();
+        let mut app = app_in(dir, true);
+        app.state.game_dir = Some(dir.path().join("game"));
+        app
+    }
+
+    #[test]
+    fn deploy_and_undeploy_report_through_the_notice_and_the_state_file() {
+        let dir = Scratch::new("tui-deploy");
+        let mut app = app_with_game(&dir);
+        add_folder_mod(&mut app, &dir, "Rocks", &[("Meshes/rock.nif", "mesh")]);
+        app.deploy().unwrap();
+        assert!(app.notice.starts_with("Deployed 1 files into "), "{}", app.notice);
+        assert!(dir.path().join("game/Data/Meshes/rock.nif").exists());
+        let saved: State = serde_json::from_slice(&fs::read(dir.path().join("state/state.json")).unwrap()).unwrap();
+        assert_eq!(saved.deployed_files.len(), 1);
+        app.undeploy().unwrap();
+        assert!(app.notice.starts_with("Undeployed manager-owned files"), "{}", app.notice);
+        assert!(!dir.path().join("game/Data/Meshes/rock.nif").exists());
+    }
+
+    #[test]
+    fn deploying_without_a_game_folder_says_what_is_missing() {
+        let dir = Scratch::new("tui-deploy-nogame");
+        let mut app = app_in(&dir, true);
+        assert!(app.deploy().unwrap_err().to_string().contains("game directory is not set"));
+        assert!(app.data_dir().is_err());
+    }
+
+    #[test]
+    fn the_backups_page_lists_deploy_and_ini_backups_and_restoring_refreshes_an_open_ini_editor() {
+        let dir = Scratch::new("tui-backups");
+        dir.write(&format!("{INI_DIR}/Fallout76Custom.ini"), "[Archive]\r\nk=original\r\n");
+        let mut app = app_with_game(&dir);
+        app.open_ini("Fallout76Custom.ini").unwrap();
+        app.save_ini_contents("[Archive]\nk=edited\n", "edit").unwrap();
+        assert!(app.ini_content.contains("edited"));
+        app.open_feature(Feature::Backups);
+        assert_eq!(app.page, Feature::Backups);
+        let entry = app.backups.iter().find(|b| matches!(b.kind, BackupKind::Ini)).cloned().expect("the edit made an INI backup");
+        assert!(entry.target.is_some(), "a prefix is set, so the INI backup knows where it restores to");
+        app.restore_backup(&entry).unwrap();
+        assert!(app.ini_content.contains("original"), "the open editor shows the restored text: {}", app.ini_content);
+        assert!(app.notice.contains("Previous contents saved as"), "{}", app.notice);
+    }
+
+    #[test]
+    fn the_conflicts_page_uses_the_shared_analysis() {
+        let dir = Scratch::new("tui-conflicts");
+        let mut app = app_in(&dir, false);
+        add_folder_mod(&mut app, &dir, "First", &[("Meshes/Rock.nif", "a")]);
+        add_folder_mod(&mut app, &dir, "Second", &[("meshes/rock.nif", "b")]);
+        app.refresh_conflicts().unwrap();
+        assert!(app.conflicts.iter().any(|c| c.mods == vec!["First".to_string(), "Second".to_string()] && c.resolution.contains("Winner: Second")), "{:?}", app.conflicts);
+    }
+
+    // ---- health check
+
+    fn finding_index(app: &App, title: &str) -> usize { app.health.iter().position(|item| item.title == title).unwrap_or_else(|| panic!("no '{title}' finding in {:?}", app.health)) }
+
+    #[test]
+    fn the_dashboard_shows_the_shared_findings_with_their_counts() {
+        let dir = Scratch::new("tui-health");
+        let mut app = app_with_game(&dir);
+        app.refresh_health();
+        assert!(app.notice.starts_with("Health refreshed: "), "{}", app.notice);
+        assert_eq!(app.page, Feature::Dashboard);
+        let screen = rendered(&app);
+        assert!(screen.contains("HEALTH CHECK"), "{screen}");
+        assert!(screen.contains("[OK] Game Data") || screen.contains("Game Data"), "the shared findings are listed");
+        let (errors, warnings) = health::counts(&app.health);
+        assert!(screen.contains(&format!("{errors} error(s)")) && screen.contains(&format!("{warnings} warning(s)")));
+    }
+
+    #[test]
+    fn enter_on_a_finding_opens_the_page_that_fixes_it_and_findings_without_a_page_show_their_detail() {
+        let dir = Scratch::new("tui-health-open");
+        let mut app = app_with_game(&dir);
+        add_folder_mod(&mut app, &dir, "Rocks", &[("Meshes/rock.nif", "m")]);
+        app.refresh_health();
+        app.health_selected = finding_index(&app, "Deployment sync");
+        app.open_selected_finding();
+        assert_eq!(app.page, Feature::Mods, "an out-of-sync deployment is fixed from the Mods page");
+        app.open_feature(Feature::Dashboard);
+        app.health_selected = finding_index(&app, "Backups");
+        app.open_selected_finding();
+        assert_eq!(app.page, Feature::Backups);
+        app.open_feature(Feature::Dashboard);
+        app.health_selected = finding_index(&app, "Game Data");
+        app.open_selected_finding();
+        assert_eq!(app.page, Feature::Dashboard, "no page to go to, so it stays put");
+        assert!(app.notice.contains("Data"), "and shows the detail instead: {}", app.notice);
+        app.health.clear();
+        app.open_selected_finding();
+    }
+
+    #[test]
+    fn deploying_brings_the_sync_finding_up_to_date_without_a_manual_refresh() {
+        let dir = Scratch::new("tui-health-deploy");
+        let mut app = app_with_game(&dir);
+        add_folder_mod(&mut app, &dir, "Rocks", &[("Meshes/rock.nif", "m")]);
+        app.refresh_health();
+        let before = &app.health[finding_index(&app, "Deployment sync")];
+        assert!(before.level == health::Level::Warn && before.detail.contains("1 to add"), "{before:?}");
+        app.deploy().unwrap();
+        let after = &app.health[finding_index(&app, "Deployment sync")];
+        assert_eq!(after.level, health::Level::Ok, "{after:?}");
+        assert!(app.notice.starts_with("Deployed 1 files"), "the quiet refresh must not replace the deploy message: {}", app.notice);
+        app.undeploy().unwrap();
+        assert!(app.health.iter().all(|item| item.title != "Deployment sync" || item.level == health::Level::Warn), "after undeploying, enabled mods are out of sync again");
+    }
+
+    #[test]
+    fn loading_a_profile_refreshes_the_findings_too() {
+        let dir = Scratch::new("tui-health-profile");
+        let mut app = app_with_game(&dir);
+        add_folder_mod(&mut app, &dir, "Rocks", &[("a.txt", "a")]);
+        app.profile_save_new("On").unwrap();
+        app.state.mods[0].enabled = false;
+        app.refresh_health();
+        app.selected = 0;
+        app.profile_load(true).unwrap();
+        assert!(app.health.iter().any(|item| item.title == "Deployment sync" && item.level == health::Level::Warn), "{:?}", app.health);
+    }
+
+    #[test]
+    fn every_health_level_has_its_own_theme_color() {
+        let themes = theme::builtin_themes();
+        let ui = ui_theme(theme::find_or_default(&themes, "classic"), true);
+        let colors = health::Level::ALL.map(|level| health_color(ui, level));
+        for (index, color) in colors.iter().enumerate() { assert!(!colors[..index].contains(color), "{:?} shares a color", health::Level::ALL[index]); }
+        assert_eq!(colors[0], Color::Rgb(0x4C, 0xAF, 0x50), "OK uses the theme's success color, not a fixed green");
+    }
+
+    // ---- reordering the mod list
+
+    fn mod_order(app: &App) -> String { app.state.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(" ") }
+    fn mods_from(app: &mut App, dir: &Scratch, spec: &str) {
+        for token in spec.split_whitespace() {
+            let (name, enabled) = (&token[..token.len() - 1], token.ends_with('+'));
+            let order = app.state.mods.len() + 1;
+            app.state.mods.push(ModEntry { name: name.into(), source: dir.write(&format!("lib/{name}"), "x"), enabled, load_order: order, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        }
+    }
+
+    #[test]
+    fn every_ordering_action_has_its_own_key_and_the_old_move_keys_still_work() {
+        let mut keys = std::collections::HashSet::new();
+        for action in OrderAction::ALL {
+            let key = order_key_for(action);
+            assert!(keys.insert(key), "{action:?} shares the key {key}");
+            assert_eq!(order_action_for_key(key), Some(action));
+            assert!(!order_short_label(action).is_empty());
+        }
+        assert_eq!((order_key_for(OrderAction::Up), order_key_for(OrderAction::Down)), ('[', ']'), "the original keys are unchanged");
+        assert_eq!(order_action_for_key('q'), None);
+        let help = order_help();
+        for action in OrderAction::ALL { assert!(help.contains(&format!("{} {}", order_key_for(action), order_short_label(action))), "{help}"); }
+    }
+
+    #[test]
+    fn the_mods_page_title_lists_the_ordering_keys() {
+        let dir = Scratch::new("order-title");
+        let mut app = app_in(&dir, false);
+        mods_from(&mut app, &dir, "a+ b+");
+        app.open_feature(Feature::Mods);
+        let screen = rendered(&app);
+        assert!(screen.contains("{ top") && screen.contains("} bottom") && screen.contains("e enabled first"), "{screen}");
+    }
+
+    #[test]
+    fn moving_a_mod_to_the_top_or_bottom_follows_the_selection_queues_a_deploy_and_saves() {
+        let dir = Scratch::new("order-jump");
+        let mut app = app_in(&dir, false);
+        mods_from(&mut app, &dir, "a+ b+ c+ d+ e+");
+        app.open_feature(Feature::Mods);
+        app.selected = 3;
+        app.order_mod(OrderAction::ToTop).unwrap();
+        assert_eq!((mod_order(&app).as_str(), app.selected), ("d a b c e", 0));
+        assert!(app.state.deployment_pending && app.notice.contains("loads first") && app.notice.contains("press d once to apply"), "{}", app.notice);
+        app.order_mod(OrderAction::ToBottom).unwrap();
+        assert_eq!((mod_order(&app).as_str(), app.selected), ("a b c e d", 4));
+        assert!(app.notice.contains("wins conflicts"));
+        let saved: State = serde_json::from_slice(&fs::read(dir.path().join("state/state.json")).unwrap()).unwrap();
+        assert_eq!(saved.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "e", "d"], "the new order is on disk");
+        assert_eq!(saved.mods.iter().map(|m| m.load_order).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn single_step_moves_still_work_and_report_when_they_cannot() {
+        let dir = Scratch::new("order-step");
+        let mut app = app_in(&dir, false);
+        mods_from(&mut app, &dir, "a+ b+ c+");
+        app.selected = 1;
+        app.order_mod(OrderAction::Up).unwrap();
+        assert_eq!((mod_order(&app).as_str(), app.selected), ("b a c", 0));
+        app.state.deployment_pending = false;
+        app.order_mod(OrderAction::Up).unwrap();
+        assert!(app.notice == "b is already first" && !app.state.deployment_pending, "{}", app.notice);
+        app.selected = 2;
+        app.order_mod(OrderAction::Down).unwrap();
+        assert_eq!(app.notice, "c is already last");
+    }
+
+    #[test]
+    fn enabled_mods_to_top_closes_the_gaps_after_unchecking_one() {
+        let dir = Scratch::new("order-enabled");
+        let mut app = app_in(&dir, false);
+        mods_from(&mut app, &dir, "a+ b+ c+ d+");
+        app.state.mods[1].enabled = false; // uncheck b
+        app.selected = 2;
+        app.order_mod(OrderAction::EnabledToTop).unwrap();
+        assert_eq!(mod_order(&app), "a c d b");
+        assert_eq!(app.selected, 1, "the selection stays on c");
+        assert!(app.state.deployment_pending && app.notice.contains("2 enabled") || app.notice.contains("3 enabled"), "{}", app.notice);
+        assert_eq!(app.state.mods.iter().map(|m| m.load_order).collect::<Vec<_>>(), [1, 2, 3, 4], "a continuous list again");
+        app.state.deployment_pending = false;
+        app.order_mod(OrderAction::EnabledToTop).unwrap();
+        assert!(!app.state.deployment_pending && app.notice.contains("already together at the top"), "pressing it again changes nothing: {}", app.notice);
+    }
+
+    #[test]
+    fn reordering_an_empty_list_is_not_an_error() {
+        let dir = Scratch::new("order-empty");
+        let mut app = app_in(&dir, false);
+        app.order_mod(OrderAction::ToTop).unwrap();
+        assert_eq!(app.notice, "There are no mods to move");
+    }
+}

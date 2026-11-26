@@ -1,0 +1,88 @@
+//! The list of things the manager can do. Both frontends are built from it: each one `match`es on [`Feature`] without a wildcard arm,
+//! so adding a feature here is a compile error in the TUI and the GUI until both implement it. Anything that is deliberately missing
+//! from one frontend must be listed in [`EXCEPTIONS`] with a reason, and a test checks the list stays honest.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frontend { Tui, Gui }
+impl Frontend { pub fn name(self) -> &'static str { match self { Self::Tui => "TUI", Self::Gui => "GUI" } } }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups }
+
+impl Feature {
+    /// Every feature, in navigation order.
+    pub const ALL: [Feature; 11] = [Feature::Dashboard, Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Tweaks, Feature::Pipboy, Feature::Themes, Feature::IniEditor, Feature::Archives, Feature::Conflicts, Feature::Backups];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard", Self::Mods => "Mods", Self::Groups => "Groups", Self::Profiles => "Profiles", Self::Tweaks => "Tweaks", Self::Pipboy => "Pip-Boy",
+            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups",
+        }
+    }
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Game, prefix and deployment status with a health check",
+            Self::Mods => "Import, enable, order and deploy mods",
+            Self::Groups => "Group mods and toggle a whole group at once",
+            Self::Profiles => "Save and load sets of enabled mods",
+            Self::Tweaks => "Performance, graphics and network options, with presets",
+            Self::Pipboy => "True RGB colors for the Pip-Boy, Quick-Boy and Power Armor screens",
+            Self::Themes => "Choose, import, copy and edit interface themes",
+            Self::IniEditor => "Edit Fallout76Custom.ini and Fallout76Prefs.ini directly",
+            Self::Archives => "Inspect, extract and pack BA2 archives",
+            Self::Conflicts => "Files provided by more than one enabled mod",
+            Self::Backups => "Restore INI and deployment backups",
+        }
+    }
+    /// Position in [`Feature::ALL`]. The match is exhaustive on purpose: a new variant cannot compile until it gets a position here.
+    pub fn index(self) -> usize {
+        match self {
+            Self::Dashboard => 0, Self::Mods => 1, Self::Groups => 2, Self::Profiles => 3, Self::Tweaks => 4, Self::Pipboy => 5, Self::Themes => 6,
+            Self::IniEditor => 7, Self::Archives => 8, Self::Conflicts => 9, Self::Backups => 10,
+        }
+    }
+    /// Whether a frontend offers this feature at all (see [`EXCEPTIONS`]).
+    pub fn available(self, frontend: Frontend) -> bool { !EXCEPTIONS.iter().any(|(feature, missing_from, _)| *feature == self && *missing_from == frontend) }
+    pub fn for_frontend(frontend: Frontend) -> Vec<Feature> { Feature::ALL.into_iter().filter(|feature| feature.available(frontend)).collect() }
+}
+
+/// Features a frontend deliberately lacks, and why. Empty means full parity.
+pub const EXCEPTIONS: &[(Feature, Frontend, &str)] = &[];
+
+/// Capabilities that exist for a frontend's own medium and are not features to mirror (for example a color-picker widget). Listed so that
+/// "the GUI has it, the TUI does not" is a recorded decision instead of an accident.
+pub const MEDIUM_SPECIFIC: &[(&str, Frontend, &str)] = &[
+    ("Pip-Boy colors: graphical color picker and hex entry", Frontend::Gui, "the TUI edits the same three RGB channels with keys and a typed hex code"),
+    ("Themes: per-color picker", Frontend::Gui, "the TUI edits any color with a `role=#hex` command"),
+    ("Mods: drag and drop reordering with the mouse", Frontend::Gui, "the TUI reorders with the move, top, bottom and enabled-first keys"),
+    ("Pip-Boy and theme live preview in 24-bit color", Frontend::Tui, "needs a truecolor terminal; the TUI says so when it is missing"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_lists_every_feature_exactly_once_in_index_order() {
+        for (position, feature) in Feature::ALL.into_iter().enumerate() { assert_eq!(feature.index(), position, "{feature:?}"); }
+        let mut seen = std::collections::HashSet::new();
+        for feature in Feature::ALL { assert!(seen.insert(feature), "{feature:?} listed twice"); }
+    }
+
+    #[test]
+    fn titles_and_summaries_are_filled_in_and_plain_text() {
+        for feature in Feature::ALL { for text in [feature.title(), feature.summary()] { assert!(!text.is_empty() && text.is_ascii(), "{feature:?}"); } }
+    }
+
+    #[test]
+    fn every_exception_is_explained_and_names_a_real_gap() {
+        for (feature, frontend, reason) in EXCEPTIONS { assert!(reason.len() > 10, "{feature:?} on {frontend:?} needs a real reason"); assert!(!feature.available(*frontend)); }
+        for (what, _, reason) in MEDIUM_SPECIFIC { assert!(!what.is_empty() && reason.len() > 10); }
+    }
+
+    #[test]
+    fn both_frontends_currently_offer_everything() {
+        assert_eq!(Feature::for_frontend(Frontend::Tui), Feature::ALL.to_vec());
+        assert_eq!(Feature::for_frontend(Frontend::Gui), Feature::ALL.to_vec());
+    }
+}

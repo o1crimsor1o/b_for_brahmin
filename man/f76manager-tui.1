@@ -1,0 +1,208 @@
+.TH F76MANAGER-TUI 1 "2026-11-25" "f76manager-tui 0.7.0" "User Commands"
+.SH NAME
+f76manager-tui \- Fallout 76 mod manager for Linux terminals
+.SH SYNOPSIS
+.B f76manager-tui
+.RI [ OPTIONS ]
+.SH DESCRIPTION
+.B f76manager-tui
+is a terminal user interface for managing a local Fallout 76 mod library and profiles on Linux. It is intended for Fallout 76 running through Steam Proton.
+.P
+The current port imports mod folders, ZIP/7z/RAR archives, and BA2 files into manager-owned storage; saves and loads profiles; and deploys enabled loose or BA2 mods into the game's
+.B Data
+directory. The Dashboard runs a health check at startup and can be refreshed with r. It reports game and prefix readiness, mod source and BA2 validity, deployment hash status, whether the game Data folder and the INI archive lists match the enabled mods, INI structure problems, stale profile references, detectable conflicts, backup counts, and optional archive tools. Select a finding with j/k and press Enter to open a related page when available. The BA2 page lists and extracts archives; GNRL and DX10 archives are built from the selected loose mod on the Mods page. ZIP and 7z extraction validates paths and links and applies size limits. 7z/RAR import requires a 7-Zip CLI on PATH. BA2 operations cap input archives at 1 GiB and build inputs at 1 GiB. The conflict browser reports duplicate Data paths and contained asset overlaps among enabled mods. Deployment collisions identify the later load-order winner; BA2 asset precedence follows game loading rules. Deployment refuses unmanaged existing files and files modified outside the manager. Files removed or replaced during deployment are backed up in the manager's data directory. The app can edit Fallout76Custom.ini and Fallout76Prefs.ini by key or in a full-file editor, with backups. The Tweaks page changes the original F76Manager's performance, graphics, network and mod options, with Vanilla+, Performance, Ultra and Potato PC presets; changes are staged and written only on save. The Pip-Boy page edits true RGB colors for the Pip-Boy, Quick-Boy and Power Armor screens in both INI files. Backup management lists and restores INI plus deployment snapshots. Discovery checks Steam library metadata and launcher configuration for Lutris, Heroic, Bottles, and Wine prefixes. Themes can be chosen, imported from .f76theme or .json files, copied and edited on the Themes page, and the choice is saved between launches.
+.SH OPTIONS
+.TP
+.BI "--game-dir " PATH
+Path to the Fallout 76 installation directory, containing the game files or the
+.B Data
+directory. Common Steam locations are detected automatically when omitted.
+.TP
+.BI "--prefix " PATH
+Path to the Steam Proton prefix for Fallout 76 (usually the
+.B pfx
+directory under
+.B steamapps/compatdata/1151340
+). The prefix is used to locate the game's INI files. Common Steam locations are detected automatically when omitted.
+.TP
+.B -h, --help
+Print command-line help.
+.TP
+.B -V, --version
+Print version information.
+.SH ENVIRONMENT
+.TP
+.B FALLOUT76_GAME_DIR, F76_GAME_DIR
+Override automatic game directory discovery.
+.TP
+.B STEAM_DIR, STEAM_COMPAT_CLIENT_INSTALL_PATH
+Additional Steam installation roots to scan for libraries.
+.TP
+.B STEAM_COMPAT_DATA_PATH, WINEPREFIX, PROTON_PREFIX, FALLOUT76_PREFIX, F76_PREFIX
+Additional compatibility prefix locations to scan for Fallout 76 INI files.
+.TP
+.B VISUAL, EDITOR
+Editor used by the full-file INI action. Defaults to vi.
+.SH INTERACTIVE KEYS
+.TP
+.B 1 through 9, 0
+Open Dashboard, Mods, Profiles, Configuration, BA2, Conflicts, Backups, Tweaks, Mod Groups, or Pip-Boy colors.
+.TP
+.B t
+Open the Themes page.
+.TP
+.B Tab, Shift-Tab
+Move to the next or previous page.
+.TP
+.B r, Enter
+On the Dashboard, r runs a full health check. Select a finding with j/k and press Enter to open a related page when available.
+.TP
+.B j, Down
+Move selection down.
+.TP
+.B k, Up
+Move selection up.
+.TP
+.B [ and ]
+On the Mods page, move the selected mod one step earlier or later in load order.
+.TP
+.B { and }
+On the Mods page, jump the selected mod to the very top or the very bottom of the whole list. The top loads first and has the lowest priority; the bottom loads last and wins conflicts.
+.TP
+.B e
+On the Mods page, move every enabled mod to the top, keeping their order, so the enabled mods form one continuous run. Disabled mods follow in their own order. The selection follows the mod.
+.TP
+.B Space
+Toggle staged enabled state for the selected mod.
+.TP
+.B i
+On the Mods page, enter a path to a mod folder to copy it into the manager library.
+.TP
+.B a
+On the Mods page, enter a path to a ZIP, 7z, or RAR archive to extract it into the manager library. Unsafe paths, links, empty archives, and oversized archives are rejected. 7z and RAR require a 7-Zip CLI on PATH.
+.TP
+.B b
+On the Mods page, import a BA2 file. On the Configuration page, open backup management.
+.TP
+.B v
+On the Mods page, inspect the selected BA2 archive.
+.TP
+.B x
+On the BA2 page, extract the open archive as a loose-file mod.
+.TP
+.B 6
+Refresh the conflict browser. It compares enabled mods for duplicate Data paths and overlapping contained asset paths. Later load order wins for manager-deployed paths. BA2 asset precedence follows the game's archive loading rules and may depend on archive names.
+.TP
+.B 7
+Open backup management. The list includes INI backups and files saved during deploy/undeploy. Select with j/k; press r then y to restore. Existing game files must still match the manager's saved hash; restored files are added to deployment tracking. The overwritten file is saved as a rollback backup.
+.TP
+.B 8
+Open INI tweak presets. Select with j/k and press a to apply the selected preset to Fallout76Custom.ini. Each change creates a backup.
+.TP
+.B 9
+Open Mod Groups. Press c to create a group, e to rename it, Space to enable all member mods or disable them when all are enabled, and r to delete the group and unassign its mods. Use g on the Mods page to assign the selected mod to a group; entering an empty name clears its group.
+.TP
+.B 0
+Open Pip-Boy color editing. j and k pick the Red, Green or Blue channel, h and l change it by 1, H and L by 10, [ and ] switch between the Pip-Boy, Quick-Boy and Power Armor screens, p cycles the presets, x types a hex code, y syncs all three screens, s saves and d discards. Colors are written as fPipboyEffectColorR/G/B, fQuickBoyEffectColorR/G/B and fPAEffectColorR/G/B under [Pipboy] in both Fallout76Custom.ini and Fallout76Prefs.ini, and the current INI files are backed up before changes.
+.TP
+.B p
+On the Mods page, build GNRL and/or DX10 BA2 archives from the selected loose-file mod. DDS files go into DX10; other files go into GNRL.
+.TP
+.B r, y
+On the Mods page, press
+.B r
+and then
+.B y
+to move the selected disabled mod into f76-manager-trash. The manager safely updates any currently deployed BA2 aliases first.
+.TP
+.B d
+On the Mods page, deploy enabled mods into the configured game
+.B Data
+directory. Existing unmanaged files and externally modified managed files are protected. Symlink deployment is the default and creates managed links to the mod library files. BA2 files are numbered in enabled load order, and both INI lists are updated when mods are reordered, enabled, removed, or switched between lists.
+.TP
+.B u
+On the Mods page, remove files deployed by the manager. Files are checked against saved hashes before removal; modified files are left in place.
+.TP
+.B m
+On the Mods page, switch between the default symlink deployment and copy deployment. The chosen mode is applied the next time mods are deployed. Manager-created links store their target paths and are verified before replacement or removal.
+.TP
+.B L
+On a selected BA2, switch between sResourceIndexFileList and sResourceArchive2List. The first list is the default for new archives. Per-list aliases are generated in load order (f76i1.ba2 or f76a1.ba2, and so on). Source archive names stay unchanged in f76manager-mods and appear in the mod list.
+.TP
+.B c, p
+On the Configuration page, open Fallout76Custom.ini or Fallout76Prefs.ini.
+.TP
+.B b
+On the Configuration page, list backups for the currently open INI file.
+.TP
+.B e
+On the Configuration page, enter an INI change as
+.IR Section|Key|Value .
+Existing INI files are copied to a timestamped backup before they are updated.
+.TP
+.B f
+On the Configuration page, open the current INI file in the program named by VISUAL or EDITOR (defaults to vi). Changed contents are saved with a timestamped backup when the editor exits successfully.
+.TP
+.B r, y
+On the Configuration page, press
+.B r
+then
+.B y
+to restore the selected INI backup. The current file is saved as a new backup before restoration.
+.TP
+.B s
+On the Profiles page, save the current enabled states, mod load order, and the tweak and Pip-Boy settings from the INI files as a new profile. The name is typed at the prompt; a blank name uses the next free "Profile N".
+.TP
+.B u
+On the Profiles page, replace the selected profile with the current state.
+.TP
+.B r
+On the Profiles page, rename the selected profile.
+.TP
+.B l
+On the Profiles page, load the selected profile: enabled states, load order, and its settings, which are written to the INI files with a backup. Loading redeploys when enabled BA2 mods changed.
+.TP
+.B m
+On the Profiles page, load only the enabled states and load order of the selected profile.
+.TP
+.B D
+On the Profiles page, delete the selected profile after a confirmation (y or n).
+.TP
+.B ?
+Show the key summary.
+.TP
+.B q
+Quit.
+.SH FILES
+.TP
+.I ${XDG_DATA_HOME:-$HOME/.local/share}/f76manager/F76Manager/state.json
+Manager state, mod library, deployment metadata, profiles, and deployment backups. The exact application data directory follows the platform's XDG conventions. Mod sources are stored in f76manager-mods, removed mods move to f76-manager-trash, and the Mods page displays the character count of the Fallout76Custom.ini sResourceIndexFileList line. On first startup, BA2 names are read from both Fallout76Custom.ini lists and matched against files in f76manager-mods; existing order and list choice are retained. New BA2s default to sResourceIndexFileList. Enabled archives deploy as f76i1.ba2, ... for the index list and f76a1.ba2, ... for Archive2, with each list kept in load order. An advisory lock permits only one GUI or TUI process to access manager state at a time.
+.SH BUILD AND INSTALL
+Run
+.B make
+to build a release binary. Run
+.B sudo make install
+to install it under
+.IR /usr/local
+with its man page. A user-local install can be made with:
+.P
+.RS
+.nf
+make install PREFIX="$HOME/.local"
+.fi
+.RE
+.P
+Use
+.B make uninstall
+with the same
+.B PREFIX
+and
+.B DESTDIR
+values to remove installed files. Set
+.B DESTDIR
+for staged or package builds.
+.SH SEE ALSO
+.BR make (1),
+.BR cargo (1)
+.SH AUTHORS
+Rust/Linux TUI port of F76Manager by Modded Wolf.
