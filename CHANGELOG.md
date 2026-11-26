@@ -3,6 +3,29 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.36.1 (2026-11-26)
+
+Fixes from a review of the whole code base.
+
+### Fixed
+
+- A state file that cannot be read (damaged, edited by hand, or from a newer
+  version) made both apps start with an empty state and then save it,
+  forgetting every mod, profile and deployed file. They now refuse to start,
+  say why, and leave the file alone; the GUI shows the reason in a dialog,
+  since nobody sees its error output when it is started from a menu.
+- Paths typed in the TUI now accept `~` for the home folder and pasted
+  quotes: `~/fo76mods` used to be taken literally, so the library and
+  downloads folder settings refused it.
+- A panic in the TUI left the terminal in raw mode on the alternate screen;
+  the terminal is now put back first.
+- A DDS texture cut off inside its header could crash the preview instead of
+  being reported.
+
+### Removed
+
+- A debugging helper left in the animation code.
+
 ## 0.36.0 (2026-11-26)
 
 ### Added

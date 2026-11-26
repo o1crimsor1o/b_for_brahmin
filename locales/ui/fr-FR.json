@@ -927,6 +927,8 @@
  "{path} (active)": "{path} (active)",
  "{path} ({count} new)": "{path} ({count} nouveau(x))",
  "{path} already belongs to {owner}": "{path} appartient déjà à {owner}",
+ "{path} cannot be read ({error}). Nothing was changed: fix the file, or move it away to start afresh": "{path} est illisible ({error}). Rien n'a été modifié : corrigez le fichier ou déplacez-le pour repartir de zéro",
+ "{path} cannot be read: {error}": "{path} est illisible : {error}",
  "{path} does not exist yet; editing will create it": "{path} n'existe pas encore ; la modification le créera",
  "{path} is already in the library's Data folder; move it away or attach it by hand": "{path} est déjà dans le dossier Data de la bibliothèque ; déplacez-le ou joignez-le à la main",
  "{path} is not UTF-8 text; edit it with another program": "{path} n'est pas du texte UTF-8 ; modifiez-le avec un autre programme",

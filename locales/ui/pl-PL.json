@@ -927,6 +927,8 @@
  "{path} (active)": "{path} (aktywna)",
  "{path} ({count} new)": "{path} (nowe: {count})",
  "{path} already belongs to {owner}": "{path} należy już do {owner}",
+ "{path} cannot be read ({error}). Nothing was changed: fix the file, or move it away to start afresh": "Nie można odczytać {path} ({error}). Nic nie zmieniono: popraw plik albo przenieś go, aby zacząć od nowa",
+ "{path} cannot be read: {error}": "Nie można odczytać {path}: {error}",
  "{path} does not exist yet; editing will create it": "{path} jeszcze nie istnieje; edycja go utworzy",
  "{path} is already in the library's Data folder; move it away or attach it by hand": "{path} jest już w folderze Data biblioteki; przenieś go lub dołącz ręcznie",
  "{path} is not UTF-8 text; edit it with another program": "{path} nie jest tekstem UTF-8; edytuj go innym programem",

@@ -927,6 +927,8 @@
  "{path} (active)": "{path}（目前）",
  "{path} ({count} new)": "{path}（{count} 個新檔案）",
  "{path} already belongs to {owner}": "{path} 已屬於 {owner}",
+ "{path} cannot be read ({error}). Nothing was changed: fix the file, or move it away to start afresh": "無法讀取 {path}（{error}）。未做任何變更：請修復該檔案，或將其移走後重新開始",
+ "{path} cannot be read: {error}": "無法讀取 {path}：{error}",
  "{path} does not exist yet; editing will create it": "{path} 尚不存在；編輯時會建立它",
  "{path} is already in the library's Data folder; move it away or attach it by hand": "{path} 已在資料庫的 Data 資料夾中；請移走或手動附加",
  "{path} is not UTF-8 text; edit it with another program": "{path} 不是 UTF-8 文字；請用其他程式編輯",
