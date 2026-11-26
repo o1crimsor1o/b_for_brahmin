@@ -3,6 +3,19 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.24.0 (2026-11-26)
+
+### Added
+
+- Mesh previews on the Archives page. Previewing a `.nif` reads its shapes
+  (`BSTriShape`, `BSSubIndexTriShape`, `BSMeshLODTriShape`,
+  `BSDynamicTriShape`, placed by their nodes) and draws them shaded; a NIF
+  with no shapes, such as a skeleton, is drawn as its bones. The GUI turns
+  the mesh when you drag it and zooms with the scroll wheel; the TUI turns
+  it with `H`/`L`, tilts it with `J`/`K`, zooms with `+`/`-` and resets with
+  `z`. Textures on the mesh and skinning are not shown. The reader is a port
+  of the original F76Manager's.
+
 ## 0.23.0 (2026-11-26)
 
 ### Added
