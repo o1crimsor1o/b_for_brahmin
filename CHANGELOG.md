@@ -3,6 +3,18 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.31.0 (2026-11-26)
+
+### Changed
+
+- Opening an archive on the Archives page (and checking or importing a BA2)
+  reads only its header, record table and name table instead of the whole
+  file. The game's 3 GiB mesh archive lists in milliseconds, and archives
+  with more than 100,000 entries, such as `Voices.ba2` (208,843), can now be
+  opened at all.
+- Both entry lists draw only the rows on screen, so huge archives scroll
+  smoothly. The TUI adds `PgUp`/`PgDn` (twenty entries), `Home` and `End`.
+
 ## 0.30.0 (2026-11-26)
 
 ### Added

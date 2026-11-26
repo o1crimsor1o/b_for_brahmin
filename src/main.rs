@@ -917,8 +917,12 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = tr!("Mod sizes refreshed").into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = tr!("Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: p preview a texture or mesh or play an animation or sound, Space pause, s stop, a color/alpha, H/L J/K +/- z turn, tilt, zoom and reset a mesh, e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit").into(),
+                    KeyCode::Char('?') => app.notice = tr!("Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: PgUp/PgDn/Home/End jump, p preview a texture or mesh or play an animation or sound, Space pause, s stop, a color/alpha, H/L J/K +/- z turn, tilt, zoom and reset a mesh, e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit").into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
+                    KeyCode::PageDown if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 20).min(app.ba2_entries.len()-1),
+                    KeyCode::PageUp if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(20),
+                    KeyCode::Home if app.page == Feature::Archives => app.ba2_selected = 0,
+                    KeyCode::End if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = app.ba2_entries.len()-1,
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Conflicts => app.conflicts.move_selection(-1),
@@ -1081,7 +1085,11 @@ fn draw(f: &mut Frame, app: &App) {
         Feature::Archives => {
             let title = app.ba2_path.as_ref().map(|p| format!("{} • {}", p.display(), app.ba2_type)).unwrap_or_else(|| tr!("No archive open").into());
             let playing = app.playing.as_ref().map(|name| tr!(" • ♪ {name} (s stops)", name)).unwrap_or_default();
-            let items = app.ba2_entries.iter().map(|entry| ListItem::new(entry.clone())).collect::<Vec<_>>();
+            // only the rows that fit are built, around the selection, so huge archives stay quick to draw
+            let rows = usize::from(chunks[1].height.saturating_sub(2)).max(1);
+            let selected = app.ba2_selected.min(app.ba2_entries.len().saturating_sub(1));
+            let first = selected.saturating_sub(rows / 2).min(app.ba2_entries.len().saturating_sub(rows));
+            let items = app.ba2_entries.iter().skip(first).take(rows).map(|entry| ListItem::new(entry.clone())).collect::<Vec<_>>();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("BA2 contents • {title} • p preview/play • e edit text • x extract as loose mod{playing}", title, playing))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let halves = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Percentage(45), Constraint::Percentage(55)]).split(chunks[1]);
             let area = if let Some(image) = &app.ba2_preview {
@@ -1101,7 +1109,7 @@ fn draw(f: &mut Frame, app: &App) {
                 paint_image(f, app, theme, &animation.render(frame, *camera, u32::from(inner.width), u32::from(inner.height) * 2), preview::View::Color, inner); f.render_widget(block, halves[1]);
                 halves[0]
             } else { chunks[1] };
-            let mut list_state = ListState::default(); if !app.ba2_entries.is_empty() { list_state.select(Some(app.ba2_selected.min(app.ba2_entries.len()-1))); } f.render_stateful_widget(list, area, &mut list_state);
+            let mut list_state = ListState::default(); if !app.ba2_entries.is_empty() { list_state.select(Some(selected - first)); } f.render_stateful_widget(list, area, &mut list_state);
         }
         Feature::Conflicts => {
             let visible = app.conflicts.visible();
@@ -1971,6 +1979,21 @@ mod tui_feature_tests {
         assert!(app.ba2_anim.as_ref().unwrap().3.is_none(), "and plays on");
         app.open_selected_ba2().unwrap();
         assert!(app.ba2_anim.is_none());
+    }
+
+    #[test]
+    fn a_huge_archive_listing_draws_only_the_rows_around_the_selection() {
+        let dir = Scratch::new("tui-huge-list");
+        let mut app = app_in(&dir, false);
+        app.page = Feature::Archives;
+        app.ba2_entries = (0..300_000).map(|n| format!("sound/voice/line{n:06}.fuz")).collect();
+        app.ba2_selected = 250_000;
+        let started = std::time::Instant::now();
+        let screen = rendered(&app);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "drawing took {:?}", started.elapsed());
+        assert!(screen.contains("line250000.fuz") && !screen.contains("line000000.fuz"), "the selection's neighbourhood is shown");
+        app.ba2_selected = 299_999;
+        assert!(rendered(&app).contains("line299999.fuz"), "the last entry can be reached");
     }
 
     fn app_with_game(dir: &Scratch) -> App {

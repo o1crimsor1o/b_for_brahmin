@@ -770,8 +770,10 @@ impl GuiApp {
         ui.label(match &self.ba2_listed { Some(name) => tr!("{count} BA2 entries in {name}; Edit opens a text file, Preview shows a texture or mesh, Play plays an animation or sound", count = self.ba2_entries.len(), name), None => tr!("{count} BA2 entries", count = self.ba2_entries.len()) });
         let mut open = None;
         let mut show = None;
-        egui::ScrollArea::vertical().id_salt("ba2-entries").max_height(430.0).show(ui, |ui| {
-            for name in &self.ba2_entries {
+        // only the visible rows are laid out, so archives with hundreds of thousands of entries stay smooth
+        let row_height = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Monospace)) + ui.spacing().item_spacing.y;
+        egui::ScrollArea::vertical().id_salt("ba2-entries").max_height(430.0).auto_shrink([false, true]).show_rows(ui, row_height, self.ba2_entries.len(), |ui, rows| {
+            for name in &self.ba2_entries[rows] {
                 ui.horizontal(|ui| {
                     if ba2edit::is_text_entry(name) && ui.small_button(tr!("Edit")).clicked() { open = Some(name.clone()); }
                     match preview::kind_of(name) {
@@ -1538,6 +1540,18 @@ mod gui_feature_tests {
         assert_eq!(app.anim_texture.as_ref().map(|(drawn, _)| drawn.1), Some(0), "frame 0 is drawn");
         app.inspect_ba2(0).unwrap();
         assert!(app.ba2_anim.is_none() && app.anim_texture.is_none(), "inspecting again clears it");
+    }
+
+    #[test]
+    fn a_huge_archive_listing_draws_quickly() {
+        let sandbox = Sandbox::new("huge-list");
+        let mut app = sandbox.app(&[]);
+        app.ba2_entries = (0..300_000).map(|n| format!("sound/voice/line{n:06}.fuz")).collect();
+        app.ba2_listed = Some("Voices.ba2".into());
+        let ctx = egui::Context::default();
+        let started = std::time::Instant::now();
+        for _ in 0..3 { let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); }); }
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "three frames took {:?}", started.elapsed());
     }
 
     fn order(app: &GuiApp) -> String { app.state.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(" ") }

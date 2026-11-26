@@ -17,16 +17,11 @@ fn read_archive(path: &Path) -> Result<Vec<u8>> {
     Ok(fs::read(path)?)
 }
 
+/// The archive's kind (`GNRL` or `DX10`) and entry names. Only the header, record table and name table are read (see [`index`]), so
+/// this is quick even for the game's largest archives, and archives with more entries than [`extract`] handles can still be listed.
 pub fn list(path: &Path) -> Result<(String, Vec<String>)> {
-    let bytes = read_archive(path)?;
-    let archive = Archive::read(&bytes).context("invalid or unsupported BA2 archive")?;
-    let (kind, paths) = match archive.entries() {
-        Entries::General(entries) => ("GNRL", entries.iter().map(|entry| entry.path.clone()).collect::<Vec<_>>()),
-        Entries::Texture(entries) => ("DX10", entries.iter().map(|entry| entry.path.clone()).collect::<Vec<_>>()),
-    };
-    anyhow::ensure!(paths.len() <= MAX_ENTRIES, "BA2 has too many entries");
-    anyhow::ensure!(paths.iter().all(Option::is_some), "BA2 name table has entries without recoverable paths");
-    Ok((kind.into(), paths.into_iter().map(Option::unwrap).collect()))
+    let index = index(path)?;
+    Ok((if index.is_general() { "GNRL" } else { "DX10" }.into(), index.names().to_vec()))
 }
 
 /// Read one entry of an archive. `name` is matched without letter case and with either slash. A texture (DX10) entry comes back as a
@@ -112,7 +107,7 @@ pub fn index(path: &Path) -> Result<std::sync::Arc<Index>> {
     let meta = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
     let stamp = (meta.len(), meta.modified().ok());
     if let Some((_, _, index)) = CACHE.get_or_init(Default::default).lock().ok().and_then(|cache| cache.get(path).filter(|(len, time, _)| (*len, *time) == stamp).cloned()) { return Ok(index); }
-    let index = Arc::new(read_index(path, meta.len()).with_context(|| format!("{} is not a readable BA2 archive", path.display()))?);
+    let index = Arc::new(read_index(path, meta.len()).with_context(|| format!("{} is an invalid or unsupported BA2 archive", path.display()))?);
     if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() { cache.insert(path.to_path_buf(), (stamp.0, stamp.1, index.clone())); }
     Ok(index)
 }
