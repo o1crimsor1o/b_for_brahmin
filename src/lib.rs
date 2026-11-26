@@ -13,6 +13,8 @@ pub mod ba2;
 pub mod ba2edit;
 pub mod conflicts;
 pub mod deploy;
+pub mod details;
+pub mod downloads;
 pub mod features;
 pub mod health;
 pub mod i18n;
@@ -28,6 +30,7 @@ pub mod pipboy;
 pub mod profiles;
 pub mod theme;
 pub mod tweaks;
+pub mod updates;
 pub mod settings;
 pub mod shared_config;
 pub mod stats;
@@ -112,6 +115,11 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub ini_merges: Vec<merge::IniMerge>,
     /// Mods allowed to replace files the game shipped (after a backup), by name. Every other mod is refused, as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub replace_game_files: Vec<String>,
+    /// The Steam build id of each install (by game folder) at the last deploy or when first seen (see [`updates`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub seen_builds: std::collections::BTreeMap<String, String>,
+    /// The folder watched for downloaded mod archives (see [`downloads`]), and the downloads already imported or skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub downloads_dir: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub handled_downloads: Vec<String>,
 }
 fn default_virtual_mode() -> bool { true }
 impl State {
@@ -123,7 +131,7 @@ impl State {
     pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new() } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new() } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }

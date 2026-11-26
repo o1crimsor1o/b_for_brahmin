@@ -3,6 +3,41 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.33.0 (2026-11-26)
+
+### Added
+
+- Game updates are noticed. The Steam build id is remembered at each deploy
+  (per install, so Live and PTS stay apart); when Steam has updated the game
+  since, both apps say so at startup and the health check warns until the
+  next deploy. The GUI Dashboard offers **Deploy now**.
+- A downloads folder (Settings). New `.zip`, `.7z`, `.rar` and `.ba2` files
+  in it are offered for import on the Dashboard and the Mods page (`I`
+  imports and `K` skips them in the TUI; buttons in the GUI). Handled files
+  are remembered by name, size and date.
+- Mod details: `Enter` on the TUI Mods page, or clicking a mod's name in the
+  GUI, shows its files by top folder, its size, the game files it would
+  replace and which enabled mods it overrides or is overridden by.
+- `f76manager-tui --check` runs the full health check, prints it and exits
+  with status 1 on errors, for scripts.
+- Posed bodies get their head: the matching head mesh of the actor (the
+  same kind, gender and age, not a replacement or gib part) is added and
+  follows the animation, so Scorched and feral ghouls are no longer
+  headless.
+- The version and logo on the Settings page of both apps.
+- Releases: a GitHub workflow builds both programs on each `vX.Y.Z` tag and
+  attaches an install-prefix tarball with its checksum; an AUR `PKGBUILD` is
+  in `packaging/aur/`.
+
+### Fixed
+
+- A game file a mod replaces is now always deployed as a copy, even in
+  symlink mode. Before, a Steam update or "verify files" rewriting it in
+  place could have written through the link into the mod's file in the
+  library.
+- The health check warns when a library file linked into the game changed
+  since it was deployed (something wrote through the link).
+
 ## 0.32.0 (2026-11-26)
 
 ### Added

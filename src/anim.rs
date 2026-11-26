@@ -651,7 +651,24 @@ fn body_rank(path: &str, actor: &str) -> i32 {
 
 /// The actor's body mesh for a skeleton: the best-ranked NIF under `meshes/actors/<actor>/` whose skin bones are mostly the skeleton's
 /// (at least 8 and 40%), from the animation's archive and its neighbours, the game's loose `Data` and the game's mesh archives.
-fn find_body(name: &str, names: &[String], sources: &Sources) -> Option<(Mesh, String)> {
+/// A NIF of the actor: its path and where it is (an archive, or loose under the game's `Data`).
+type ActorNif = (String, Option<PathBuf>);
+fn read_actor_nif((path, archive): &ActorNif, sources: &Sources) -> Option<Mesh> {
+    let bytes = match archive { Some(archive) => ba2::read_entry(archive, path).ok()?, None => std::fs::read(sources.game_data?.join(path)).ok()? };
+    let mut mesh = mesh::read_nif(&bytes).ok()?;
+    mesh.load_textures(&mesh::Sources { archive: archive.as_deref(), game_data: sources.game_data });
+    Some(mesh)
+}
+/// Whether a skinned mesh's bones are mostly the skeleton's: each name counted once, a `_skin` helper matched by its base bone.
+fn skin_matches(mesh: &Mesh, skeleton: &std::collections::HashSet<String>, at_least: usize) -> bool {
+    let Some(skin) = &mesh.skin else { return false };
+    let unique: std::collections::HashSet<String> = skin.bones.iter().map(|bone| bone.to_lowercase()).collect();
+    let matched = unique.iter().filter(|bone| skeleton.contains(*bone) || bone.strip_suffix("_skin").is_some_and(|base| skeleton.contains(base))).count();
+    matched >= at_least && matched as f32 >= 0.4 * unique.len() as f32
+}
+
+/// The actor's body mesh and its path, with the actor's NIFs (for [`find_head`]).
+fn find_body(name: &str, names: &[String], sources: &Sources) -> Option<(Mesh, String, Vec<ActorNif>)> {
     let root = actor_root(name)?;
     let actor = root.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
     let wanted = |path: &str| { let lower = path.replace('\\', "/").to_lowercase(); lower.starts_with(&root) && lower.ends_with(".nif") && !lower.contains("/animations/") && !lower.ends_with("skeleton.nif") && !lower.contains("skeleton_female") };
@@ -673,17 +690,31 @@ fn find_body(name: &str, names: &[String], sources: &Sources) -> Option<(Mesh, S
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len())).then(a.1.cmp(&b.1)));
     let skeleton: std::collections::HashSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
-    candidates.into_iter().take(8).find_map(|(_, path, archive)| {
-        let bytes = match &archive { Some(archive) => ba2::read_entry(archive, &path).ok()?, None => std::fs::read(sources.game_data?.join(&path)).ok()? };
-        let mut body = mesh::read_nif(&bytes).ok()?;
-        let skin = body.skin.as_ref()?;
-        // count each bone name once, and a `_skin` helper as matched when the skeleton has its base bone
-        let unique: std::collections::HashSet<String> = skin.bones.iter().map(|bone| bone.to_lowercase()).collect();
-        let matched = unique.iter().filter(|bone| skeleton.contains(*bone) || bone.strip_suffix("_skin").is_some_and(|base| skeleton.contains(base))).count();
-        if matched < 8 || (matched as f32) < 0.4 * unique.len() as f32 { return None; }
-        body.load_textures(&mesh::Sources { archive: archive.as_deref(), game_data: sources.game_data });
-        Some((body, path))
-    })
+    let nifs: Vec<ActorNif> = candidates.into_iter().map(|(_, path, archive)| (path, archive)).collect();
+    let (body, path) = nifs.iter().take(8).find_map(|nif| { let body = read_actor_nif(nif, sources)?; skin_matches(&body, &skeleton, 8).then(|| (body, nif.0.clone())) })?;
+    Some((body, path, nifs))
+}
+
+/// How likely a NIF is the head that goes with `body` (higher is better); `None` for one that is not a plain head: a replacement,
+/// gib, helmet, rear part or face-bones variant, or one of another gender or age than the body.
+fn head_rank(path: &str, body: &str) -> Option<i32> {
+    let file = |path: &str| path.rsplit('/').next().unwrap_or_default().trim_end_matches(".nif").to_lowercase();
+    let (name, body_name) = (file(path), file(body));
+    if !name.contains("head") || ["replace", "gib", "facebones", "rear", "helmet", "hair", "bloody", "mannequin"].iter().any(|word| name.contains(word) || path.to_lowercase().contains(&format!("/{word}"))) { return None; }
+    if name.contains("female") != body_name.contains("female") || name.contains("child") != body_name.contains("child") { return None; }
+    let folder = |path: &str| path.rsplit_once('/').map(|(dir, _)| dir.to_lowercase()).unwrap_or_default();
+    let mut rank = 0;
+    if name == body_name.replace("body", "head") { rank += 200; }
+    if folder(path) == folder(body) { rank += 50; }
+    if name.ends_with('1') || name.ends_with("01") { rank += 10; }
+    Some(rank)
+}
+/// The head that goes with the body, if the actor has one whose skin follows the skeleton (heads are separate NIFs in the game).
+fn find_head(body: &str, nifs: &[ActorNif], names: &[String], sources: &Sources) -> Option<(Mesh, String)> {
+    let skeleton: std::collections::HashSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    let mut heads: Vec<(i32, &ActorNif)> = nifs.iter().filter_map(|nif| Some((head_rank(&nif.0.replace('\\', "/"), body)?, nif))).collect();
+    heads.sort_by(|a, b| b.0.cmp(&a.0).then(a.1 .0.len().cmp(&b.1 .0.len())).then(a.1 .0.cmp(&b.1 .0)));
+    heads.into_iter().take(4).find_map(|(_, nif)| { let head = read_actor_nif(nif, sources)?; skin_matches(&head, &skeleton, 1).then(|| (head, nif.0.clone())) })
 }
 
 /// The actor's `skeleton.nif`: each node's parent (by name, lower case), giving the full tree including the `_skin` helper bones that
@@ -756,7 +787,11 @@ fn attach_body(animation: &mut Animation, body: Mesh, nif: &NifSkeleton) {
 pub fn from_archive(archive: &Path, name: &str, game_data: Option<&Path>) -> Result<Animation> {
     let sources = Sources { archive: Some(archive), game_data };
     let mut animation = read_hkx(&ba2::read_entry(archive, name)?, name, &sources)?;
-    if let Some((body, path)) = find_body(name, &animation.names, &sources) {
+    if let Some((mut body, mut path, nifs)) = find_body(name, &animation.names, &sources) {
+        if let Some((head, head_path)) = find_head(&path, &nifs, &animation.names, &sources) {
+            body.append(head);
+            path = format!("{path} + {}", head_path.rsplit('/').next().unwrap_or(&head_path));
+        }
         attach_body(&mut animation, body, &nif_skeleton(name, &sources));
         animation.description += &tr!(", posed on {path}", path);
     }
@@ -898,6 +933,16 @@ mod tests {
         let posed = animation.posed_body(1).unwrap().positions;
         assert!(close(posed[0], [0.0, 5.0, 0.0]) && close(posed[2], [-1.0, 5.0, 0.0]), "a quarter turn of the root swings the arm's triangle: {posed:?}");
         assert!(animation.render(1, Camera { yaw: 0.0, pitch: 89.0, zoom: 0.3 }, 96, 96).rgba.chunks(4).any(|pixel| pixel[0] > 40), "the posed body is drawn");
+    }
+
+    #[test]
+    fn the_head_that_goes_with_a_body_is_the_plain_one_of_the_same_kind() {
+        let body = "meshes/actors/scorched/characterassets/basemalebodyscorched.nif";
+        let best = |names: &[&str]| { let mut ranked: Vec<(i32, &str)> = names.iter().filter_map(|name| Some((head_rank(name, body)?, *name))).collect(); ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.len().cmp(&b.1.len()))); ranked.first().map(|(_, name)| name.to_string()) };
+        let dir = "meshes/actors/scorched/characterassets/";
+        assert_eq!(best(&[&format!("{dir}scorchedheadreplace.nif"), &format!("{dir}basemaleheadscorched02.nif"), &format!("{dir}basemaleheadscorched.nif"), &format!("{dir}basefemaleheadscorched.nif")]), Some(format!("{dir}basemaleheadscorched.nif")));
+        for not_a_head in ["gibattachhead.nif", "basemalehead_facebones.nif", "faceparts/maleheadrear.nif", "basefemalehead.nif", "childmalehead.nif", "basemalebody.nif"] { assert_eq!(head_rank(&format!("{dir}{not_a_head}"), body), None, "{not_a_head}"); }
+        assert!(head_rank("meshes/actors/feralghoul/characterassets/feralghoulhead1.nif", "meshes/actors/feralghoul/characterassets/feralghoulbase.nif") > head_rank("meshes/actors/feralghoul/characterassets/feralghoulhead3.nif", "meshes/actors/feralghoul/characterassets/feralghoulbase.nif"));
     }
 
     #[test]

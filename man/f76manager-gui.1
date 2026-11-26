@@ -1,4 +1,4 @@
-.TH F76MANAGER-GUI 1 "2026-11-26" "f76manager-gui 0.32.0" "User Commands"
+.TH F76MANAGER-GUI 1 "2026-11-26" "f76manager-gui 0.33.0" "User Commands"
 .SH NAME
 f76manager-gui \- desktop Fallout 76 mod manager
 .SH SYNOPSIS
@@ -35,6 +35,8 @@ While the Tweaks or Pip-Boy page is open, the INI files are checked about once a
 Each loose-file mod row has Files… and Folder… buttons that copy files into that mod, into the folder typed above the list (blank for the mod's top level). Existing files are replaced; if any file cannot be added, the mod is put back as it was.
 .PP
 The Launch game button at the top of the window deploys queued changes and then starts Fallout 76 through Steam. The Live game or the Public Test Server is chosen from the Steam app manifest of the configured game folder. Nothing is started when the deploy fails, and installs outside a Steam library are refused.
+.PP
+Click a mod's name on the Mods page for what it contains (files by top folder, size, game files it would replace) and which enabled mods it overrides or is overridden by. When a downloads folder is chosen in Settings, new .zip, .7z, .rar and .ba2 files in it are listed above the mods with Import downloads and Skip them buttons. When Steam has updated the game since the last deploy, the Dashboard says so with a Deploy now button.
 .SH SHARED DATA
 The GUI reads and writes the same XDG application state and mod library as the TUI. An advisory lock permits only one interface to access manager state at a time.
 .SH SEE ALSO

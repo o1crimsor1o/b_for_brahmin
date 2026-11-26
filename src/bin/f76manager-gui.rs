@@ -4,7 +4,7 @@ use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, anim, ba2, updates, downloads, details, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -31,6 +31,12 @@ struct GuiApp {
     mod_sizes: HashMap<PathBuf, Option<u64>>,
     /// The language whose fonts are installed in egui, so a CJK font is loaded once when such a language is chosen.
     fonts_for: Option<i18n::Language>,
+    /// New archives waiting in the downloads folder, read with each health check.
+    downloads: Vec<downloads::Download>,
+    /// What a mod contains and overrides, after its name is clicked on the Mods page.
+    mod_details: Option<details::Details>,
+    /// The app icon as a texture, for the Settings page.
+    logo: Option<egui::TextureHandle>,
     /// Folder inside a mod that Add files puts files into; empty means the mod's top level.
     add_into: String,
     activity: Vec<activity::Entry>,
@@ -70,6 +76,8 @@ impl GuiApp {
             Ok(None) => {}
             Err(error) => app.notice = tr!("Could not migrate old Mods folder: {error}", error = format!("{error:#}")),
         }
+        if updates::note(&mut app.state) { app.save(); }
+        if let Some(update) = updates::pending(&app.state) { app.notice = update.message(); }
         app.health = health::check(&app.state, &app.state_file, health::Scan::Full);
         app
     }
@@ -80,7 +88,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -337,7 +345,7 @@ impl GuiApp {
             Feature::Bundles => self.bundles_page(ui),
         }
     }
-    fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); }
+    fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); self.downloads = downloads::pending(&self.state); }
     fn backups_dir(&self) -> PathBuf { self.state_file.parent().unwrap_or(Path::new(".")).join("Backups") }
     fn active_theme(&self) -> Theme { self.edit_theme.clone().unwrap_or_else(|| theme::find_or_default(&self.themes, self.state.active_theme_id()).clone()) }
     fn warn_color(&self) -> Color32 { let theme = self.active_theme(); readable(solid(theme.warning, theme.background), color32(theme.background), 3.0) }
@@ -438,6 +446,12 @@ impl GuiApp {
     fn dashboard(&mut self, ui: &mut egui::Ui) {
         ui.heading(tr!("Fallout 76 Manager"));
         ui.label(tr!("Desktop interface - shares state with f76manager-tui."));
+        if let Some(update) = updates::pending(&self.state) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(update.message()).strong().color(self.warn_color()));
+                if ui.button(tr!("Deploy now")).clicked() { if let Err(error) = self.deploy() { self.notice = tr!("Deploy failed: {e}", e = format!("{error:#}")); } }
+            });
+        }
         ui.separator();
         let mut virtual_mode = self.state.virtual_mode;
         if ui.checkbox(&mut virtual_mode, tr!("Virtual deployment (symlink mod files into Data instead of copying)")).changed() {
@@ -511,6 +525,21 @@ impl GuiApp {
     fn mods(&mut self, ui: &mut egui::Ui) {
         enum Request { Action(OrderAction, usize), Drop { from: usize, to: usize } }
         ui.heading(tr!("Mods"));
+        if !self.downloads.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(downloads::summary(&self.downloads)).strong());
+                if ui.button(tr!("Import downloads")).clicked() { self.notice = match downloads::import_all(&mut self.state, &self.state_file) { Ok(imports) => imports.summary(), Err(error) => format!("{error:#}") }; self.refresh_health(health::Scan::Cheap); }
+                if ui.button(tr!("Skip them")).clicked() { self.notice = match downloads::skip_all(&mut self.state, &self.state_file) { Ok(message) => message, Err(error) => format!("{error:#}") }; self.refresh_health(health::Scan::Cheap); }
+            });
+        }
+        let mut close_details = false;
+        if let Some(found) = &self.mod_details {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| { ui.strong(tr!("Mod details")); if ui.small_button(tr!("Close")).clicked() { close_details = true; } });
+                for line in found.lines() { ui.label(line); }
+            });
+        }
+        if close_details { self.mod_details = None; }
         let mut request: Option<Request> = None;
         ui.horizontal(|ui| {
             if ui.button(tr!("Rescan library")).clicked() { self.scan_mod_library(); }
@@ -541,6 +570,7 @@ impl GuiApp {
         let mut remove_index = None;
         let mut add_request: Option<(usize, Vec<PathBuf>)> = None;
         let mut replace_request: Option<(usize, bool)> = None;
+        let mut details_request: Option<usize> = None;
         let drag_color = color32(self.active_theme().primary);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let mut changed = false;
@@ -561,10 +591,8 @@ impl GuiApp {
                             if let Placement::Row = order_placement(action) { if ui.small_button(row_button_text(action)).on_hover_text(action.hint()).clicked() { request = Some(Request::Action(action, index)); } }
                         }
                     });
-                    match bundles::bundle_of(&self.state, &self.state.mods[index].name) {
-                        Some(bundle) => { ui.label(&self.state.mods[index].name).on_hover_text(tr!("In the bundle {name}", name = bundle.name)); }
-                        None => { ui.label(&self.state.mods[index].name); }
-                    }
+                    let hover = match bundles::bundle_of(&self.state, &self.state.mods[index].name) { Some(bundle) => tr!("In the bundle {name}. Click for details", name = bundle.name).to_string(), None => tr!("Click for what this mod contains and overrides").to_string() };
+                    if ui.link(&self.state.mods[index].name).on_hover_text(hover).clicked() { details_request = Some(index); }
                     let source = self.state.mods[index].source.clone();
                     let size = if let Some(size) = self.mod_sizes.get(&source) { *size } else { let size = library::size_on_disk(&source).ok(); self.mod_sizes.insert(source.clone(), size); size };
                     ui.label(size.map(library::format_size).unwrap_or_else(|| "—".into()));
@@ -639,6 +667,7 @@ impl GuiApp {
             }
         }
         if let Some((index, sources)) = add_request { self.add_files(index, sources); }
+        if let Some(index) = details_request { match details::of(&self.state, index) { Ok(found) => self.mod_details = Some(found), Err(error) => self.notice = format!("{error:#}") } }
         if let Some((index, allow)) = replace_request { self.notice = library::set_replace_game_files(&mut self.state, &self.state_file, index, allow).unwrap_or_else(|error| format!("{error:#}")); }
         if let Some(index) = remove_index { if let Err(error) = self.remove_mod(index) { self.notice = tr!("Could not move mod to trash: {error}", error = format!("{error:#}")); } }
         ui.label(tr!("BA2 source names stay intact in f76manager-mods. Choose the INI list per archive; enabled archives deploy as short ordered symlinks and retain their order within each list."));
@@ -901,7 +930,11 @@ impl GuiApp {
         self.refresh_health(health::Scan::Cheap);
     }
     fn settings_page(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("Settings"));
+        ui.horizontal(|ui| {
+            let icon = self.logo.get_or_insert_with(|| { let data = window_icon(); ui.ctx().load_texture("app-logo", egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba), egui::TextureOptions::LINEAR) });
+            ui.add(egui::Image::new(&*icon).fit_to_exact_size(egui::vec2(56.0, 56.0)));
+            ui.vertical(|ui| { ui.heading(tr!("Settings")); ui.label(tr!("F76 Manager {version} for Linux", version = env!("CARGO_PKG_VERSION"))); });
+        });
         if self.settings.is_empty() { self.settings = settings::values(&self.state, &self.state_file); }
         enum Do { Path(Setting, Option<PathBuf>), Run(Setting), Ask(Setting), Language(Option<i18n::Language>), Cancel }
         let mut todo = None;
@@ -918,6 +951,10 @@ impl GuiApp {
                                 if ui.selectable_label(chosen.is_none(), tr!("Automatic")).clicked() { todo = Some(Do::Language(None)); }
                                 for language in i18n::Language::ALL { if ui.selectable_label(chosen == Some(language), language.native_name()).clicked() { todo = Some(Do::Language(Some(language))); } }
                             });
+                        }
+                        Setting::Downloads => {
+                            if ui.button(tr!("Choose…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Path(*setting, Some(path))); } }
+                            if self.state.downloads_dir.is_some() && ui.button(tr!("Turn off")).clicked() { todo = Some(Do::Path(*setting, None)); }
                         }
                         Setting::SevenZip => {
                             if ui.button(tr!("Choose…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_file() { todo = Some(Do::Path(*setting, Some(path))); } }

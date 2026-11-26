@@ -21,7 +21,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Mod groups | Groups page |
 | Backups and restore | Backups page |
 | Pack and extract BA2 files | Archives page |
-| Previews | Archives page: textures (DDS, BC1-BC7 and common uncompressed formats) are drawn in the GUI and as half-block characters in the TUI, with a color/alpha switch; sounds (WAV, xWMA, FUZ voice files) play through mpv or ffplay; NIF meshes are drawn shaded with their textures (skeletons as bones) and can be turned and zoomed; HKX animations (spline-compressed tagfiles) play on the actor's textured body, or on their skeleton. Heads and power armor frames are not added to posed bodies |
+| Previews | Archives page: textures (DDS, BC1-BC7 and common uncompressed formats) are drawn in the GUI and as half-block characters in the TUI, with a color/alpha switch; sounds (WAV, xWMA, FUZ voice files) play through mpv or ffplay; NIF meshes are drawn shaded with their textures (skeletons as bones) and can be turned and zoomed; HKX animations (spline-compressed tagfiles) play on the actor's textured body, or on their skeleton, with the actor's head added. Power armor frames are not added to posed bodies |
 | BA2 text editor | Archives page: `e` on a text entry opens it in `$VISUAL`/`$EDITOR` (TUI), Edit opens a text box (GUI); saving repacks the archive after a backup |
 | Config health at a glance | Dashboard health check, including deployment sync, INI archive lists and INI structure |
 | Launch the game (Live or PTS) | `G` in the TUI, Launch game in the GUI: deploys if needed, then starts the branch the game folder belongs to through Steam |

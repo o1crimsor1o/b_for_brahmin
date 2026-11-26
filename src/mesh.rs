@@ -414,6 +414,32 @@ pub fn read_nif(bytes: &[u8]) -> Result<Mesh> {
 
 impl Mesh {
     /// Find and decode each shape's diffuse texture (see [`Sources`]) and note in the description how many were found.
+    /// Add another mesh's shapes (with their textures and skinning) to this one, such as a head to a body.
+    pub fn append(&mut self, other: Mesh) {
+        let (vertices, shapes) = (self.positions.len() as u32, self.shape_textures.len() as u32);
+        let shape_count = |mesh: &Mesh| mesh.shape_textures.len();
+        // a mesh without skin data gets empty weights, so the arrays stay parallel
+        let blank = |mesh: &Mesh| Skin { joints: vec![[0; 4]; mesh.positions.len()], weights: vec![[0.0; 4]; mesh.positions.len()], rest: mesh.positions.clone(), skinned_shape: vec![false; shape_count(mesh)], ..Skin::default() };
+        if self.skin.is_none() && other.skin.is_some() { self.skin = Some(blank(self)); }
+        if let Some(skin) = &mut self.skin {
+            let theirs = other.skin.clone().unwrap_or_else(|| blank(&other));
+            let entries = skin.bones.len() as u16;
+            skin.bones.extend(theirs.bones);
+            skin.bone_shape.extend(theirs.bone_shape.iter().map(|shape| shape + shapes));
+            skin.ancestors.extend(theirs.ancestors);
+            skin.to_bone.extend(theirs.to_bone);
+            skin.joints.extend(theirs.joints.iter().map(|joints| joints.map(|joint| joint + entries)));
+            skin.weights.extend(theirs.weights);
+            skin.rest.extend(theirs.rest);
+            skin.skinned_shape.extend(theirs.skinned_shape);
+        }
+        self.positions.extend(other.positions);
+        self.uvs.extend(other.uvs);
+        self.triangles.extend(other.triangles.iter().map(|triangle| triangle.map(|index| index + vertices)));
+        self.triangle_shape.extend(other.triangle_shape.iter().map(|shape| shape + shapes));
+        self.shape_textures.extend(other.shape_textures);
+        self.textures.extend(other.textures);
+    }
     pub fn load_textures(&mut self, sources: &Sources) {
         if self.shape_textures.iter().all(|reference| reference.material.is_none() && reference.textures.is_empty()) { return; }
         let archives = search_archives(sources);
@@ -541,6 +567,21 @@ pub fn sample_nif(positions: &[[f32; 3]], triangles: &[[u16; 3]], lift: f32) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn appending_a_mesh_keeps_its_triangles_textures_and_skin_bones_its_own() {
+        let skinned = |bone: &str, x: f32| Mesh { positions: vec![[x, 0.0, 0.0]; 3], uvs: vec![[0.0; 2]; 3], triangles: vec![[0, 1, 2]], triangle_shape: vec![0], shape_textures: vec![TextureRef::default()], textures: vec![None],
+            skin: Some(Skin { bones: vec!["root".into(), bone.into()], bone_shape: vec![0, 0], ancestors: vec![Vec::new(); 2], to_bone: vec![None; 2], joints: vec![[1, 0, 0, 0]; 3], weights: vec![[1.0, 0.0, 0.0, 0.0]; 3], rest: vec![[x, 0.0, 0.0]; 3], skinned_shape: vec![true] }), ..Mesh::default() };
+        let mut body = skinned("Spine", 0.0);
+        body.append(skinned("HEAD", 9.0));
+        assert_eq!(body.triangles, vec![[0, 1, 2], [3, 4, 5]]);
+        assert_eq!((body.triangle_shape.clone(), body.shape_textures.len(), body.textures.len(), body.uvs.len()), (vec![0, 1], 2, 2, 6));
+        let skin = body.skin.unwrap();
+        assert_eq!(skin.bones, vec!["root", "Spine", "root", "HEAD"]);
+        assert_eq!(skin.bone_shape, vec![0, 0, 1, 1], "the head's bones belong to its own shape");
+        assert_eq!(skin.joints[3], [3, 2, 2, 2], "and its vertices point at them");
+        assert_eq!((skin.rest.len(), skin.weights.len(), skin.skinned_shape.len()), (6, 6, 2));
+    }
+
     use super::*;
     use super::sample_nif as nif;
 

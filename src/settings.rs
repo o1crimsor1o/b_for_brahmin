@@ -14,14 +14,14 @@ use std::{fs, path::{Path, PathBuf}};
 pub const DEPLOY_BACKUPS_KEPT: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting { GameDir, Prefix, Redetect, DeployMode, Language, SevenZip, EmptyTrash, PruneBackups, ClearActivity, Reset }
+pub enum Setting { GameDir, Prefix, Redetect, DeployMode, Language, SevenZip, Downloads, EmptyTrash, PruneBackups, ClearActivity, Reset }
 
 impl Setting {
-    pub const ALL: [Setting; 10] = [Setting::GameDir, Setting::Prefix, Setting::Redetect, Setting::DeployMode, Setting::Language, Setting::SevenZip, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
+    pub const ALL: [Setting; 11] = [Setting::GameDir, Setting::Prefix, Setting::Redetect, Setting::DeployMode, Setting::Language, Setting::SevenZip, Setting::Downloads, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
     pub fn label(self) -> &'static str {
         match self {
             Self::GameDir => tr!("Game folder"), Self::Prefix => tr!("Proton/Wine prefix"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
-            Self::SevenZip => tr!("7-Zip program"), Self::EmptyTrash => tr!("Empty the Trash"), Self::PruneBackups => tr!("Remove old deployment backups"),
+            Self::SevenZip => tr!("7-Zip program"), Self::Downloads => tr!("Downloads folder"), Self::EmptyTrash => tr!("Empty the Trash"), Self::PruneBackups => tr!("Remove old deployment backups"),
             Self::ClearActivity => tr!("Clear the activity log"), Self::Reset => tr!("Reset settings"),
         }
     }
@@ -33,6 +33,7 @@ impl Setting {
             Self::DeployMode => tr!("Symlinks into Data, or copies. Applies on the next deploy"),
             Self::Language => tr!("The interface language. Automatic follows LANG"),
             Self::SevenZip => tr!("Used to import .7z and .rar archives. Blank finds 7zz, 7z or 7za on PATH"),
+            Self::Downloads => tr!("New .zip, .7z, .rar and .ba2 files here are offered for import on the Dashboard and the Mods page. Blank turns this off"),
             Self::EmptyTrash => tr!("Permanently delete the mods you moved to the Trash"),
             Self::PruneBackups => tr!("Keep the 10 newest backups made by deploys, undeploys and restores; INI backups are not touched"),
             Self::ClearActivity => tr!("Start the activity log afresh"),
@@ -40,7 +41,7 @@ impl Setting {
         }
     }
     /// A path is typed or picked for it.
-    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::SevenZip) }
+    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::SevenZip | Self::Downloads) }
     /// It deletes something or undoes choices, so the interfaces ask first.
     pub fn needs_confirmation(self) -> bool { matches!(self, Self::EmptyTrash | Self::PruneBackups | Self::ClearActivity | Self::Reset) }
 }
@@ -80,6 +81,7 @@ pub fn values(state: &State, state_file: &Path) -> Vec<(Setting, String)> {
             (None, Some(found)) => tr!("automatic ({found})", found = found.display()),
             (None, None) => "automatic (none found on PATH)".into(),
         },
+        Setting::Downloads => match &state.downloads_dir { Some(dir) => tr!("{path} ({count} new)", path = dir.display(), count = crate::downloads::pending(state).len()), None => tr!("off").into() },
         Setting::EmptyTrash => { let items = trash_items(state_file); tr!("{count} item(s), {size}", count = items.len(), size = library::format_size(total_size(&items))) }
         Setting::PruneBackups => { let backups = deployment_backups(state_file); tr!("{count} deployment backup(s), {size}", count = backups.len(), size = library::format_size(total_size(&backups))) }
         Setting::ClearActivity => tr!("{count} entries", count = activity::recent(state_file, usize::MAX).len()),
@@ -126,6 +128,11 @@ fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, pat
             if let Some(path) = &path { anyhow::ensure!(archive::is_executable(path), "{} is not an executable program", path.display()); }
             state.seven_zip = path.clone();
             save(state, state_file, before, match path { Some(path) => tr!("7-Zip program set to {path}", path = path.display()), None => "7-Zip is found on PATH again".into() })
+        }
+        Setting::Downloads => {
+            if let Some(path) = &path { anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display()); }
+            state.downloads_dir = path.clone();
+            save(state, state_file, before, match path { Some(path) => tr!("Downloads folder set to {path}", path = path.display()), None => tr!("Downloads folder turned off").into() })
         }
         other => anyhow::bail!("{} does not take a path", other.label()),
     }

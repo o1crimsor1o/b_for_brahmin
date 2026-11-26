@@ -5,7 +5,7 @@ use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, anim, i18n, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, anim, i18n, ba2, updates, downloads, details, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -16,6 +16,9 @@ struct Args {
     #[arg(long)] game_dir: Option<PathBuf>,
     /// Fallout 76 Proton prefix (optional; used to locate INI files)
     #[arg(long)] prefix: Option<PathBuf>,
+    /// Run the full health check, print the findings and exit: status 1 when there are errors, 0 otherwise. Works while the
+    /// manager is open and changes nothing.
+    #[arg(long)] check: bool,
 }
 #[derive(Clone, Copy)]
 struct UiTheme { background: Color, panel: Color, accent: Color, border: Color, select_fg: Color, select_bg: Color, text: Color, muted: Color, warn: Color, ok: Color, error: Color }
@@ -42,7 +45,9 @@ struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, 
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_channel: Channel,
-    themes: Vec<Theme>, theme_warnings: Vec<String>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool,
+    themes: Vec<Theme>, theme_warnings: Vec<String>, /// New archives waiting in the downloads folder, counted with each health check.
+    downloads: usize, /// What the selected mod contains and overrides (Enter on Mods); shown while that mod stays selected.
+    mod_details: Option<details::Details>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool,
     /// The decoded texture shown beside the BA2 entries, how it is shown, the sound playing and its entry name.
     ba2_preview: Option<preview::Image>, ba2_mesh: Option<(mesh::Mesh, mesh::Camera)>,
     /// The previewed animation, its camera, when playback started and the moment it was paused at.
@@ -52,6 +57,15 @@ fn main() -> Result<()> {
     let dirs = ProjectDirs::from("org", "F76Manager", "F76Manager").context(tr!("cannot determine data directory"))?;
     fs::create_dir_all(dirs.data_dir())?;
     let state_file = dirs.data_dir().join("state.json");
+    if args.check {
+        let mut state: State = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if let Some(game_dir) = args.game_dir { state.game_dir = Some(game_dir); } else if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
+        if let Some(prefix) = args.prefix { state.prefix = Some(prefix); } else if state.prefix.is_none() { state.prefix = discover_prefix(); }
+        i18n::apply(&state);
+        let (text, status) = health::report(&health::check(&state, &state_file, health::Scan::Full));
+        print!("{text}");
+        std::process::exit(status);
+    }
     let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
     lock_file.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
     let mut state: State = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -71,6 +85,8 @@ fn main() -> Result<()> {
     else if bootstrap.imported > 0 || bootstrap.discovered > 0 { app.notice = tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = bootstrap.imported, discovered = bootstrap.discovered); }
     else if !bootstrap.missing.is_empty() { app.notice = tr!("Some INI-listed BA2s are missing from f76manager-mods: {missing}", missing = bootstrap.missing.join(", ")); }
     else if app.state.mods.is_empty() { app.notice = tr!("No mods registered. Expected library: {new}", new = app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()); }
+    updates::note(&mut app.state);
+    if let Some(update) = updates::pending(&app.state) { app.notice = tr!("{update} Press d on the Mods page to deploy.", update = update.message()); }
     app.save()?;
     if let Some(old_library) = migrated_library {
         if !app.state.deployed_files.is_empty() { app.deploy()?; }
@@ -100,7 +116,7 @@ impl App {
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
-            themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
+            themes, theme_warnings, downloads: 0, mod_details: None, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
     }
     fn save(&self) -> Result<()> {
         atomic_write(&self.state_file, &serde_json::to_vec_pretty(&self.state)?)
@@ -161,7 +177,7 @@ impl App {
         if setting.takes_path() {
             self.editing_setting = Some(setting);
             self.input_mode = InputMode::SettingPath;
-            let current = match setting { Setting::GameDir => self.state.game_dir.clone(), Setting::Prefix => self.state.prefix.clone(), _ => self.state.seven_zip.clone() };
+            let current = match setting { Setting::GameDir => self.state.game_dir.clone(), Setting::Prefix => self.state.prefix.clone(), Setting::Downloads => self.state.downloads_dir.clone(), _ => self.state.seven_zip.clone() };
             self.input = Some(current.map(|path| path.display().to_string()).unwrap_or_default());
             self.notice = tr!("{setting}: {hint}. Enter saves, Esc cancels", setting = setting.label(), hint = setting.hint());
         } else if setting.needs_confirmation() {
@@ -243,6 +259,7 @@ impl App {
     fn refresh_health_quietly(&mut self) { self.run_health(health::Scan::Cheap); }
     fn run_health(&mut self, scan: health::Scan) {
         self.health = health::check(&self.state, &self.state_file, scan);
+        self.downloads = downloads::pending(&self.state).len();
         self.health_selected = self.health_selected.min(self.health.len().saturating_sub(1));
     }
     fn open_selected_ba2(&mut self) -> Result<()> {
@@ -915,9 +932,12 @@ fn run(app: &mut App) -> Result<()> {
                             Err(error) => app.notice = tr!("Library scan failed: {error}", error = format!("{error:#}")),
                         }
                     },
+                    KeyCode::Enter if app.page == Feature::Mods && !app.state.mods.is_empty() => { let index = app.selected.min(app.state.mods.len() - 1); match details::of(&app.state, index) { Ok(found) => app.mod_details = Some(found), Err(error) => app.notice = format!("{error:#}") } },
+                    KeyCode::Char('I') if app.page == Feature::Mods => { match downloads::import_all(&mut app.state, &app.state_file) { Ok(imports) => app.notice = imports.summary(), Err(error) => app.notice = format!("{error:#}") } app.refresh_health_quietly(); },
+                    KeyCode::Char('K') if app.page == Feature::Mods => { match downloads::skip_all(&mut app.state, &app.state_file) { Ok(message) => app.notice = message, Err(error) => app.notice = format!("{error:#}") } app.refresh_health_quietly(); },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = tr!("Mod sizes refreshed").into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = tr!("Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: PgUp/PgDn/Home/End jump, p preview a texture or mesh or play an animation or sound, Space pause, s stop, a color/alpha, H/L J/K +/- z turn, tilt, zoom and reset a mesh, e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit").into(),
+                    KeyCode::Char('?') => app.notice = tr!("Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: Enter details, I import new downloads, K skip them, f add files, n put in a bundle, w allow replacing game files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • BA2: PgUp/PgDn/Home/End jump, p preview a texture or mesh or play an animation or sound, Space pause, s stop, a color/alpha, H/L J/K +/- z turn, tilt, zoom and reset a mesh, e edit the selected text file, x extract • Dashboard: b switch Live/PTS • A activity log • o settings • B bundles (p build, f add files, D dissolve) • G deploy and launch the game • j/k move • q quit").into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::PageDown if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 20).min(app.ba2_entries.len()-1),
                     KeyCode::PageUp if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(20),
@@ -1069,10 +1089,20 @@ fn draw(f: &mut Frame, app: &App) {
             let mode = if app.state.virtual_mode { "symlink" } else { "copy" };
             let index_chars = index_file_list_line_chars_for_prefix(app.state.prefix.as_deref());
             let pending = if app.state.deployment_pending { tr!(" • APPLY PENDING (d)") } else { "" };
+            let pending = if app.downloads > 0 { format!("{pending}{}", tr!(" • {count} NEW DOWNLOAD(S) (I import, K skip)", count = app.downloads)) } else { pending.to_string() };
             let order = order_help();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars", pending, mode, index_chars))
-                .title_bottom(tr!("Space toggle • {order} • d deploy • G launch • u undeploy • f add files • n bundle • w may replace game files • X/O export/import list • g group • L BA2 list • S sizes • R rescan", order))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
+                .title_bottom(tr!("Space toggle • Enter details • {order} • d deploy • G launch • u undeploy • f add files • n bundle • w may replace game files • X/O export/import list • g group • L BA2 list • S sizes • R rescan", order))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            // the details of the selected mod, below the list, while it stays selected
+            let shown = app.mod_details.as_ref().filter(|found| app.state.mods.get(app.selected.min(app.state.mods.len().saturating_sub(1))).is_some_and(|entry| entry.name == found.name));
+            let (list_area, details_area) = match shown {
+                Some(found) => { let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(5), Constraint::Length(found.lines().len() as u16 + 2)].as_ref()).split(chunks[1]); (parts[0], Some(parts[1])) }
+                None => (chunks[1], None),
+            };
+            let mut state = ListState::default(); if !app.state.mods.is_empty() { state.select(Some(app.selected.min(app.state.mods.len()-1))); } f.render_stateful_widget(list, list_area, &mut state);
+            if let (Some(found), Some(area)) = (shown, details_area) {
+                f.render_widget(Paragraph::new(found.lines().join("\n")).style(plain(theme)).block(themed_block(theme).title(tr!("MOD DETAILS - Enter refreshes"))).wrap(Wrap { trim: true }), area);
+            }
         }
         Feature::Profiles => {
             let items = app.state.profiles.iter().map(|p| ListItem::new(profiles::describe(p))).collect::<Vec<_>>();
@@ -1172,15 +1202,18 @@ fn draw(f: &mut Frame, app: &App) {
             f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("SELECTED BUNDLE"))).wrap(Wrap { trim: false }), parts[1]);
         }
         Feature::Settings => {
-            let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(4), Constraint::Length(8)].as_ref()).split(chunks[1]);
+            let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(4), Constraint::Length(15)].as_ref()).split(chunks[1]);
             let items: Vec<ListItem> = app.settings.iter().map(|(setting, value)| {
                 let action = if setting.takes_path() { tr!("Enter to change") } else if setting.needs_confirmation() { tr!("Enter, then y") } else { "Enter" };
                 ListItem::new(Line::from(vec![Span::styled(format!("{:<31}", setting.label()), Style::default().fg(theme.accent)), Span::styled(value.clone(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)), Span::styled(format!("   {action}"), Style::default().fg(theme.muted))]))
             }).collect();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Settings • j/k select • Enter change • {hint}", hint = Setting::ALL[app.selected.min(Setting::ALL.len() - 1)].hint()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
             let mut list_state = ListState::default(); list_state.select(Some(app.selected.min(Setting::ALL.len() - 1))); f.render_stateful_widget(list, parts[0], &mut list_state);
-            let lines: Vec<Line> = settings::locations(&app.state_file).into_iter().map(|(label, path)| Line::from(vec![Span::styled(format!("{label:<14}"), Style::default().fg(theme.accent)), Span::raw(path.display().to_string())])).collect();
-            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("WHERE THE MANAGER KEEPS ITS FILES"))), parts[1]);
+            let mut lines: Vec<Line> = vec![Line::from(Span::styled(tr!("F76 Manager {version} for Linux", version = env!("CARGO_PKG_VERSION")), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))), Line::from("")];
+            lines.extend(settings::locations(&app.state_file).into_iter().map(|(label, path)| Line::from(vec![Span::styled(format!("{label:<14}"), Style::default().fg(theme.accent)), Span::raw(path.display().to_string())])));
+            let widths: Vec<usize> = lines.iter().map(|line| line.width()).collect();
+            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("ABOUT • WHERE THE MANAGER KEEPS ITS FILES"))), parts[1]);
+            paint_logo(f, app, theme, parts[1].inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), 0, &widths);
         }
         Feature::Activity => {
             let items = if app.activity.is_empty() { vec![ListItem::new(tr!("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here."))] }
@@ -1778,6 +1811,22 @@ mod tui_feature_tests {
         }
     }
     fn mod_names(app: &App) -> Vec<String> { app.state.mods.iter().map(|m| m.name.clone()).collect() }
+
+    #[test]
+    fn mod_details_show_below_the_list_while_their_mod_is_selected() {
+        let dir = Scratch::new("tui-details");
+        let mut app = app_in(&dir, false);
+        app.page = Feature::Mods;
+        fs::create_dir_all(dir.path().join("lib/Rocks/Meshes")).unwrap();
+        fs::write(dir.path().join("lib/Rocks/Meshes/rock.nif"), "mesh").unwrap();
+        app.state.mods.push(ModEntry { name: "Rocks".into(), source: dir.path().join("lib/Rocks"), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        add_mods(&mut app, &dir, &[("Other", false)]);
+        app.mod_details = Some(details::of(&app.state, 0).unwrap());
+        let screen = rendered(&app);
+        assert!(screen.contains("MOD DETAILS") && screen.contains("Folders: Meshes (1)"), "shown for the selected mod");
+        app.selected = 1;
+        assert!(!rendered(&app).contains("MOD DETAILS"), "hidden once another mod is selected");
+    }
 
     #[test]
     fn every_profile_action_has_its_own_key_and_the_old_keys_still_work() {

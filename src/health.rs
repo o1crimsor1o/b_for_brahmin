@@ -2,7 +2,7 @@
 //! the same things; the interfaces only choose colors and layout. A finding can name the page where the problem is fixed.
 
 use crate::tr;
-use crate::{archive, archive_list_key, ba2, custom_ini_path, deploy, features::Feature, ini_docs::{IniDocs, IniTarget}, ordered_ba2_aliases, validate_relative, ArchiveList, State};
+use crate::{archive, archive_list_key, ba2, custom_ini_path, deploy, features::Feature, ini_docs::{IniDocs, IniTarget}, ordered_ba2_aliases, validate_relative, ArchiveList, DeployedFile, State};
 use std::{collections::HashSet, fs, io, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,9 +39,19 @@ pub fn counts(findings: &[Finding]) -> (usize, usize) {
 }
 pub fn summary(findings: &[Finding]) -> String { let (errors, warnings) = counts(findings); tr!("{errors} error(s), {warnings} warning(s)", errors, warnings) }
 
+/// The findings as text, one per line, and an exit status for scripts: 1 when any is an error, else 0.
+pub fn report(findings: &[Finding]) -> (String, i32) {
+    let text: String = findings.iter().map(|finding| format!("[{}] {}: {}\n", finding.level.label(), finding.title, finding.detail)).collect();
+    let errors = findings.iter().filter(|finding| finding.level == Level::Error).count();
+    (text + &summary(findings) + "\n", i32::from(errors > 0))
+}
+
 pub fn check(state: &State, state_file: &Path, scan: Scan) -> Vec<Finding> {
     let mut findings = Vec::new();
     environment(state, &mut findings);
+    let waiting = crate::downloads::pending(state);
+    if !waiting.is_empty() { findings.push(Finding::new(Level::Info, tr!("Downloads"), crate::downloads::summary(&waiting)).go(Feature::Mods)); }
+    if let Some(update) = crate::updates::pending(state) { findings.push(Finding::new(Level::Warn, tr!("Game update"), update.message()).go(Feature::Mods)); }
     mod_library(state, scan, &mut findings);
     deployment(state, &mut findings);
     deployment_sync(state, &mut findings);
@@ -142,6 +152,12 @@ fn deployment(state: &State, out: &mut Vec<Finding>) {
             Ok(_) if deploy::verify_deployed(&data_dir, deployed).is_err() => modified += 1,
             Ok(_) => {}
         }
+    }
+    // a linked file whose library copy changed since it was deployed: something (a game update, "verify files", another tool) wrote
+    // through the link into the library
+    let written: Vec<&DeployedFile> = state.deployed_files.iter().filter(|deployed| deployed.symlink_target.as_deref().is_some_and(|source| deploy::source_changed(source, deployed))).collect();
+    if let Some(first) = written.first() {
+        out.push(Finding::new(Level::Warn, tr!("Library files"), tr!("{count} library file(s) changed while linked into the game, such as {path}. If you did not edit them, a game update or another program wrote through the link; reinstall that mod", count = written.len(), path = first.path.display())).go(Feature::Mods));
     }
     if missing == 0 && modified == 0 { out.push(Finding::new(Level::Ok, tr!("Deployment"), tr!("{deployed_files} tracked file(s) present and unchanged", deployed_files = state.deployed_files.len())).go(Feature::Mods)); }
     else { out.push(Finding::new(Level::Error, tr!("Deployment"), tr!("{missing} missing and {modified} changed/unsafe file(s); undeploy will protect changed files", missing, modified)).go(Feature::Mods)); }
@@ -388,6 +404,29 @@ mod tests {
             std::os::unix::fs::symlink("/etc/hostname", f.dir.path().join("lib/Linked/evil")).unwrap();
             assert!(one(&f.full(), "Mod links or scan errors").detail.contains("Linked"));
         }
+    }
+
+    #[test]
+    fn a_library_file_written_through_its_game_link_is_reported() {
+        let mut f = env();
+        f.state.virtual_mode = true;
+        f.loose("Rocks", &[("Meshes/rock.nif", "mesh")]);
+        f.deploy();
+        assert!(titled(&f.full(), "Library files").is_empty());
+        // something opens the game's file for writing: the write lands in the library copy
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(f.dir.path().join("game/Data/Meshes/rock.nif"), "patched by an update").unwrap();
+        let findings = f.full(); let found = one(&findings, "Library files");
+        assert!(found.level == Level::Warn && found.detail.contains("Meshes/rock.nif"), "{found:?}");
+    }
+
+    #[test]
+    fn the_report_for_scripts_lists_every_finding_and_fails_only_on_errors() {
+        let ok = vec![Finding::new(Level::Ok, "Game Data", "/games/Data"), Finding::new(Level::Warn, "Downloads", "2 new")];
+        let (text, status) = report(&ok);
+        assert!(text.contains("[OK] Game Data: /games/Data\n") && text.contains("[WARN] Downloads: 2 new") && text.ends_with("0 error(s), 1 warning(s)\n"), "{text}");
+        assert_eq!(status, 0, "warnings do not fail");
+        assert_eq!(report(&[Finding::new(Level::Error, "Game install", "Not found")]).1, 1);
     }
 
     #[test]

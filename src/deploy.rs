@@ -371,7 +371,7 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
                 }
                 None => {
                     let (sha256, source_path, source_size, source_mtime_ns) = deployment_source_info(&item.source, &state.deployed_files)?;
-                    let symlink_target = install_source(&item.source, &target, state.virtual_mode)?;
+                    let symlink_target = install_source(&item.source, &target, links(state, original_build.as_ref()))?;
                     next.push(DeployedFile { path: item.relative.clone(), sha256, symlink_target, source_path: Some(source_path), source_size: Some(source_size), source_mtime_ns, original, original_build });
                 }
             }
@@ -408,6 +408,7 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
     if let Err(error) = sync_game_ini(state, state_file, &snippets, &mut notes) { state.deployment_pending = true; state.save_to(state_file)?; return Err(error); }
     if let Err(error) = sync_managed_archive_list(state, state_file) { state.deployment_pending = true; state.save_to(state_file)?; return Err(error); }
     state.deployment_pending = false;
+    crate::updates::acknowledge(state);
     state.save_to(state_file)?;
     Ok(DeployReport { files: state.deployed_files.len(), data, conflicts, ini_settings: state.ini_merges.len(), notes })
 }
@@ -475,7 +476,12 @@ impl Preview {
 }
 
 /// True when the library file no longer matches what was recorded at the last deploy (size or modification time), or was never recorded.
-fn source_changed(source: &Path, owned: &DeployedFile) -> bool {
+/// Whether a file is deployed as a symlink: in virtual mode, except a game file a mod replaces (one with a build-tagged backup). Steam
+/// updates and "verify files" rewrite game files, and writing through a link would change the mod's file in the library instead.
+fn links(state: &State, original_build: Option<&String>) -> bool { state.virtual_mode && original_build.is_none() }
+
+/// Whether a deployed file's library source differs (size or modification time) from when it was deployed.
+pub(crate) fn source_changed(source: &Path, owned: &DeployedFile) -> bool {
     let Ok(metadata) = fs::metadata(source) else { return true };
     let modified = metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|duration| duration.as_nanos());
     owned.source_size != Some(metadata.len()) || owned.source_mtime_ns != modified
@@ -495,7 +501,7 @@ pub fn preview(state: &State) -> Result<Preview> {
                 let merged = merge::format_of(&item.relative).filter(|_| item.layers.len() > 1 || owned.original.is_some());
                 let changed = match merged {
                     Some(format) => owned.symlink_target.is_some() || owned.path != item.relative || merged_content(format, owned.original.as_deref(), &item.layers).map_or(true, |contents| sha256_hex(&contents) != owned.sha256),
-                    None => owned.symlink_target.is_some() != state.virtual_mode || owned.path != item.relative || source_changed(&item.source, owned),
+                    None => owned.symlink_target.is_some() != links(state, owned.original_build.as_ref()) || owned.path != item.relative || source_changed(&item.source, owned),
                 };
                 if changed { result.update.push(item.relative.clone()); }
             }
@@ -999,6 +1005,25 @@ mod tests {
         f.deploy().unwrap();
         undeploy(&mut f.state, &f.state_file).unwrap();
         assert_eq!(fs::read_to_string(game_file(&f)).unwrap(), "vanilla", "so does undeploying");
+    }
+
+    #[test]
+    fn a_replaced_game_file_is_copied_even_in_virtual_mode_so_an_update_cannot_write_into_the_library() {
+        let mut f = steam_fixture("100");
+        f.dir.write("steamapps/common/Fallout76/Data/Meshes/vanilla.nif", b"vanilla");
+        f.add_loose("Better", &[("Meshes/vanilla.nif", "better"), ("Meshes/new.nif", "new")]);
+        crate::library::set_replace_game_files(&mut f.state, &f.state_file, 0, true).unwrap();
+        assert!(f.state.virtual_mode);
+        f.deploy().unwrap();
+        assert!(!fs::symlink_metadata(game_file(&f)).unwrap().file_type().is_symlink(), "the game's own file is replaced by a copy");
+        assert!(fs::symlink_metadata(game_file(&f).with_file_name("new.nif")).unwrap().file_type().is_symlink(), "a file the game does not have is still linked");
+        assert!(preview(&f.state).unwrap().is_empty(), "and that counts as up to date");
+        // the game update writes its file in place: the library copy stays the mod's
+        set_build(&f.dir, "101");
+        fs::write(game_file(&f), "vanilla v101").unwrap();
+        assert_eq!(fs::read_to_string(f.dir.path().join("lib/Better/Meshes/vanilla.nif")).unwrap(), "better");
+        f.deploy().unwrap();
+        assert_eq!(fs::read_to_string(game_file(&f)).unwrap(), "better");
     }
 
     #[test]

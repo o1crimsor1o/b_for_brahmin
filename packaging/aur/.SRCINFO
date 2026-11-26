@@ -1,0 +1,18 @@
+pkgbase = f76manager
+	pkgdesc = Fallout 76 mod manager for Steam Proton: terminal and desktop interfaces
+	pkgver = 0.33.0
+	pkgrel = 1
+	url = https://github.com/o1crimsor1o/F76manager
+	arch = x86_64
+	license = MIT
+	makedepends = cargo
+	depends = gcc-libs
+	depends = glibc
+	optdepends = 7zip: import .7z and .rar mod archives
+	optdepends = mpv: play sounds from archives (or ffmpeg)
+	optdepends = ffmpeg: play sounds from archives (or mpv)
+	optdepends = noto-fonts-cjk: Japanese, Korean and Chinese text in the desktop interface
+	source = f76manager-0.33.0.tar.gz::https://github.com/o1crimsor1o/F76manager/archive/refs/tags/v0.33.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = f76manager

@@ -16,6 +16,7 @@ cargo test --lib conflicts::        # tests in one library module
 cargo test --bin f76manager-tui <name>   # TUI-only tests (also --bin f76manager-gui)
 cargo run --release --bin f76manager-tui -- --game-dir <dir> --prefix <pfx>
 cargo run --release --bin f76manager-gui
+cargo run --release --bin f76manager-tui -- --check   # health check for scripts, exit 1 on errors
 make install PREFIX="$HOME/.local"   # both; also installs man pages, the .desktop entry and the icon (share/icons)
 make tui / make gui      # build and install only one (build-tui/build-gui, uninstall-tui/uninstall-gui also exist)
 ```
@@ -33,6 +34,7 @@ The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_D
 - `branches.rs`: Live/PTS switch. The inactive branch's game dir, prefix, deployed files and archive aliases are parked in `State::parked_branches`; mods, order, groups and profiles are shared.
 - `activity.rs`: `activity.jsonl` log. Library operations that change files wrap themselves with `activity::logged` (the `*_unlogged` fns are the bodies); frontends log tweak/Pip-Boy/INI/profile saves.
 - `bundles.rs`: bundles of loose mods packed into one generated BA2 (`<name> - Bundle.ba2` + textures). Members stay in the library and are disabled after a build; `State::bundles` records members, built archives and a stale flag. `library::remove_mod`/`add_files` keep bundles in step.
+- `updates.rs`, `downloads.rs`, `details.rs`: game update detection (build id per install, `State::seen_builds`, acknowledged by deploy), the watched downloads folder (`State::downloads_dir`/`handled_downloads`), and a mod's contents and overrides for the Mods page.
 - `settings.rs`, `modlist.rs`, `stats.rs`: the Settings page rows and actions (paths cannot change while files are deployed), mod list export/import, Dashboard quick stats (no disk access).
 - `merge.rs`: merging of config files (INI keys, JSON objects, TXT lines) and of game INI snippets into the prefix (`State::ini_merges` keeps previous values). Deploy uses it; a merged `DeployedFile` is a real file whose `original` backup is restored when it goes. Deployed paths starting with `@game/` live in the install folder (`deploy::target_of`).
 - `ini_docs.rs`: the Custom.ini/Prefs.ini pair held in memory. Custom.ini overrides Prefs.ini in game, so most tweaks and Pip-Boy colors write to both.
@@ -62,5 +64,5 @@ The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_D
 
 - Code style is dense: long lines and many one-line `fn`/`match` bodies. Follow the style of the file you're editing.
 - Tests are inline `#[cfg(test)]` modules. Filesystem tests use `test_util::TempDir` (in `lib.rs`; it cleans up on drop) or the similar sandbox helpers in the binaries, never real game paths.
-- On a release, bump the version in `Cargo.toml` and in both man pages (`man/*.1`) together with a new `CHANGELOG.md` entry (newest first), and put an annotated `vX.Y.Z` tag on that commit so it can become a release.
+- On a release, bump the version in `Cargo.toml` and in both man pages (`man/*.1`) together with a new `CHANGELOG.md` entry (newest first), and put an annotated `vX.Y.Z` tag on that commit. Pushing the tag runs `.github/workflows/release.yml` (tests, builds, publishes the tarball with the changelog entry as notes); also bump `pkgver` in `packaging/aur/PKGBUILD`.
 - User-facing behavior changes usually need matching updates to `README.md` and the man pages.
