@@ -16,7 +16,8 @@ cargo test --lib conflicts::        # tests in one library module
 cargo test --bin f76manager-tui <name>   # TUI-only tests (also --bin f76manager-gui)
 cargo run --release --bin f76manager-tui -- --game-dir <dir> --prefix <pfx>
 cargo run --release --bin f76manager-gui
-make install PREFIX="$HOME/.local"   # also installs man pages, the .desktop entry and the icon (share/icons)
+make install PREFIX="$HOME/.local"   # both; also installs man pages, the .desktop entry and the icon (share/icons)
+make tui / make gui      # build and install only one (build-tui/build-gui, uninstall-tui/uninstall-gui also exist)
 ```
 
 The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_DIR`, `F76_GAME_DIR`, `WINEPREFIX`, `PROTON_PREFIX`, `FALLOUT76_PREFIX`).
