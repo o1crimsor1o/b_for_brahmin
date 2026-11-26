@@ -3,6 +3,21 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.23.0 (2026-11-26)
+
+### Added
+
+- Languages. A Language setting (Settings page, both interfaces) picks
+  German, Spanish, French, Italian, Japanese, Korean, Polish, Portuguese
+  (Brazil), Russian, Simplified or Traditional Chinese, or follows the
+  system (`LC_ALL`, `LC_MESSAGES`, `LANG`). The translations are the
+  original F76Manager's, for the text both apps share: page titles, the
+  tweak names, descriptions, warnings and option values, the tweak
+  categories and presets, and the Pip-Boy screens and color presets. The
+  rest of the interface stays in English, and so do the two tweak texts
+  where the original gives Windows-only advice. The GUI loads a system CJK
+  font through `fc-match` for Japanese, Korean and Chinese.
+
 ## 0.22.0 (2026-11-26)
 
 ### Added

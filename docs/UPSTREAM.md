@@ -35,6 +35,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Settings page | Settings page (`o` in the TUI): game folder, prefix, 7-Zip program, deployment mode, file locations, emptying the Trash, pruning deployment backups, clearing the log, reset |
 | Bundles | Bundles page (`B` in the TUI, `n` on Mods adds a mod): members merged in load order into one shared BA2 plus a textures BA2, rebuildable, extra files, dissolve back to loose |
 | Config file merging | INI, JSON and TXT files are merged onto the game's own copy and onto each other in load order; `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets set keys in the prefix and are undone; files beside `Data` and in `Root/` go to the install folder |
+| Languages | Language setting with the original's 11 translations for the text both apps share (page titles, tweaks, options, presets, Pip-Boy screens), from `locales/` (`tools/import-locales.py`); the rest of the interface is English |
 | Vanilla file backup | Opt-in per mod (`w` in the TUI, a checkbox in the GUI): the game's file is backed up with the Steam build id and put back, except after a game update |
 
 ## Differences on purpose
@@ -53,8 +54,8 @@ Ordered by how much they would help.
 | # | Feature | What the original does | Effort |
 | --- | --- | --- | --- |
 | 1 | Mesh and animation previews | Shows meshes (NIF) and animations (HKX) from a BA2. Textures and sounds are done | L |
-| 2 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 2 | Full translation | The original translates its whole interface. Here only the text the two apps share is translated; the port's own messages, hints and help would need new translations | L |
 
 ## Suggested order
 
-1. Translations (item 2), then mesh previews.
+1. Mesh and animation previews (item 1), then the rest of the translation.

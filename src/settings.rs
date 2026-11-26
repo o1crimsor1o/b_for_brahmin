@@ -5,7 +5,7 @@
 //! Paths cannot change while files are deployed: the manager would lose track of files it put in the old game folder, and the BA2
 //! aliases it wrote into the old prefix's INI lists. Undeploy first, or use the Live/PTS switch, which keeps both records.
 
-use crate::{activity, archive, library, normalize_game_dir, shared_config, theme, State};
+use crate::{activity, archive, i18n::{self, Language}, library, normalize_game_dir, shared_config, theme, State};
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}};
 
@@ -13,13 +13,13 @@ use std::{fs, path::{Path, PathBuf}};
 pub const DEPLOY_BACKUPS_KEPT: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting { GameDir, Prefix, Redetect, DeployMode, SevenZip, EmptyTrash, PruneBackups, ClearActivity, Reset }
+pub enum Setting { GameDir, Prefix, Redetect, DeployMode, Language, SevenZip, EmptyTrash, PruneBackups, ClearActivity, Reset }
 
 impl Setting {
-    pub const ALL: [Setting; 9] = [Setting::GameDir, Setting::Prefix, Setting::Redetect, Setting::DeployMode, Setting::SevenZip, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
+    pub const ALL: [Setting; 10] = [Setting::GameDir, Setting::Prefix, Setting::Redetect, Setting::DeployMode, Setting::Language, Setting::SevenZip, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
     pub fn label(self) -> &'static str {
         match self {
-            Self::GameDir => "Game folder", Self::Prefix => "Proton/Wine prefix", Self::Redetect => "Detect paths again", Self::DeployMode => "Deployment mode",
+            Self::GameDir => "Game folder", Self::Prefix => "Proton/Wine prefix", Self::Redetect => "Detect paths again", Self::DeployMode => "Deployment mode", Self::Language => "Language",
             Self::SevenZip => "7-Zip program", Self::EmptyTrash => "Empty the Trash", Self::PruneBackups => "Remove old deployment backups",
             Self::ClearActivity => "Clear the activity log", Self::Reset => "Reset settings",
         }
@@ -30,6 +30,7 @@ impl Setting {
             Self::Prefix => "Where the INI files live (Documents/My Games/Fallout 76). Cannot change while files are deployed",
             Self::Redetect => "Find the game folder and prefix again through Steam and the other launchers",
             Self::DeployMode => "Symlinks into Data, or copies. Applies on the next deploy",
+            Self::Language => "Names of pages, tweaks and options, from the original app's translations. Automatic follows LANG; the rest of the text is English",
             Self::SevenZip => "Used to import .7z and .rar archives. Blank finds 7zz, 7z or 7za on PATH",
             Self::EmptyTrash => "Permanently delete the mods you moved to the Trash",
             Self::PruneBackups => "Keep the 10 newest backups made by deploys, undeploys and restores; INI backups are not touched",
@@ -73,6 +74,7 @@ pub fn values(state: &State, state_file: &Path) -> Vec<(Setting, String)> {
         Setting::Prefix => shown(&state.prefix, "not set"),
         Setting::Redetect => String::new(),
         Setting::DeployMode => if state.virtual_mode { "symlinks".into() } else { "copies".into() },
+        Setting::Language => language_value(state.language.as_deref(), &|name| std::env::var_os(name)),
         Setting::SevenZip => match (&state.seven_zip, archive::archive_tool(state.seven_zip.as_deref())) {
             (Some(chosen), _) => chosen.display().to_string(),
             (None, Some(found)) => format!("automatic ({})", found.display()),
@@ -129,6 +131,23 @@ fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, pat
     }
 }
 
+/// The Language row's value: the chosen language, or "automatic" with the one the system gives.
+fn language_value(choice: Option<&str>, var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> String {
+    match choice.and_then(Language::from_code) { Some(language) => language.native_name().into(), None => format!("automatic ({})", Language::from_env(var).native_name()) }
+}
+/// Choose the interface language; `None` follows the system. The new language takes effect at once.
+pub fn set_language(state: &mut State, state_file: &Path, language: Option<Language>) -> Result<String> {
+    let result = set_language_unlogged(state, state_file, language);
+    activity::logged(state_file, "Settings", result, |message| message.clone())
+}
+fn set_language_unlogged(state: &mut State, state_file: &Path, language: Option<Language>) -> Result<String> {
+    let before = state.clone_for_settings();
+    state.language = language.map(|language| language.code().to_string());
+    let message = format!("Language: {}", language_value(state.language.as_deref(), &|name| std::env::var_os(name)));
+    let saved = save(state, state_file, before, message);
+    i18n::apply(state);
+    saved
+}
 /// Run a setting that is an action. The interfaces ask first for the ones that [`need confirmation`](Setting::needs_confirmation).
 pub fn run(state: &mut State, state_file: &Path, setting: Setting) -> Result<String> { run_with(state, state_file, setting, &|| (shared_config::discover_game(), shared_config::discover_prefix())) }
 
@@ -147,7 +166,7 @@ fn run_unlogged(state: &mut State, state_file: &Path, setting: Setting, discover
             if prefix.is_some() { state.prefix = prefix; }
             let found = format!("game folder {}, prefix {}", state.game_dir.as_deref().map_or("not found".into(), |path| path.display().to_string()), state.prefix.as_deref().map_or("not found".into(), |path| path.display().to_string()));
             if setting == Setting::Redetect { return save(state, state_file, before, format!("Detected {found}")); }
-            state.virtual_mode = true; state.virtual_mode_configured = true; state.seven_zip = None; state.theme_id = String::new(); state.theme = crate::ThemeId::default();
+            state.virtual_mode = true; state.virtual_mode_configured = true; state.seven_zip = None; state.language = None; i18n::apply(state); state.theme_id = String::new(); state.theme = crate::ThemeId::default();
             save(state, state_file, before, format!("Settings reset: {found}, symlink deployment, the default theme and 7-Zip from PATH"))
         }
         Setting::DeployMode => {
@@ -155,6 +174,12 @@ fn run_unlogged(state: &mut State, state_file: &Path, setting: Setting, discover
             if !state.deployed_files.is_empty() { state.deployment_pending = true; }
             let mode = if state.virtual_mode { "symlinks" } else { "copies" };
             save(state, state_file, before, format!("Deployment mode: {mode}; applies on the next deploy"))
+        }
+        Setting::Language => {
+            // automatic, then each language in turn, then automatic again
+            let current = state.language.as_deref().and_then(Language::from_code);
+            let next = match current { None => Some(Language::ALL[0]), Some(language) => Language::ALL.iter().position(|item| *item == language).and_then(|at| Language::ALL.get(at + 1).copied()) };
+            set_language_unlogged(state, state_file, next)
         }
         Setting::EmptyTrash => {
             let items = trash_items(state_file);
@@ -190,6 +215,24 @@ mod tests {
 
     fn setup(label: &str) -> (TempDir, State, PathBuf) { let dir = TempDir::new(label); let state_file = dir.path().join("state/state.json"); (dir, State::default(), state_file) }
     fn game(dir: &TempDir, at: &str) -> PathBuf { fs::create_dir_all(dir.path().join(at).join("Data")).unwrap(); dir.path().join(at) }
+
+    #[test]
+    fn the_language_cycles_through_automatic_and_every_language_and_takes_effect() {
+        let dir = TempDir::new("settings-language");
+        let state_file = dir.path().join("state.json");
+        let mut state = State::default();
+        assert!(run(&mut state, &state_file, Setting::Language).unwrap().starts_with("Language: English"));
+        assert_eq!(state.language.as_deref(), Some("en-US"));
+        run(&mut state, &state_file, Setting::Language).unwrap();
+        assert_eq!(state.language.as_deref(), Some("de-DE"));
+        assert_eq!(i18n::current(), Language::German, "the choice applies at once");
+        assert_eq!(serde_json::from_slice::<State>(&fs::read(&state_file).unwrap()).unwrap().language.as_deref(), Some("de-DE"), "and is saved");
+        set_language(&mut state, &state_file, Some(Language::ChineseTraditional)).unwrap();
+        assert!(run(&mut state, &state_file, Setting::Language).unwrap().starts_with("Language: automatic"), "after the last language comes automatic");
+        assert_eq!(state.language, None);
+        assert!(values(&state, &state_file).iter().any(|(setting, value)| *setting == Setting::Language && value.starts_with("automatic (")));
+        i18n::set(Language::English);
+    }
 
     #[test]
     fn paths_are_checked_and_cannot_change_while_files_are_deployed() {

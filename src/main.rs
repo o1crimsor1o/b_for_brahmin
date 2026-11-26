@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, modlist, preview, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, i18n, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -59,6 +59,7 @@ fn main() -> Result<()> {
     if let Some(prefix) = args.prefix { state.prefix = Some(prefix); }
     else if state.prefix.as_ref().is_none_or(|path| !(path.join("drive_c").is_dir() || path.join("Documents").is_dir() || path.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
     let bootstrap = bootstrap_ini_mods(&mut state, dirs.data_dir())?;
+    i18n::apply(&state);
     let mut app = App::new(state, state_file);
     app.refresh_health();
     if bootstrap.removed > 0 { app.notice = format!("Removed {} missing mod(s) from the library index; press d to clean up deployment", bootstrap.removed); }
@@ -479,7 +480,7 @@ impl App {
         let color = Rgb::parse_hex(text)?;
         let target = self.pipboy_target;
         self.pipboy_session()?.set_color(target, color);
-        self.notice = format!("{} set to {}. Press s to save.", target.label(), color.to_hex());
+        self.notice = format!("{} set to {}. Press s to save.", target.name(), color.to_hex());
         Ok(())
     }
     fn pipboy_next_preset(&mut self) -> Result<()> {
@@ -489,7 +490,7 @@ impl App {
         let position = pipboy::PRESETS.iter().position(|(_, color)| *color == current).map_or(0, |index| index + 1) % pipboy::PRESETS.len();
         let (name, color) = pipboy::PRESETS[position];
         session.set_color(target, color);
-        self.notice = format!("{} preset: {name}", target.label());
+        self.notice = format!("{} preset: {}", target.name(), pipboy::preset_name(name));
         Ok(())
     }
     fn pipboy_save(&mut self) -> Result<()> {
@@ -990,7 +991,7 @@ fn draw(f: &mut Frame, app: &App) {
     f.render_widget(Block::default().style(Style::default().bg(theme.background)), f.area());
     let nav_spans = Feature::for_frontend(Frontend::Tui).into_iter().flat_map(|feature| {
         let style = if feature == app.page { Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD) };
-        [Span::styled(format!("[{}]{}", key_for_feature(feature), nav_label(feature)), style), Span::styled(" ", Style::default().bg(theme.panel))]
+        [Span::styled(format!("[{}]{}", key_for_feature(feature), nav_text(feature)), style), Span::styled(" ", Style::default().bg(theme.panel))]
     }).collect::<Vec<_>>();
     let nav = Paragraph::new(Line::from(nav_spans)).style(Style::default().fg(theme.accent).bg(theme.panel))
         .block(themed_block(theme).title("F76 Manager • Linux")); f.render_widget(nav, chunks[0]);
@@ -1144,6 +1145,10 @@ fn draw(f: &mut Frame, app: &App) {
 fn health_color(theme: UiTheme, level: health::Level) -> Color {
     match level { health::Level::Ok => theme.ok, health::Level::Info => theme.accent, health::Level::Warn => theme.warn, health::Level::Error => theme.error }
 }
+/// The navigation text: the short English label, or the page's translated title cut to fit when a language is chosen.
+fn nav_text(feature: Feature) -> String {
+    if i18n::current() == i18n::Language::English || feature.name() == feature.title() { nav_label(feature).into() } else { feature.name().chars().take(8).collect() }
+}
 fn nav_label(feature: Feature) -> &'static str {
     match feature {
         Feature::Dashboard => "Dash", Feature::Mods => "Mods", Feature::Groups => "Groups", Feature::Profiles => "Profiles", Feature::Tweaks => "Tweaks", Feature::Pipboy => "Pip-Boy",
@@ -1202,8 +1207,8 @@ fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let Some(session) = app.tweaks.as_ref() else { needs_prefix(f, theme, area, "Tweaks", "Tweaks edit its Fallout76Custom.ini and Fallout76Prefs.ini."); return; };
     let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(5), Constraint::Min(5)].as_ref()).split(area);
     let mut categories = vec![Span::styled(" Category: ", Style::default().fg(theme.muted).bg(theme.panel))];
-    for each in Category::ALL { categories.push(Span::styled(format!(" {} ", each.label()), if each == app.tweak_category { selected_style(theme) } else { plain(theme) })); }
-    let presets = tweaks::PRESETS.iter().enumerate().map(|(index, preset)| format!("F{} {}{}", index + 1, preset.name, if session.active_preset() == Some(preset.id) { " (staged)" } else { "" })).collect::<Vec<_>>().join("   ");
+    for each in Category::ALL { categories.push(Span::styled(format!(" {} ", each.name()), if each == app.tweak_category { selected_style(theme) } else { plain(theme) })); }
+    let presets = tweaks::PRESETS.iter().enumerate().map(|(index, preset)| format!("F{} {}{}", index + 1, preset.display_name(), if session.active_preset() == Some(preset.id) { " (staged)" } else { "" })).collect::<Vec<_>>().join("   ");
     let unsaved = if session.is_dirty() { format!("{} unsaved change(s)", session.pending_count()) } else { "no unsaved changes".to_string() };
     let header = Paragraph::new(vec![Line::from(categories), Line::from(Span::styled(format!(" Presets: {presets}   p next"), plain(theme))), Line::from(Span::styled(format!(" {unsaved}   s save with backup   d discard/reload   c next category"), Style::default().fg(if session.is_dirty() { theme.warn } else { theme.muted }).bg(theme.panel)))])
         .style(plain(theme)).block(themed_block(theme).title("Tweaks - performance, graphics and network options"));
@@ -1212,16 +1217,16 @@ fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let tweaks_here = app.tweak_items();
     let items = tweaks_here.iter().map(|tweak| {
         let value = session.value(tweak.id);
-        ListItem::new(format!("{} {:<30} {}", if session.is_pending(tweak.id) { "*" } else { " " }, tweak.label, tweak.display(&value)))
+        ListItem::new(format!("{} {:<30} {}", if session.is_pending(tweak.id) { "*" } else { " " }, tweak.name(), tweak.display(&value)))
     }).collect::<Vec<_>>();
     let list = List::new(items).style(plain(theme)).block(themed_block(theme).title("j/k select - h/l or Space change - H/L big step")).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
     let mut state = ListState::default(); if !tweaks_here.is_empty() { state.select(Some(app.selected.min(tweaks_here.len() - 1))); }
     f.render_stateful_widget(list, columns[0], &mut state);
     let mut lines = Vec::new();
     if let Some(tweak) = tweaks_here.get(app.selected.min(tweaks_here.len().saturating_sub(1))) {
-        lines.push(Line::from(Span::styled(tweak.label, Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
-        lines.push(Line::from(tweak.description));
-        if let Some(warning) = tweak.warning { lines.push(Line::from(Span::styled(format!("Warning: {warning}"), Style::default().fg(theme.warn).bg(theme.panel)))); }
+        lines.push(Line::from(Span::styled(tweak.name(), Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
+        lines.push(Line::from(tweak.about()));
+        if let Some(warning) = tweak.caution() { lines.push(Line::from(Span::styled(format!("Warning: {warning}"), Style::default().fg(theme.warn).bg(theme.panel)))); }
         lines.push(Line::from(""));
         lines.push(Line::from(match session.current(tweak.id) { Some(value) => format!("In the INI now: {}", tweak.display(value)), None => "Not set in the INI, so the game default applies".to_string() }));
         if session.is_pending(tweak.id) { lines.push(Line::from(Span::styled(format!("Staged: {}", tweak.display(&session.value(tweak.id))), Style::default().fg(theme.warn).bg(theme.panel)))); }
@@ -1236,7 +1241,7 @@ fn draw_pipboy(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let target = app.pipboy_target;
     let color = session.color(target);
     let mut tabs = vec![Span::styled(" Screen: ", Style::default().fg(theme.muted).bg(theme.panel))];
-    for each in Target::ALL { tabs.push(Span::styled(format!(" {}{} ", each.label(), if session.is_pending(each) { " *" } else { "" }), if each == target { selected_style(theme) } else { plain(theme) })); }
+    for each in Target::ALL { tabs.push(Span::styled(format!(" {}{} ", each.name(), if session.is_pending(each) { " *" } else { "" }), if each == target { selected_style(theme) } else { plain(theme) })); }
     let mut lines = vec![Line::from(tabs), Line::from("")];
     for channel in Channel::ALL {
         let value = color.channel(channel);
@@ -1253,14 +1258,14 @@ fn draw_pipboy(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     lines.push(Line::from(""));
     lines.push(Line::from(format!("  Hex {}   RGB({}, {}, {})", color.to_hex(), color.r, color.g, color.b)));
     lines.push(Line::from(format!("  Sync all screens: {}   (y)", if session.sync_all { "on" } else { "off" })));
-    lines.push(Line::from(format!("  Presets (p): {}", pipboy::PRESETS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "))));
+    lines.push(Line::from(format!("  Presets (p): {}", pipboy::PRESETS.iter().map(|(name, _)| pipboy::preset_name(name)).collect::<Vec<_>>().join(", "))));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(if session.pending_count() > 0 { format!("  {} unsaved color(s): s saves with backup, d discards", session.pending_count()) } else { "  No unsaved changes".to_string() }, Style::default().fg(if session.pending_count() > 0 { theme.warn } else { theme.muted }).bg(theme.panel))));
     lines.push(Line::from(Span::styled("  Saved to both INI files, because Custom.ini overrides Prefs.ini. Restart the game to see it.", Style::default().fg(theme.muted).bg(theme.panel))));
     f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title("Pip-Boy colors - j/k channel - h/l +-1 - H/L +-10 - [ ] screen - x hex")).wrap(Wrap { trim: false }), columns[0]);
     let screen = Style::default().fg(rgb_color(color, app.truecolor)).bg(Color::Black);
     let mut preview = vec![
-        Line::from(Span::styled(format!("  {}  *  76  *  2102  ", target.label().to_uppercase()), screen.add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(format!("  {}  *  76  *  2102  ", target.name().to_uppercase()), screen.add_modifier(Modifier::BOLD))),
         Line::from(Span::styled("  STATUS  SPECIAL  PERKS  INV  DATA  MAP  ", screen)),
         Line::from(Span::styled("  HP  ████████░░   AP  ██████░░░░  ", screen)),
         Line::from(Span::styled(format!("  {}  ", color.to_hex()), screen)),
@@ -1863,6 +1868,19 @@ mod tui_feature_tests {
         assert!(red > 100, "the texture is drawn in red half blocks ({red} cells)");
         app.open_selected_ba2().unwrap();
         assert!(app.ba2_preview.is_none(), "opening an archive again clears the old preview");
+    }
+
+    #[test]
+    fn a_chosen_language_translates_page_names_and_tweaks_and_leaves_the_rest_in_english() {
+        let dir = Scratch::new("tui-language");
+        let mut app = app_in(&dir, true);
+        i18n::set(i18n::Language::German);
+        app.open_feature(Feature::Tweaks);
+        let screen = rendered(&app);
+        i18n::set(i18n::Language::English);
+        assert!(screen.contains("Lichtstrahlen"), "the Godrays tweak in German");
+        assert!(screen.contains("Übersich"), "the Dashboard tab, cut to fit");
+        assert!(screen.contains("Groups"), "pages the original has no word for stay English");
     }
 
     fn app_with_game(dir: &Scratch) -> App {

@@ -37,6 +37,15 @@ impl Feature {
             Self::Bundles => "Pack several loose-file mods into one shared BA2",
         }
     }
+    /// The title in the interface language (see [`crate::i18n`]); [`Feature::title`] stays English.
+    pub fn name(self) -> &'static str {
+        let key = match self {
+            Self::Dashboard => "dashboard", Self::Mods => "mods", Self::Profiles => "profiles", Self::Tweaks => "tweaks", Self::Pipboy => "pip_boy", Self::IniEditor => "ini_editor_title",
+            Self::Conflicts => "stat_conflicts", Self::Activity => "activity_log", Self::Settings => "settings", Self::Bundles => "mod_bundles",
+            Self::Groups | Self::Themes | Self::Archives | Self::Backups => return self.title(),
+        };
+        crate::i18n::text(key, self.title())
+    }
     /// Position in [`Feature::ALL`]. The match is exhaustive on purpose: a new variant cannot compile until it gets a position here.
     pub fn index(self) -> usize {
         match self {

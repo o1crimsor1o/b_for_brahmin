@@ -11,6 +11,8 @@ pub enum Target { Pipboy, QuickBoy, PowerArmor }
 impl Target {
     pub const ALL: [Target; 3] = [Target::Pipboy, Target::QuickBoy, Target::PowerArmor];
     pub fn label(self) -> &'static str { match self { Self::Pipboy => "Pip-Boy", Self::QuickBoy => "Quick-Boy", Self::PowerArmor => "Power Armor" } }
+    /// [`Target::label`] in the interface language.
+    pub fn name(self) -> &'static str { crate::i18n::text(match self { Self::Pipboy => "interface_tab_pipboy", Self::QuickBoy => "interface_tab_quickboy", Self::PowerArmor => "interface_tab_pa" }, self.label()) }
     pub fn index(self) -> usize { match self { Self::Pipboy => 0, Self::QuickBoy => 1, Self::PowerArmor => 2 } }
     /// Stable name used in saved profiles.
     pub fn slug(self) -> &'static str { match self { Self::Pipboy => "pipboy", Self::QuickBoy => "quickboy", Self::PowerArmor => "power_armor" } }
@@ -54,6 +56,12 @@ pub const PRESETS: &[(&str, Rgb)] = &[
     ("Blue", Rgb::new(70, 199, 255)),
     ("White", Rgb::new(255, 255, 255)),
 ];
+
+/// A [`PRESETS`] name in the interface language.
+pub fn preset_name(name: &'static str) -> &'static str {
+    let key = match name { "Classic green" => "preset_classic", "Amber" => "preset_amber", "Blue" => "preset_blue", "White" => "preset_white", _ => return name };
+    crate::i18n::text(key, name)
+}
 
 fn to_float_text(value: u8) -> String { format!("{:.3}", f64::from(value) / 255.0) }
 fn from_float(text: &str) -> Option<u8> { text.trim().parse::<f64>().ok().map(|value| (value * 255.0).round().clamp(0.0, 255.0) as u8) }

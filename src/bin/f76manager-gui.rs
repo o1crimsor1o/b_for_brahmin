@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{activity, ba2, ba2edit, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, ba2, ba2edit, i18n, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -23,6 +23,8 @@ struct GuiApp {
     conflicts: ConflictBrowser, backup_entries: Vec<BackupEntry>, backup_index: usize,
     pending_restore: Option<usize>,
     mod_sizes: HashMap<PathBuf, Option<u64>>,
+    /// The language whose fonts are installed in egui, so a CJK font is loaded once when such a language is chosen.
+    fonts_for: Option<i18n::Language>,
     /// Folder inside a mod that Add files puts files into; empty means the mod's top level.
     add_into: String,
     activity: Vec<activity::Entry>,
@@ -72,7 +74,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -262,6 +264,7 @@ impl GuiApp {
 
 impl eframe::App for GuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.fonts_for != Some(i18n::current()) { install_fonts(ctx, i18n::current()); self.fonts_for = Some(i18n::current()); }
         self.handle_dropped_files(ctx);
         if matches!(self.page, Feature::Tweaks | Feature::Pipboy) { self.watch_ini(); ctx.request_repaint_after(f76manager_tui::ini_docs::WATCH_INTERVAL); }
         let active = self.active_theme();
@@ -270,7 +273,7 @@ impl eframe::App for GuiApp {
             ui.horizontal_wrapped(|ui| {
                 ui.heading("F76 Manager"); ui.separator();
                 for feature in nav_features() {
-                    if ui.selectable_label(self.page == feature, feature.title()).on_hover_text(feature.summary()).clicked() { self.open(feature); }
+                    if ui.selectable_label(self.page == feature, feature.name()).on_hover_text(feature.summary()).clicked() { self.open(feature); }
                 }
                 ui.separator();
                 if ui.button("Launch game").on_hover_text("Deploy any queued changes, then start Fallout 76 (Live or PTS, whichever the game folder is) through Steam").clicked() { self.launch_game(launch::spawn_detached); }
@@ -449,7 +452,7 @@ impl GuiApp {
                         let value = RichText::new(&stat.value).strong();
                         ui.label(if stat.attention { value.color(warn) } else { value });
                         if let Some(detail) = &stat.detail { ui.label(RichText::new(detail).small().weak()); }
-                        if let Some(feature) = stat.goto { if ui.small_button(format!("Open {}", feature.title())).clicked() { open_stat = Some(feature); } }
+                        if let Some(feature) = stat.goto { if ui.small_button(format!("Open {}", feature.name())).clicked() { open_stat = Some(feature); } }
                     });
                 });
             }
@@ -470,7 +473,7 @@ impl GuiApp {
                     ui.colored_label(health_color(&theme, finding.level), RichText::new(format!("[{}]", finding.level.label())).monospace().strong());
                     ui.label(RichText::new(&finding.title).strong());
                     ui.label(&finding.detail);
-                    if let Some(feature) = finding.goto { if ui.small_button(format!("Open {}", feature.title())).clicked() { open = Some(feature); } }
+                    if let Some(feature) = finding.goto { if ui.small_button(format!("Open {}", feature.name())).clicked() { open = Some(feature); } }
                 });
             }
         });
@@ -822,7 +825,7 @@ impl GuiApp {
     fn settings_page(&mut self, ui: &mut egui::Ui) {
         ui.heading("Settings");
         if self.settings.is_empty() { self.settings = settings::values(&self.state, &self.state_file); }
-        enum Do { Path(Setting, Option<PathBuf>), Run(Setting), Ask(Setting), Cancel }
+        enum Do { Path(Setting, Option<PathBuf>), Run(Setting), Ask(Setting), Language(Option<i18n::Language>), Cancel }
         let mut todo = None;
         egui::Grid::new("settings-grid").striped(true).num_columns(3).show(ui, |ui| {
             for (setting, value) in &self.settings {
@@ -831,6 +834,13 @@ impl GuiApp {
                 ui.horizontal(|ui| {
                     match setting {
                         Setting::GameDir | Setting::Prefix => { if ui.button("Choose…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Path(*setting, Some(path))); } } }
+                        Setting::Language => {
+                            let chosen = self.state.language.as_deref().and_then(i18n::Language::from_code);
+                            egui::ComboBox::from_id_salt("language").selected_text(chosen.map_or("Automatic", |language| language.native_name())).show_ui(ui, |ui| {
+                                if ui.selectable_label(chosen.is_none(), "Automatic").clicked() { todo = Some(Do::Language(None)); }
+                                for language in i18n::Language::ALL { if ui.selectable_label(chosen == Some(language), language.native_name()).clicked() { todo = Some(Do::Language(Some(language))); } }
+                            });
+                        }
                         Setting::SevenZip => {
                             if ui.button("Choose…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_file() { todo = Some(Do::Path(*setting, Some(path))); } }
                             if self.state.seven_zip.is_some() && ui.button("Find on PATH").clicked() { todo = Some(Do::Path(*setting, None)); }
@@ -849,6 +859,7 @@ impl GuiApp {
         });
         match todo {
             Some(Do::Path(setting, path)) => { let result = settings::set_path(&mut self.state, &self.state_file, setting, path); self.apply_setting(result); }
+            Some(Do::Language(language)) => { let result = settings::set_language(&mut self.state, &self.state_file, language); self.apply_setting(result); }
             Some(Do::Run(setting)) => { self.pending_setting = None; let result = settings::run(&mut self.state, &self.state_file, setting); self.apply_setting(result); }
             Some(Do::Ask(setting)) => { self.pending_setting = Some(setting); self.notice = format!("{}? {}. Press Confirm to go ahead", setting.label(), setting.hint()); }
             Some(Do::Cancel) => { self.pending_setting = None; self.notice = "Cancelled".into(); }
@@ -1045,21 +1056,21 @@ impl GuiApp {
         let Some(session) = self.tweaks.as_mut() else { return };
         ui.horizontal_wrapped(|ui| {
             ui.label("Presets:");
-            for preset in tweaks::PRESETS { if ui.selectable_label(session.active_preset() == Some(preset.id), preset.name).on_hover_text("Stage every value of this preset; nothing is written until you save").clicked() { act = Act::Preset(preset.id); } }
+            for preset in tweaks::PRESETS { if ui.selectable_label(session.active_preset() == Some(preset.id), preset.display_name()).on_hover_text("Stage every value of this preset; nothing is written until you save").clicked() { act = Act::Preset(preset.id); } }
             ui.separator();
             let changes = session.pending_count();
             if ui.add_enabled(session.is_dirty(), egui::Button::new(format!("Save {changes} change(s) with backup"))).clicked() { act = Act::Save; }
             if ui.add_enabled(session.is_dirty(), egui::Button::new("Discard")).clicked() { act = Act::Reload; }
             if ui.button("Reload from INI").clicked() { act = Act::Reload; }
         });
-        ui.horizontal(|ui| { for each in Category::ALL { if ui.selectable_label(category == each, each.label()).clicked() { category = each; } } });
+        ui.horizontal(|ui| { for each in Category::ALL { if ui.selectable_label(category == each, each.name()).clicked() { category = each; } } });
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for tweak in tweaks::in_category(category) {
                 let mut value = session.value(tweak.id);
                 let original = value.clone();
                 ui.horizontal(|ui| {
-                    let label = if session.is_pending(tweak.id) { RichText::new(format!("{} *", tweak.label)).strong() } else { RichText::new(tweak.label) };
+                    let label = if session.is_pending(tweak.id) { RichText::new(format!("{} *", tweak.name())).strong() } else { RichText::new(tweak.name()) };
                     ui.add_sized([240.0, 20.0], egui::Label::new(label));
                     match tweak.kind {
                         Kind::Toggle => { let mut on = value.as_bool(); let text = if on { "On" } else { "Off" }; if ui.checkbox(&mut on, text).changed() { value = Value::Bool(on); } }
@@ -1076,8 +1087,8 @@ impl GuiApp {
                         }
                     }
                 });
-                ui.label(RichText::new(tweak.description).weak().small());
-                if let Some(warning) = tweak.warning { ui.label(RichText::new(warning).small().color(warn)); }
+                ui.label(RichText::new(tweak.about()).weak().small());
+                if let Some(warning) = tweak.caution() { ui.label(RichText::new(warning).small().color(warn)); }
                 if value != original { let _ = session.set(tweak.id, value); }
                 ui.add_space(6.0);
             }
@@ -1111,12 +1122,12 @@ impl GuiApp {
         let mut discard = false;
         let Some(session) = self.pipboy.as_mut() else { return };
         ui.heading("Pip-Boy colors");
-        ui.horizontal(|ui| { for each in Target::ALL { let label = if session.is_pending(each) { format!("{} *", each.label()) } else { each.label().to_string() }; if ui.selectable_label(target == each, label).clicked() { target = each; } } });
+        ui.horizontal(|ui| { for each in Target::ALL { let label = if session.is_pending(each) { format!("{} *", each.name()) } else { each.name().to_string() }; if ui.selectable_label(target == each, label).clicked() { target = each; } } });
         let color = session.color(target);
         let swatch = Color32::from_rgb(color.r, color.g, color.b);
         ui.add_space(6.0);
         egui::Frame::none().fill(Color32::BLACK).inner_margin(18.0).rounding(6.0).show(ui, |ui| {
-            ui.colored_label(swatch, RichText::new(format!("{}  *  76  *  2102", target.label().to_uppercase())).monospace().strong().size(18.0));
+            ui.colored_label(swatch, RichText::new(format!("{}  *  76  *  2102", target.name().to_uppercase())).monospace().strong().size(18.0));
             ui.colored_label(swatch, RichText::new("STATUS  SPECIAL  PERKS  INV  DATA  MAP  RADIO").monospace());
             ui.colored_label(swatch, RichText::new("HP ████████░░   AP ██████░░░░   LEVEL 76").monospace());
             ui.colored_label(swatch, RichText::new(format!("{}   RGB({}, {}, {})", color.to_hex(), color.r, color.g, color.b)).monospace().small());
@@ -1144,7 +1155,7 @@ impl GuiApp {
             ui.label("Presets");
             for (name, preset) in pipboy::PRESETS {
                 let fill = Color32::from_rgb(preset.r, preset.g, preset.b);
-                if ui.add(egui::Button::new(RichText::new(*name).color(readable_on(fill))).fill(fill)).clicked() { session.set_color(target, *preset); }
+                if ui.add(egui::Button::new(RichText::new(pipboy::preset_name(name)).color(readable_on(fill))).fill(fill)).clicked() { session.set_color(target, *preset); }
             }
         });
         ui.checkbox(&mut session.sync_all, "Sync all colors: apply changes to the Pip-Boy, Quick-Boy and Power Armor together");
@@ -1247,13 +1258,28 @@ impl GuiApp {
     }
 }
 
+/// egui's fonts plus, for Japanese, Korean or Chinese, a system font that has those characters (found with `fc-match`). Without one
+/// the text shows as boxes, so the status line says so.
+fn install_fonts(ctx: &egui::Context, language: i18n::Language) {
+    let mut fonts = egui::FontDefinitions::default();
+    if language.needs_cjk_font() {
+        let lang = match language { i18n::Language::Japanese => "ja", i18n::Language::Korean => "ko", i18n::Language::ChineseTraditional => "zh-tw", _ => "zh-cn" };
+        let file = std::process::Command::new("fc-match").args(["-f", "%{file}", &format!("sans-serif:lang={lang}")]).output().ok().filter(|output| output.status.success()).map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).into_owned()));
+        if let Some(bytes) = file.and_then(|file| fs::read(file).ok()) {
+            fonts.font_data.insert("cjk".into(), egui::FontData::from_owned(bytes));
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] { fonts.families.entry(family).or_default().push("cjk".into()); }
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = directories::ProjectDirs::from("org", "F76Manager", "F76Manager").context("user data directory unavailable")?;
     fs::create_dir_all(data_dir.data_dir())?;
     let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
     state_lock.try_lock_exclusive().context("F76 Manager is already open; close the other GUI/TUI instance before starting this one")?;
     let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]).with_drag_and_drop(true), ..Default::default() };
-    eframe::run_native("F76 Manager", options, Box::new(move |_cc| Ok(Box::new(GuiApp::new(state_lock)))))?;
+    eframe::run_native("F76 Manager", options, Box::new(move |_cc| { let app = GuiApp::new(state_lock); i18n::apply(&app.state); Ok(Box::new(app)) }))?;
     Ok(())
 }
 fn migrate_legacy_library(state: &mut State, data_dir: &Path) -> anyhow::Result<Option<PathBuf>> {

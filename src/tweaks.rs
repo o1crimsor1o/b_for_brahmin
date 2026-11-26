@@ -2,7 +2,7 @@
 //! reads behind each one. Both frontends render this catalog and drive a [`TweakSession`], so they cannot disagree about what an
 //! option is, what it writes, or how it is detected.
 
-use crate::{ini_docs::{DiskSync, IniDocs, IniTarget}, ArchiveList, ModEntry};
+use crate::{i18n, ini_docs::{DiskSync, IniDocs, IniTarget}, ArchiveList, ModEntry};
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
@@ -11,6 +11,8 @@ pub enum Category { Performance, Graphics, Network, Mods }
 impl Category {
     pub const ALL: [Category; 4] = [Category::Performance, Category::Graphics, Category::Network, Category::Mods];
     pub fn label(self) -> &'static str { match self { Self::Performance => "Performance", Self::Graphics => "Graphics", Self::Network => "Network", Self::Mods => "Mods and archives" } }
+    /// [`Category::label`] in the interface language.
+    pub fn name(self) -> &'static str { match self { Self::Performance => i18n::text("cat_performance", self.label()), Self::Graphics => i18n::text("cat_graphics", self.label()), Self::Network => i18n::text("cat_network", self.label()), Self::Mods => self.label() } }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -46,6 +48,10 @@ pub struct Tweak {
     default: Def,
 }
 impl Tweak {
+    /// The label, description and warning in the interface language.
+    pub fn name(&self) -> &'static str { i18n::text(&format!("tweak_{}", self.id), self.label) }
+    pub fn about(&self) -> &'static str { i18n::text(&format!("tweak_{}_desc", self.id), self.description) }
+    pub fn caution(&self) -> Option<&'static str> { self.warning.map(|warning| i18n::text(&format!("tweak_{}_warning", self.id), warning)) }
     pub fn default_value(&self) -> Value { match self.default { Def::Bool(b) => Value::Bool(b), Def::Text(t) => Value::choice(t), Def::Num(n) => Value::Number(n) } }
     const fn warn(mut self, warning: &'static str) -> Self { self.warning = Some(warning); self }
     const fn stepped(mut self, amount: i64) -> Self { if let Kind::Range { min, max, divisor, .. } = self.kind { self.kind = Kind::Range { min, max, divisor, step: amount }; } self }
@@ -68,10 +74,10 @@ impl Tweak {
     /// Text for a value as shown to the user (gamma in tenths becomes a decimal).
     pub fn display(&self, value: &Value) -> String {
         match (&self.kind, value) {
-            (_, Value::Bool(b)) => if *b { "On".into() } else { "Off".into() },
+            (_, Value::Bool(b)) => if *b { "On".into() } else { i18n::option("Off").into() },
             (Kind::Range { divisor, .. }, Value::Number(n)) if *divisor > 1 => format!("{:.1}", *n as f64 / *divisor as f64),
             (_, Value::Number(n)) => n.to_string(),
-            (_, Value::Choice(t)) => t.clone(),
+            (_, Value::Choice(t)) => i18n::option(t).into(),
         }
     }
     /// Whether `value` has the right shape for this tweak and, for choices, is one of the offered options.
@@ -215,6 +221,8 @@ pub const PRESETS: &[Preset] = &[
 pub fn preset(id: &str) -> Option<&'static Preset> { PRESETS.iter().find(|preset| preset.id == id) }
 
 impl Preset {
+    /// The name in the interface language.
+    pub fn display_name(&self) -> &'static str { i18n::text(&format!("tweak_preset_{}", self.id), self.name) }
     /// Every value this preset sets: the baseline with the preset's own overrides on top.
     pub fn values(&self) -> Vec<(&'static str, Value)> {
         BASELINE.iter().map(|(id, base)| {
@@ -627,6 +635,23 @@ mod tests {
             Kind::Choice(options) => options.iter().map(|o| Value::choice(o)).collect(),
             Kind::Range { min, max, .. } => { let mut values = vec![min, max, (min + max) / 2, tweak.default_value().as_number()]; values.dedup(); values.into_iter().map(Value::Number).collect() }
         }
+    }
+
+    #[test]
+    fn names_descriptions_options_and_presets_follow_the_language_with_english_fallback() {
+        let fps = find("fpscap").unwrap();
+        crate::i18n::set(crate::i18n::Language::French);
+        let godrays = find("godrays").unwrap();
+        assert_ne!(godrays.name(), godrays.label);
+        assert_ne!(godrays.about(), godrays.description);
+        assert_eq!(fps.about(), fps.description, "the original's text is Windows advice, so ours stays");
+        assert_eq!(find("loosefiles").unwrap().name(), "Loose File Mod Support", "not in the original, so English");
+        assert_ne!(find("shadows").unwrap().display(&Value::choice("High")), "High");
+        assert_ne!(preset("potato").unwrap().display_name(), "Potato PC");
+        assert_ne!(Category::Graphics.name(), "Graphics");
+        assert_eq!(Category::Mods.name(), "Mods and archives");
+        crate::i18n::set(crate::i18n::Language::English);
+        assert_eq!(godrays.name(), "Godrays");
     }
 
     #[test]

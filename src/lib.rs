@@ -14,6 +14,7 @@ pub mod conflicts;
 pub mod deploy;
 pub mod features;
 pub mod health;
+pub mod i18n;
 pub mod ini_docs;
 pub mod launch;
 pub mod library;
@@ -101,6 +102,8 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub parked_branches: Vec<branches::Parked>,
     /// The 7-Zip program chosen in Settings; `None` looks for `7zz`, `7z` or `7za` on `PATH`.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub seven_zip: Option<PathBuf>,
+    /// The interface language as a code such as `de-DE` (see [`i18n`]); `None` follows the system.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub language: Option<String>,
     /// Sets of loose-file mods packed into one shared BA2 (see [`bundles`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub bundles: Vec<bundles::Bundle>,
     /// Game INI keys set from mods' `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets, with their previous values (see [`merge`]).
@@ -118,7 +121,7 @@ impl State {
     pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new() } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new() } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }
