@@ -18,6 +18,27 @@ fn state_dir(state_file: &Path) -> &Path { state_file.parent().unwrap_or(Path::n
 
 fn nanos() -> u128 { SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or_default() }
 
+/// Bytes a mod takes in the library: the file's size for a BA2, the sum of its files for a folder (symlinks are not followed).
+pub fn size_on_disk(source: &Path) -> Result<u64> {
+    let metadata = fs::metadata(source)?;
+    if !metadata.is_dir() { return Ok(metadata.len()); }
+    let mut total = 0u64;
+    for item in walkdir::WalkDir::new(source).follow_links(false) {
+        let item = item?;
+        if item.file_type().is_file() { total = total.saturating_add(item.metadata()?.len()); }
+    }
+    Ok(total)
+}
+
+/// A size for people: bytes below 1 KiB, otherwise one decimal in KiB, MiB, GiB or TiB.
+pub fn format_size(bytes: u64) -> String {
+    if bytes < 1024 { return format!("{bytes} B"); }
+    let mut size = bytes as f64;
+    let mut unit = "KiB";
+    for candidate in ["KiB", "MiB", "GiB", "TiB"] { size /= 1024.0; unit = candidate; if size < 1024.0 { break; } }
+    format!("{size:.1} {unit}")
+}
+
 /// What an operation added to the library, and a line for the status bar.
 #[derive(Debug)]
 pub struct Added { pub names: Vec<String>, pub message: String }
@@ -298,6 +319,16 @@ mod tests {
     fn saved(state_file: &Path) -> State { serde_json::from_slice(&fs::read(state_file).unwrap()).unwrap() }
     fn leftovers(state_file: &Path) -> Vec<String> {
         fs::read_dir(mods_dir(state_file)).map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn sizes_add_up_a_folder_and_read_well() {
+        let (dir, _, _) = setup("lib-size");
+        dir.write("m/a.bin", &[0; 1000]);
+        dir.write("m/sub/b.bin", &[0; 1048]);
+        assert_eq!(size_on_disk(&dir.path().join("m")).unwrap(), 2048);
+        assert_eq!(size_on_disk(&dir.path().join("m/a.bin")).unwrap(), 1000);
+        assert_eq!([format_size(1023), format_size(2048), format_size(5 * 1024 * 1024), format_size(3 << 40)], ["1023 B", "2.0 KiB", "5.0 MiB", "3.0 TiB"]);
     }
 
     #[test]

@@ -3,6 +3,24 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.12.0 (2026-11-25)
+
+### Added
+
+- Quick stats on the Dashboard: mods enabled out of the total (with loose
+  and BA2 counts), enabled BA2s per INI list, deployed files and whether a
+  deploy is queued, groups, profiles and the health check's errors and
+  warnings. A queued deploy or a health error is highlighted. Each stat opens
+  its page: the GUI has a button on each, and the TUI shows the page's key in
+  brackets.
+- Both Dashboards get the stats from one shared list (`stats.rs`), so they
+  show the same thing. Before, each Dashboard showed its own counts.
+
+### Changed
+
+- The mod size helpers are shared in `library.rs` instead of being copied
+  into each interface.
+
 ## 0.11.0 (2026-11-25)
 
 ### Added

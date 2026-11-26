@@ -25,6 +25,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Launch the game (Live or PTS) | `G` in the TUI, Launch game in the GUI: deploys if needed, then starts the branch the game folder belongs to through Steam |
 | Add files to a mod, with rollback | `f` in the TUI, Files… and Folder… on each mod row in the GUI; replaced files are put back if anything fails |
 | INI watcher | Tweaks and Pip-Boy pages re-read the INI files about once a second when another program changed them, keeping unsaved choices; saving never overwrites an outside edit |
+| Quick stats and dashboard links | Dashboard quick stats from one shared list, each opening its page |
 
 ## Differences on purpose
 
@@ -45,13 +46,12 @@ Ordered by how much they would help.
 | 5 | Live and PTS branches | Keeps separate INI snapshots for the Live and PTS branches and swaps them | S to M |
 | 6 | Activity log | A log viewer with the history of what the manager did. We only show the last message | S to M |
 | 7 | Settings page | Paths, archive tool location, reset config, clear cache. We use flags, environment variables and the Dashboard | S to M |
-| 8 | Quick stats and dashboard links | Counts and shortcuts on the Dashboard | S |
-| 9 | Drag and drop import | Drop archives onto the window. Possible in the GUI only | S |
-| 10 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
-| 11 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
-| 12 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
+| 8 | Drag and drop import | Drop archives onto the window. Possible in the GUI only | S |
+| 9 | BA2 text editor | Edits text files inside a BA2 and repacks it. We can extract and pack but have no edit flow | M |
+| 10 | Previews | Shows textures (DDS), audio, meshes (NIF) and animations (HKX) from a BA2. Textures and audio are the realistic first steps | L |
+| 11 | Languages | 11 translations besides English. The original's translations of the 47 tweak names and descriptions could be reused first | L |
 
 ## Suggested order
 
-1. The small items first (quick stats, drag and drop import).
+1. The small items first (drag and drop import).
 2. Bundles (item 1), once the smaller items are done, since it is the biggest.

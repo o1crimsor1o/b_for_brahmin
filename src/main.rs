@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch, library};
+use f76manager_tui::{ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, health, launch, library, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -556,28 +556,9 @@ fn normalize_load_order(mods: &mut [ModEntry]) {
     });
     for (index, m) in mods.iter_mut().enumerate() { m.load_order = index + 1; }
 }
-fn mod_size_bytes(source: &Path) -> Result<u64> {
-    let metadata = fs::metadata(source)?;
-    if metadata.is_file() { return Ok(metadata.len()); }
-    if !metadata.is_dir() { return Ok(metadata.len()); }
-    let mut total = 0u64;
-    for result in walkdir::WalkDir::new(source).follow_links(false) {
-        let entry = result?;
-        if entry.file_type().is_file() { total = total.saturating_add(entry.metadata()?.len()); }
-    }
-    Ok(total)
-}
-fn format_mod_size(bytes: u64) -> String {
-    if bytes < 1024 { return format!("{bytes} B"); }
-    let units = ["KiB", "MiB", "GiB", "TiB"];
-    let mut size = bytes as f64;
-    let mut unit = units[0];
-    for candidate in units { size /= 1024.0; unit = candidate; if size < 1024.0 { break; } }
-    format!("{size:.1} {unit}")
-}
 fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
     if let Some(cached) = app.mod_sizes.borrow().get(source).copied() { return cached; }
-    let size = mod_size_bytes(source).ok();
+    let size = library::size_on_disk(source).ok();
     app.mod_sizes.borrow_mut().insert(source.to_path_buf(), size);
     size
 }
@@ -815,17 +796,20 @@ fn draw(f: &mut Frame, app: &App) {
         .block(themed_block(theme).title("F76 Manager • Linux")); f.render_widget(nav, chunks[0]);
     match app.page {
         Feature::Dashboard => {
-            let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(7), Constraint::Min(3)].as_ref()).split(chunks[1]);
-            let cards = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Ratio(1, 3), Constraint::Ratio(1, 3), Constraint::Ratio(1, 3)].as_ref()).split(sections[0]);
+            let quick = stats::quick_stats(&app.state, &app.health);
+            let sections = Layout::default().direction(Direction::Vertical).constraints([Constraint::Length(quick.len() as u16 + 2), Constraint::Min(3)].as_ref()).split(chunks[1]);
+            let cards = Layout::default().direction(Direction::Horizontal).constraints([Constraint::Ratio(1, 3), Constraint::Ratio(2, 3)].as_ref()).split(sections[0]);
             let game = app.state.game_dir.as_ref().map_or_else(|| "Not discovered".to_string(), |path| path.display().to_string());
             let data = app.data_dir().ok();
             let game_state = if data.as_ref().is_some_and(|path| path.is_dir()) { "Ready" } else { "Needs attention" };
-            f.render_widget(Paragraph::new(format!("{game_state}\n{game}" )).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("GAME INSTALL")).wrap(Wrap { trim: true }), cards[0]);
-            let enabled = app.state.mods.iter().filter(|entry| entry.enabled).count();
-            let ba2_count = app.state.mods.iter().filter(|entry| entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))).count();
-            f.render_widget(Paragraph::new(format!("{enabled} enabled / {} total\n{ba2_count} BA2 archive(s)", app.state.mods.len())).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("MOD LIBRARY")).wrap(Wrap { trim: true }), cards[1]);
-            let tracked = app.state.deployed_files.len();
-            f.render_widget(Paragraph::new(format!("{tracked} tracked file(s)\n{} profile(s)", app.state.profiles.len())).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("DEPLOYMENT & PROFILES")).wrap(Wrap { trim: true }), cards[2]);
+            f.render_widget(Paragraph::new(format!("{game_state}\n{game}\nG deploys and launches")).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("GAME INSTALL")).wrap(Wrap { trim: true }), cards[0]);
+            let lines: Vec<Line> = quick.iter().map(|stat| {
+                let key = stat.goto.map(|feature| format!("[{}] ", key_for_feature(feature))).unwrap_or_else(|| "    ".into());
+                let value = Span::styled(stat.value.clone(), Style::default().fg(if stat.attention { theme.warn } else { theme.text }).add_modifier(Modifier::BOLD));
+                let detail = stat.detail.as_ref().map(|detail| Span::styled(format!("  {detail}"), Style::default().fg(theme.muted))).unwrap_or_default();
+                Line::from(vec![Span::styled(format!("{key}{:<11}", stat.label), Style::default().fg(theme.accent)), value, detail])
+            }).collect();
+            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("QUICK STATS - press the key in brackets to open the page")), cards[1]);
             let (errors, warnings) = health::counts(&app.health);
             let items = if app.health.is_empty() { vec![ListItem::new("Health check has not run.")] }
                 else { app.health.iter().map(|item| ListItem::new(format!("[{}] {} - {}", item.level.label(), item.title, item.detail)).style(Style::default().fg(health_color(theme, item.level)))).collect::<Vec<_>>() };
@@ -838,7 +822,7 @@ fn draw(f: &mut Frame, app: &App) {
                 let archive = if m.source.is_file() && m.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")) {
                     format!("  [{} • {}]", if m.archive_list == ArchiveList::Index { "Index" } else { "Archive2" }, ba2_alias_for(&app.state.mods, index).unwrap_or_else(|| "disabled".into()))
                 } else { String::new() };
-                let size = cached_mod_size(app, &m.source).map(format_mod_size).unwrap_or_else(|| "size unavailable".into());
+                let size = cached_mod_size(app, &m.source).map(library::format_size).unwrap_or_else(|| "size unavailable".into());
                 ListItem::new(format!("{:>3}  {}  {}  [{size}]{}{}", m.load_order, if m.enabled { "[x]" } else { "[ ]" }, m.name, m.group.as_ref().map(|group| format!("  <{group}>")).unwrap_or_default(), archive))
             }).collect() };
             let mode = if app.state.virtual_mode { "symlink" } else { "copy" };
@@ -1156,6 +1140,19 @@ mod tui_feature_tests {
         let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap();
         terminal.draw(|f| draw(f, app)).unwrap();
         terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn the_dashboard_shows_the_shared_quick_stats_with_the_keys_that_open_their_pages() {
+        let dir = Scratch::new("tui-stats");
+        let mut app = app_with_game(&dir);
+        add_folder_mod(&mut app, &dir, "Rocks", &[("Meshes/rock.nif", "mesh")]);
+        app.state.deployment_pending = true;
+        app.open_feature(Feature::Dashboard);
+        let screen = rendered(&app);
+        assert!(screen.contains("QUICK STATS"), "{screen}");
+        assert!(screen.contains("[2] Mods") && screen.contains("1 of 1 enabled"), "{screen}");
+        assert!(screen.contains("[9] Groups") && screen.contains("changes queued; deploy to apply"), "{screen}");
     }
 
     #[test]

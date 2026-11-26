@@ -20,7 +20,7 @@ pub struct Finding {
     pub goto: Option<Feature>,
 }
 impl Finding {
-    fn new(level: Level, title: &str, detail: impl Into<String>) -> Self { Self { level, title: title.to_string(), detail: detail.into(), goto: None } }
+    pub(crate) fn new(level: Level, title: &str, detail: impl Into<String>) -> Self { Self { level, title: title.to_string(), detail: detail.into(), goto: None } }
     fn go(mut self, feature: Feature) -> Self { self.goto = Some(feature); self }
 }
 

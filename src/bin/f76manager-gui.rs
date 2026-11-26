@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{ba2, deploy::{self, BackupEntry, BackupKind}, health, launch, library};
+use f76manager_tui::{ba2, deploy::{self, BackupEntry, BackupKind}, health, launch, library, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -349,12 +349,22 @@ impl GuiApp {
             });
         });
         ui.add_space(16.0);
-        ui.horizontal(|ui| {
-            ui.label(format!("{} mods • {} enabled", self.state.mods.len(), self.state.mods.iter().filter(|entry| entry.enabled).count()));
-            ui.label(format!("{} groups", self.state.groups.len()));
-            ui.label(format!("{} profiles", self.state.profiles.len()));
-            ui.label(format!("{} deployed files", self.state.deployed_files.len()));
+        let mut open_stat = None;
+        let warn = self.warn_color();
+        ui.horizontal_wrapped(|ui| {
+            for stat in stats::quick_stats(&self.state, &self.health) {
+                ui.group(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(stat.label).small().weak());
+                        let value = RichText::new(&stat.value).strong();
+                        ui.label(if stat.attention { value.color(warn) } else { value });
+                        if let Some(detail) = &stat.detail { ui.label(RichText::new(detail).small().weak()); }
+                        if let Some(feature) = stat.goto { if ui.small_button(format!("Open {}", feature.title())).clicked() { open_stat = Some(feature); } }
+                    });
+                });
+            }
         });
+        if let Some(feature) = open_stat { self.open(feature); }
         ui.separator();
         let theme = self.active_theme();
         let (mut refresh, mut open) = (false, None);
@@ -425,8 +435,8 @@ impl GuiApp {
                     });
                     ui.label(&self.state.mods[index].name);
                     let source = self.state.mods[index].source.clone();
-                    let size = if let Some(size) = self.mod_sizes.get(&source) { *size } else { let size = mod_size_bytes(&source).ok(); self.mod_sizes.insert(source.clone(), size); size };
-                    ui.label(size.map(format_mod_size).unwrap_or_else(|| "—".into()));
+                    let size = if let Some(size) = self.mod_sizes.get(&source) { *size } else { let size = library::size_on_disk(&source).ok(); self.mod_sizes.insert(source.clone(), size); size };
+                    ui.label(size.map(library::format_size).unwrap_or_else(|| "—".into()));
                     let mut group = self.state.mods[index].group.clone().unwrap_or_default();
                     egui::ComboBox::from_id_salt(("mod-group", index)).selected_text(if group.is_empty() { "Ungrouped" } else { &group }).show_ui(ui, |ui| {
                         ui.selectable_value(&mut group, String::new(), "Ungrouped");
@@ -988,24 +998,6 @@ fn copy_library_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     }
     Ok(())
 }
-fn mod_size_bytes(source: &Path) -> anyhow::Result<u64> {
-    let metadata = fs::metadata(source)?;
-    if metadata.is_file() || !metadata.is_dir() { return Ok(metadata.len()); }
-    let mut total = 0u64;
-    for result in walkdir::WalkDir::new(source).follow_links(false) {
-        let entry = result?;
-        if entry.file_type().is_file() { total = total.saturating_add(entry.metadata()?.len()); }
-    }
-    Ok(total)
-}
-fn format_mod_size(bytes: u64) -> String {
-    if bytes < 1024 { return format!("{bytes} B"); }
-    let units = ["KiB", "MiB", "GiB", "TiB"];
-    let mut size = bytes as f64;
-    let mut unit = units[0];
-    for candidate in units { size /= 1024.0; unit = candidate; if size < 1024.0 { break; } }
-    format!("{size:.1} {unit}")
-}
 #[cfg(test)]
 fn stamp() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|value| value.as_nanos()).unwrap_or_default() }
 #[cfg(test)]
@@ -1102,6 +1094,18 @@ mod gui_feature_tests {
         app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
         app.watch_ini();
         assert!(app.notice.starts_with("The INI files changed outside the manager; tweaks were read again"), "{}", app.notice);
+    }
+
+    #[test]
+    fn the_dashboard_lays_out_the_shared_quick_stats() {
+        let sandbox = Sandbox::new("stats");
+        let mut app = sandbox.app(&["A", "B"]);
+        app.state.mods[1].enabled = false;
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() };
+        let output = ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Dashboard)); });
+        let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
+        for expected in ["1 of 2 enabled", "Open Mods", "Open Groups", "Open Profiles"] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
     }
 
     #[test]

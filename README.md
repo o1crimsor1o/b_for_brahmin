@@ -41,7 +41,7 @@ Both paths are optional. Discovery checks Steam `libraryfolders.vdf` entries and
 - Profiles: `s` saves the current setup under a name you type (blank picks the next free number), `u` updates the selected profile from the current setup, `r` renames it, `l` loads it (mods, load order and settings), `m` loads only the mods and load order, and `D` deletes it after a confirmation. A profile also stores the tweak and Pip-Boy values that are set in your INI files, and loading it writes them back with a backup.
 - `q` quits; `?` shows key help.
 - Themes: `t` opens the theme list (the six original themes, the four from the original app, and your own). `Enter` uses a theme, `i` imports a `.f76theme` or `.json` file, `c` copies the selected theme, `e` changes a color of your own theme by typing `role=#hex` (for example `primary=#ff8800`) and `D` deletes it.
-- Dashboard: shows the health check. `r` runs a full check, `j`/`k` selects a finding and `Enter` opens the page where it is fixed.
+- Dashboard: quick stats at the top (mods enabled, BA2s per INI list, deployed files and whether a deploy is queued, groups, profiles, health) with the key that opens each one's page in brackets, then the health check. `r` runs a full check, `j`/`k` selects a finding and `Enter` opens the page where it is fixed.
 
 ## Port status
 
