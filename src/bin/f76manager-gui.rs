@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{activity, ba2, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, anim, ba2, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -22,6 +22,8 @@ struct GuiApp {
     ba2_preview: Option<(String, preview::Image)>,
     /// The previewed mesh with its camera, and its drawing for the camera it was drawn with.
     ba2_mesh: Option<(String, mesh::Mesh, mesh::Camera)>, mesh_texture: Option<(mesh::Camera, egui::TextureHandle)>,
+    /// The previewed animation: its camera, when playback started, where it was paused, and the frame drawn for which camera.
+    ba2_anim: Option<(String, anim::Animation, mesh::Camera, std::time::Instant, Option<f32>)>, anim_texture: Option<((mesh::Camera, usize), egui::TextureHandle)>,
     preview_texture: Option<(preview::View, egui::TextureHandle)>, preview_view: preview::View, audio: preview::AudioPlayer,
     conflicts: ConflictBrowser, backup_entries: Vec<BackupEntry>, backup_index: usize,
     pending_restore: Option<usize>,
@@ -77,7 +79,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -166,7 +168,7 @@ impl GuiApp {
         let entry = self.state.mods.get(mod_index).context("select a mod first")?;
         anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "selected mod is not a BA2");
         let (kind, entries) = ba2::list(&entry.source)?;
-        self.ba2_mod = Some(entry.name.clone()); self.ba2_listed = Some(entry.name.clone()); self.ba2_entries = entries; self.ba2_edit = None; self.ba2_preview = None; self.preview_texture = None; self.ba2_mesh = None; self.mesh_texture = None;
+        self.ba2_mod = Some(entry.name.clone()); self.ba2_listed = Some(entry.name.clone()); self.ba2_entries = entries; self.ba2_edit = None; self.ba2_preview = None; self.preview_texture = None; self.ba2_mesh = None; self.mesh_texture = None; self.ba2_anim = None; self.anim_texture = None;
         self.notice = format!("Opened {kind} BA2 with {} entries", self.ba2_entries.len());
         Ok(())
     }
@@ -178,8 +180,14 @@ impl GuiApp {
     fn preview_ba2_entry(&mut self, name: &str) -> anyhow::Result<()> {
         let archive = self.state.mods[self.listed_ba2_index()?].source.clone();
         match preview::kind_of(name) {
-            preview::Kind::Texture => { let image = preview::texture(&archive, name)?; self.notice = format!("{name}: {}", image.description); self.ba2_preview = Some((name.to_string(), image)); self.preview_texture = None; self.ba2_mesh = None; }
-            preview::Kind::Mesh => { let mesh = mesh::from_archive(&archive, name)?; self.notice = format!("{name}: {}. Drag to turn it, scroll to zoom", mesh.description); self.ba2_mesh = Some((name.to_string(), mesh, mesh::Camera::default())); self.mesh_texture = None; self.ba2_preview = None; }
+            preview::Kind::Texture => { let image = preview::texture(&archive, name)?; self.notice = format!("{name}: {}", image.description); self.ba2_preview = Some((name.to_string(), image)); self.preview_texture = None; self.ba2_mesh = None; self.ba2_anim = None; }
+            preview::Kind::Mesh => { let mesh = mesh::from_archive(&archive, name)?; self.notice = format!("{name}: {}. Drag to turn it, scroll to zoom", mesh.description); self.ba2_mesh = Some((name.to_string(), mesh, mesh::Camera::default())); self.mesh_texture = None; self.ba2_preview = None; self.ba2_anim = None; }
+            preview::Kind::Animation => {
+                let data = self.state.game_dir.as_ref().map(|game| game.join("Data"));
+                let animation = anim::from_archive(&archive, name, data.as_deref())?;
+                self.notice = format!("{name}: {}. Drag to turn it, scroll to zoom", animation.description);
+                self.ba2_anim = Some((name.to_string(), animation, mesh::Camera::default(), std::time::Instant::now(), None)); self.anim_texture = None; self.ba2_preview = None; self.ba2_mesh = None;
+            }
             preview::Kind::Audio => { let temp = self.state_file.parent().context("state directory missing")?.to_path_buf(); self.notice = self.audio.play(&archive, name, &temp)?; }
             preview::Kind::None => anyhow::bail!("{name} has no preview"),
         }
@@ -717,7 +725,33 @@ impl GuiApp {
             if close { self.ba2_mesh = None; self.mesh_texture = None; }
             ui.separator();
         }
-        ui.label(format!("{} BA2 entries{}", self.ba2_entries.len(), self.ba2_listed.as_ref().map(|name| format!(" in {name}; Edit opens a text file, Preview shows a texture or mesh, Play plays a sound")).unwrap_or_default()));
+        if let Some((name, animation, camera, started, paused)) = &mut self.ba2_anim {
+            let mut close = false;
+            let frame = animation.frame_at(paused.unwrap_or_else(|| started.elapsed().as_secs_f32()));
+            ui.horizontal(|ui| {
+                ui.strong(name.as_str()); ui.label(&animation.description); ui.label(format!("frame {}/{}", frame + 1, animation.frame_count()));
+                if ui.button(if paused.is_some() { "Play" } else { "Pause" }).clicked() {
+                    match paused.take() { Some(at) => *started = std::time::Instant::now() - std::time::Duration::from_secs_f32(at), None => *paused = Some(started.elapsed().as_secs_f32()) }
+                }
+                if ui.button("Reset view").clicked() { *camera = mesh::Camera::default(); }
+                if ui.button("Close").clicked() { close = true; }
+            });
+            if self.anim_texture.as_ref().is_none_or(|(drawn, _)| *drawn != (*camera, frame)) {
+                let image = animation.render(frame, *camera, 480, 480);
+                let pixels = egui::ColorImage::from_rgba_unmultiplied([480, 480], &image.rgba);
+                self.anim_texture = Some(((*camera, frame), ui.ctx().load_texture("ba2-anim", pixels, egui::TextureOptions::LINEAR)));
+            }
+            if let Some((_, texture)) = &self.anim_texture {
+                let response = ui.add(egui::Image::new((texture.id(), egui::vec2(480.0, 480.0))).sense(egui::Sense::drag())).on_hover_text("Drag to turn, scroll to zoom");
+                let drag = response.drag_delta();
+                if drag != egui::Vec2::ZERO { *camera = camera.turned(drag.x * 0.5, drag.y * 0.5); }
+                if response.hovered() { let scroll = ui.input(|input| input.smooth_scroll_delta.y); if scroll != 0.0 { *camera = camera.zoomed((scroll / 200.0).exp()); } }
+            }
+            if paused.is_none() && animation.frame_count() > 1 { ui.ctx().request_repaint_after(std::time::Duration::from_millis(33)); }
+            if close { self.ba2_anim = None; self.anim_texture = None; }
+            ui.separator();
+        }
+        ui.label(format!("{} BA2 entries{}", self.ba2_entries.len(), self.ba2_listed.as_ref().map(|name| format!(" in {name}; Edit opens a text file, Preview shows a texture or mesh, Play plays an animation or sound")).unwrap_or_default()));
         let mut open = None;
         let mut show = None;
         egui::ScrollArea::vertical().id_salt("ba2-entries").max_height(430.0).show(ui, |ui| {
@@ -726,6 +760,7 @@ impl GuiApp {
                     if ba2edit::is_text_entry(name) && ui.small_button("Edit").clicked() { open = Some(name.clone()); }
                     match preview::kind_of(name) {
                         preview::Kind::Texture | preview::Kind::Mesh => if ui.small_button("Preview").clicked() { show = Some(name.clone()); },
+                        preview::Kind::Animation => if ui.small_button("Play").clicked() { show = Some(name.clone()); },
                         preview::Kind::Audio => if ui.small_button("Play").clicked() { show = Some(name.clone()); },
                         preview::Kind::None => {}
                     }
@@ -1454,6 +1489,27 @@ mod gui_feature_tests {
         frame(&mut app, vec![moved(start + egui::vec2(80.0, 0.0)), press(start + egui::vec2(80.0, 0.0), false)]);
         let camera = app.ba2_mesh.as_ref().unwrap().2;
         assert_ne!(camera.yaw, mesh::Camera::default().yaw, "dragging sideways turns the mesh");
+    }
+
+    #[test]
+    fn the_archives_page_plays_an_hkx_with_a_pause_button() {
+        let sandbox = Sandbox::new("anim");
+        let mut app = sandbox.app(&[]);
+        fs::create_dir_all(sandbox.0.join("src/Meshes/Actors/Thing/CharacterAssets")).unwrap();
+        fs::write(sandbox.0.join("src/Meshes/Actors/Thing/CharacterAssets/skeleton.hkx"), anim::sample_skeleton_tagfile()).unwrap();
+        let archive = app.mods_dir().join("Pack - Main.ba2");
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        ba2::pack(&sandbox.0.join("src"), Some(&archive), None).unwrap();
+        app.state.mods.push(ModEntry { name: "Pack - Main.ba2".into(), source: archive, enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        app.inspect_ba2(0).unwrap();
+        let name = app.ba2_entries[0].clone();
+        app.preview_ba2_entry(&name).unwrap();
+        assert!(app.notice.contains("rest pose"), "{}", app.notice);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        assert_eq!(app.anim_texture.as_ref().map(|(drawn, _)| drawn.1), Some(0), "frame 0 is drawn");
+        app.inspect_ba2(0).unwrap();
+        assert!(app.ba2_anim.is_none() && app.anim_texture.is_none(), "inspecting again clears it");
     }
 
     fn order(app: &GuiApp) -> String { app.state.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(" ") }

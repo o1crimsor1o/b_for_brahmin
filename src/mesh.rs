@@ -20,6 +20,8 @@ pub struct Mesh {
     pub bones: Vec<([f32; 3], Option<usize>)>,
     /// Shape count, vertices and triangles (or bones), for a caption.
     pub description: String,
+    /// The center and radius to frame instead of the points' own, so an animation's frames are all framed alike.
+    pub fixed_bounds: Option<([f32; 3], f32)>,
 }
 
 /// How the mesh is looked at: turned by `yaw` around the up axis, tilted by `pitch`, and magnified by `zoom`. Angles in degrees.
@@ -218,10 +220,12 @@ impl Mesh {
         let (width, height) = (width.max(1), height.max(1));
         let mut rgba = [28u8, 30, 34, 255].repeat((width * height) as usize);
         let mut depth = vec![f32::INFINITY; (width * height) as usize];
-        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for point in self.points() { for axis in 0..3 { low[axis] = low[axis].min(point[axis]); high[axis] = high[axis].max(point[axis]); } }
-        let center = [0, 1, 2].map(|axis| (low[axis] + high[axis]) / 2.0);
-        let radius = self.points().map(|point| (0..3).map(|axis| (point[axis] - center[axis]).powi(2)).sum::<f32>().sqrt()).fold(0.0f32, f32::max).max(1e-3);
+        let (center, radius) = self.fixed_bounds.unwrap_or_else(|| {
+            let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for point in self.points() { for axis in 0..3 { low[axis] = low[axis].min(point[axis]); high[axis] = high[axis].max(point[axis]); } }
+            let center = [0, 1, 2].map(|axis| (low[axis] + high[axis]) / 2.0);
+            (center, self.points().map(|point| (0..3).map(|axis| (point[axis] - center[axis]).powi(2)).sum::<f32>().sqrt()).fold(0.0f32, f32::max).max(1e-3))
+        });
         let scale = 0.48 * width.min(height) as f32 / radius * camera.zoom;
         let (yaw, pitch) = (camera.yaw.to_radians(), camera.pitch.to_radians());
         // the game is Z-up: turn around Z, then tilt around the screen's X axis; depth grows away from the viewer

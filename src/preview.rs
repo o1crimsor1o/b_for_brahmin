@@ -1,6 +1,6 @@
 //! Previews of archive entries, as the original F76Manager offers: textures (DDS) are decoded to RGBA here so both frontends only
 //! draw pixels, and audio is handed to an external player (`mpv`, `ffplay` or, for WAV, `pw-play`/`paplay`/`aplay`) because the
-//! game's xWMA sound needs a WMA decoder. Meshes (`.nif`) are read and drawn by [`crate::mesh`].
+//! game's xWMA sound needs a WMA decoder. Meshes (`.nif`) are read and drawn by [`crate::mesh`], animations (`.hkx`) by [`crate::anim`].
 
 use crate::{ba2, launch::find_program};
 use anyhow::{Context, Result};
@@ -8,7 +8,7 @@ use std::{ffi::OsStr, fs, path::{Path, PathBuf}, process::{Child, Command, Stdio
 
 /// What a preview of an entry would show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Texture, Audio, Mesh, None }
+pub enum Kind { Texture, Audio, Mesh, Animation, None }
 
 const AUDIO_EXTENSIONS: [&str; 7] = ["wav", "xwm", "fuz", "ogg", "mp3", "flac", "opus"];
 /// Textures are decoded at the first mip level no larger than this on either side, which keeps big textures quick.
@@ -17,7 +17,7 @@ pub const MAX_PREVIEW_SIDE: u32 = 2048;
 fn extension(name: &str) -> String { Path::new(&name.replace('\\', "/")).extension().map(|ext| ext.to_string_lossy().to_ascii_lowercase()).unwrap_or_default() }
 pub fn kind_of(name: &str) -> Kind {
     let ext = extension(name);
-    if ext == "dds" { Kind::Texture } else if ext == "nif" { Kind::Mesh } else if AUDIO_EXTENSIONS.contains(&ext.as_str()) { Kind::Audio } else { Kind::None }
+    if ext == "dds" { Kind::Texture } else if ext == "nif" { Kind::Mesh } else if ext == "hkx" { Kind::Animation } else if AUDIO_EXTENSIONS.contains(&ext.as_str()) { Kind::Audio } else { Kind::None }
 }
 
 /// A decoded image: `rgba` holds `width * height` pixels, four bytes each, not premultiplied.
