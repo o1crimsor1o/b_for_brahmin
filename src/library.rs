@@ -11,8 +11,15 @@ use crate::{archive, ba2, deploy, fold_path, is_ba2_file, modorder, ArchiveList,
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
-/// Where imported mods live: `f76manager-mods` next to the state file.
-pub fn mods_dir(state_file: &Path) -> PathBuf { state_dir(state_file).join("f76manager-mods") }
+/// Where imported mods live: the folder chosen in Settings (`~/fo76mods` for new installs), or `f76manager-mods` next to the state
+/// file for installs from before it could be chosen.
+pub fn mods_dir(state: &State, state_file: &Path) -> PathBuf { state.library_dir.clone().unwrap_or_else(|| legacy_mods_dir(state_file)) }
+/// The library's old fixed place: `f76manager-mods` next to the state file.
+pub fn legacy_mods_dir(state_file: &Path) -> PathBuf { state_dir(state_file).join("f76manager-mods") }
+/// The library for a new install: `~/fo76mods`.
+pub fn home_library() -> Option<PathBuf> { directories::BaseDirs::new().map(|dirs| dirs.home_dir().join("fo76mods")) }
+/// Loose files attached to mods live here, laid out like the game's `Data` folder. The library scan skips it.
+pub fn attached_root(state: &State, state_file: &Path) -> PathBuf { mods_dir(state, state_file).join("Data") }
 /// Where removed mods go: `f76-manager-trash` next to the state file.
 pub fn trash_dir(state_file: &Path) -> PathBuf { state_dir(state_file).join("f76-manager-trash") }
 fn state_dir(state_file: &Path) -> &Path { state_file.parent().unwrap_or(Path::new(".")) }
@@ -105,14 +112,74 @@ fn import_folder_unlogged(state: &mut State, state_file: &Path, source: &Path) -
     let source = source.canonicalize().with_context(|| format!("mod folder not found: {}", source.display()))?;
     anyhow::ensure!(source.is_dir(), "{}", tr!("select a mod folder"));
     let name = source.file_name().context(tr!("the folder has no name"))?.to_string_lossy().into_owned();
-    let library = mods_dir(state_file);
+    let library = mods_dir(state, state_file);
     let target = library.join(&name);
     ensure_free(&target, &name)?;
     let staging = Staging::new(&library, "import")?;
     copy_without_links(&source, &staging.0)?;
     fs::rename(&staging.0, &target)?;
+    match split_package(state, state_file, &target, &name) {
+        Ok(Some(added)) => return Ok(added),
+        Ok(None) => {}
+        Err(error) => { let _ = fs::remove_dir_all(&target); return Err(error); }
+    }
     let names = register(state, state_file, vec![(name.clone(), target, None)])?;
     Ok(Added { names, message: tr!("Imported {name}. Deploy to apply it.", name) })
+}
+
+/// A mod package (an unpacked archive or a copied folder, already at `folder` in the library) that holds BA2 archives is split: each
+/// BA2 becomes an archive mod, and the other files (INI and JSON configs, loose assets) go to the library's `Data` folder, attached to
+/// the main archive (the first one not named for textures). A leading `Data/` in the package is dropped and `Root/` goes to the install
+/// folder, as for loose mods; documents at the top of the package (readme, images) are left out. `None` when there is no BA2: the
+/// package stays a loose-file mod. Nothing is moved unless every piece has a free place.
+fn split_package(state: &mut State, state_file: &Path, folder: &Path, package: &str) -> Result<Option<Added>> {
+    let (mut archives, mut others) = (Vec::new(), Vec::new());
+    for item in walkdir::WalkDir::new(folder).follow_links(false).sort_by_file_name() {
+        let item = item?;
+        if !item.file_type().is_file() { continue; }
+        if is_ba2_file(item.path()) { archives.push(item.path().to_path_buf()); } else { others.push(item.path().strip_prefix(folder)?.to_path_buf()); }
+    }
+    if archives.is_empty() { return Ok(None); }
+    let library = mods_dir(state, state_file);
+    let root = attached_root(state, state_file);
+    let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut names = Vec::new();
+    for archive in &archives {
+        let name = archive.file_name().context(tr!("the BA2 file has no name"))?.to_string_lossy().into_owned();
+        anyhow::ensure!(!names.iter().any(|known: &String| known.eq_ignore_ascii_case(&name)), "{}", tr!("{package} holds two archives named {name}", package, name));
+        ensure_free(&library.join(&name), &name)?;
+        moves.push((archive.clone(), library.join(&name)));
+        names.push(name);
+    }
+    let (mut files, mut left_out) = (Vec::new(), Vec::new());
+    for relative in others {
+        let mut parts: Vec<String> = relative.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
+        if parts.len() == 1 && relative.extension().is_some_and(|ext| deploy::DOCUMENT_EXTENSIONS.iter().any(|doc| ext.eq_ignore_ascii_case(doc))) { left_out.push(parts.remove(0)); continue; }
+        if parts.len() > 1 && parts[0].eq_ignore_ascii_case("Data") { parts.remove(0); }
+        else if parts.len() > 1 && parts[0].eq_ignore_ascii_case("Root") { parts[0] = deploy::GAME_ROOT.into(); }
+        let path: PathBuf = parts.iter().collect();
+        crate::validate_relative(&path)?;
+        let destination = root.join(&path);
+        anyhow::ensure!(!destination.exists(), "{}", tr!("{path} is already in the library's Data folder; move it away or attach it by hand", path = path.display()));
+        moves.push((folder.join(&relative), destination));
+        files.push(crate::attached::Attached { source: root.join(&path), path });
+    }
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let undo = |done: &[(PathBuf, PathBuf)]| for (from, to) in done.iter().rev() { let _ = fs::rename(to, from); };
+    for (from, to) in &moves {
+        let moved = to.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::rename(from, to).or_else(|_| fs::copy(from, to).and_then(|_| fs::remove_file(from))));
+        if let Err(error) = moved { undo(&done); return Err(error.into()); }
+        done.push((from.clone(), to.clone()));
+    }
+    let main = names.iter().find(|name| !name.to_lowercase().contains("texture")).unwrap_or(&names[0]).clone();
+    if !files.is_empty() { state.attached_files.insert(main.clone(), files.clone()); }
+    let registered = register(state, state_file, names.iter().map(|name| (name.clone(), library.join(name), None)).collect());
+    let registered = match registered { Ok(registered) => registered, Err(error) => { state.attached_files.remove(&main); undo(&done); return Err(error); } };
+    let _ = fs::remove_dir_all(folder);
+    let mut message = if files.is_empty() { tr!("Imported {archives} from {package}. Deploy to apply it.", archives = registered.join(", "), package).to_string() }
+        else { tr!("Imported {archives} from {package}, with {count} file(s) attached to {main}. Deploy to apply it.", archives = registered.join(", "), package, count = files.len(), main).to_string() };
+    if !left_out.is_empty() { message += &format!(" {}", tr!("Left out: {files}", files = left_out.join(", "))); }
+    Ok(Some(Added { names: registered, message }))
 }
 
 /// Unpack a ZIP, 7z or RAR mod archive into the library (see [`archive::import_archive`] for the checks).
@@ -121,10 +188,74 @@ pub fn import_archive(state: &mut State, state_file: &Path, path: &Path) -> Resu
     crate::activity::logged(state_file, "Import", result, |value| value.message.clone())
 }
 fn import_archive_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
-    let imported = archive::import_archive_using(path, &mods_dir(state_file), state.seven_zip.as_deref())?;
+    let imported = archive::import_archive_using(path, &mods_dir(state, state_file), state.seven_zip.as_deref())?;
+    match split_package(state, state_file, &imported.target, &imported.name) {
+        Ok(Some(added)) => return Ok(added),
+        Ok(None) => {}
+        Err(error) => { let _ = fs::remove_dir_all(&imported.target); return Err(error); }
+    }
     let name = imported.name.clone();
     let names = register(state, state_file, vec![(imported.name, imported.target, None)])?;
     Ok(Added { names, message: tr!("Imported {name}. Deploy to apply it.", name) })
+}
+
+/// Move the whole library to `to` (an empty or new folder) and point everything at it: each mod's source, bundle archives and the
+/// manager's symlinks in the game (rewritten in place, so nothing needs to be deployed again and the INI lists stay as they are).
+/// A rename when both are on one filesystem, else a copy that removes the old folder only once everything is in place.
+pub fn move_library(state: &mut State, state_file: &Path, to: &Path) -> Result<String> {
+    let result = move_library_unlogged(state, state_file, to);
+    crate::activity::logged(state_file, "Move library", result, |message| message.clone())
+}
+fn move_library_unlogged(state: &mut State, state_file: &Path, to: &Path) -> Result<String> {
+    let from = mods_dir(state, state_file);
+    fs::create_dir_all(&from)?;
+    let from = from.canonicalize()?;
+    anyhow::ensure!(to.is_absolute(), "{}", tr!("give the library folder as a full path"));
+    if to.exists() {
+        let to = to.canonicalize()?;
+        if to == from { return Ok(tr!("The mod library is already {path}", path = to.display())); }
+        anyhow::ensure!(to.is_dir() && fs::read_dir(&to)?.next().is_none(), "{}", tr!("{path} is not empty; choose a new or empty folder", path = to.display()));
+    }
+    let parent = to.parent().context(tr!("the library folder needs a parent folder"))?;
+    fs::create_dir_all(parent)?;
+    let target = parent.canonicalize()?.join(to.file_name().context(tr!("the library folder has no name"))?);
+    anyhow::ensure!(!target.starts_with(&from) && !from.starts_with(&target), "{}", tr!("the new library folder cannot be inside the old one, or the other way round"));
+    if target.is_dir() { fs::remove_dir(&target)?; }
+    let copied = match fs::rename(&from, &target) {
+        Ok(()) => false,
+        Err(_) => { deploy::copy_tree(&from, &target)?; true }
+    };
+    let moved = |path: &Path| path.strip_prefix(&from).ok().map(|rest| target.join(rest));
+    let before: State = serde_json::from_value(serde_json::to_value(&*state)?)?;
+    for entry in &mut state.mods { if let Some(path) = moved(&entry.source) { entry.source = path; } }
+    for file in state.attached_files.values_mut().flatten() { if let Some(path) = moved(&file.source) { file.source = path; } }
+    // the manager's links in the game, for the active install and the parked one
+    let mut relinked = 0;
+    let data_dirs: Vec<(Option<PathBuf>, usize)> = std::iter::once((state.data_dir().ok(), usize::MAX)).chain(state.parked_branches.iter().enumerate().map(|(at, parked)| (parked.game_dir.as_deref().and_then(crate::normalize_game_dir).map(|game| game.join("Data")), at))).collect();
+    for (data, which) in data_dirs {
+        let Some(data) = data else { continue };
+        let files = if which == usize::MAX { &mut state.deployed_files } else { &mut state.parked_branches[which].deployed_files };
+        for owned in files.iter_mut() {
+            let Some(new_source) = owned.symlink_target.as_deref().and_then(&moved) else { continue };
+            let link = deploy::target_of(&data, &owned.path);
+            if fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                let temporary = link.with_file_name(format!(".f76manager-relink-{}", nanos()));
+                #[cfg(unix)] std::os::unix::fs::symlink(&new_source, &temporary)?;
+                fs::rename(&temporary, &link)?;
+                relinked += 1;
+            }
+            owned.symlink_target = Some(new_source.clone());
+            owned.source_path = Some(new_source);
+        }
+    }
+    state.library_dir = Some(target.clone());
+    if let Err(error) = state.save_to(state_file) {
+        *state = before;
+        if !copied { let _ = fs::rename(&target, &from); }
+        return Err(error);
+    }
+    if copied { fs::remove_dir_all(&from)?; }
+    Ok(tr!("Moved the mod library to {path} ({mods} mod(s), {links} game link(s) updated)", path = target.display(), mods = state.mods.len(), links = relinked))
 }
 
 /// Copy a `.ba2` into the library after checking that it can be read.
@@ -137,7 +268,7 @@ fn import_ba2_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Res
     anyhow::ensure!(source.is_file() && is_ba2_file(&source), "{}", tr!("select a .ba2 file"));
     let (kind, entries) = ba2::list(&source)?;
     let name = source.file_name().context(tr!("the BA2 file has no name"))?.to_string_lossy().into_owned();
-    let library = mods_dir(state_file);
+    let library = mods_dir(state, state_file);
     let target = library.join(&name);
     ensure_free(&target, &name)?;
     let staging = Staging::new(&library, "import-ba2")?;
@@ -196,7 +327,7 @@ pub fn extract_ba2(state: &mut State, state_file: &Path, archive: &Path) -> Resu
 fn extract_ba2_unlogged(state: &mut State, state_file: &Path, archive: &Path) -> Result<Added> {
     let base = archive.file_stem().context(tr!("the BA2 file has no name"))?.to_string_lossy().into_owned();
     let name = format!("{base} - Extracted");
-    let library = mods_dir(state_file);
+    let library = mods_dir(state, state_file);
     let target = library.join(&name);
     ensure_free(&target, &name)?;
     let staging = Staging::new(&library, "extract-ba2")?;
@@ -218,7 +349,7 @@ fn pack_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Resu
     anyhow::ensure!(source.source.is_dir(), "{}", tr!("select a loose-file mod folder to build a BA2"));
     let root = if source.source.join("Data").is_dir() { source.source.join("Data") } else { source.source.clone() };
     let (has_general, has_textures) = ba2::source_kinds(&root)?;
-    let library = mods_dir(state_file);
+    let library = mods_dir(state, state_file);
     let general_name = if has_general && has_textures { format!("{} - Main.ba2", source.name) } else { format!("{}.ba2", source.name) };
     let texture_name = format!("{} - Textures.ba2", source.name);
     let wanted: Vec<String> = [has_general.then_some(general_name.clone()), has_textures.then_some(texture_name.clone())].into_iter().flatten().collect();
@@ -284,7 +415,7 @@ fn add_files_unlogged(state: &mut State, state_file: &Path, index: usize, source
     let entry = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
     anyhow::ensure!(entry.source.is_dir(), "{} is a BA2 archive; files can only be added to a loose-file mod", entry.name);
     if !into.as_os_str().is_empty() { crate::validate_relative(into).context(tr!("the target folder must be a plain path inside the mod"))?; }
-    let library = mods_dir(state_file);
+    let library = mods_dir(state, state_file);
     let root = entry.source.canonicalize().context(tr!("the mod's folder is missing from the library"))?;
     anyhow::ensure!(root.starts_with(library.canonicalize().context(tr!("the mod library is missing"))?), tr!("refusing to change a mod outside the manager library"));
     anyhow::ensure!(!sources.is_empty(), "{}", tr!("choose files or a folder to add"));
@@ -365,7 +496,7 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
     anyhow::ensure!(!entry.enabled, "disable {} before moving it to the Trash", entry.name);
     if !state.deployed_files.is_empty() { deploy::deploy(state, state_file)?; }
     let source = entry.source.canonicalize().context(tr!("the mod's files are missing from the library"))?;
-    let library = mods_dir(state_file).canonicalize().context(tr!("the mod library is missing"))?;
+    let library = mods_dir(state, state_file).canonicalize().context(tr!("the mod library is missing"))?;
     anyhow::ensure!(source.starts_with(&library) && source != library, "{}", tr!("refusing to move a file outside the manager library to the Trash"));
     if source.is_dir() {
         let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
@@ -379,9 +510,14 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
     let trash_root = trash_dir(state_file);
     fs::create_dir_all(&trash_root)?;
     let trash = trash_root.join(format!("{}-{}", entry.name, nanos()));
-    fs::rename(&source, &trash).context(tr!("moving the mod into the Trash"))?;
-    let before = (state.mods.clone(), state.bundles.clone());
+    // a rename, or a copy when the library is on another drive than the Trash
+    if fs::rename(&source, &trash).is_err() {
+        if source.is_dir() { deploy::copy_tree(&source, &trash)?; fs::remove_dir_all(&source)?; } else { fs::copy(&source, &trash).context(tr!("moving the mod into the Trash"))?; fs::remove_file(&source)?; }
+    }
+    let before = (state.mods.clone(), state.bundles.clone(), state.attached_files.clone());
     state.mods.remove(index);
+    // its attached files stay in the library's Data folder, free for another mod
+    state.attached_files.remove(&entry.name);
     modorder::renumber(&mut state.mods);
     // A trashed member leaves its bundle (which then needs a rebuild); a trashed bundle archive is no longer the bundle's.
     for bundle in &mut state.bundles {
@@ -391,7 +527,7 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
         bundle.archives.retain(|archive| !archive.eq_ignore_ascii_case(&entry.name));
     }
     if let Err(error) = state.save_to(state_file) {
-        (state.mods, state.bundles) = before;
+        (state.mods, state.bundles, state.attached_files) = before;
         let _ = fs::rename(&trash, &source);
         return Err(error);
     }
@@ -412,7 +548,62 @@ mod tests {
     }
     fn saved(state_file: &Path) -> State { serde_json::from_slice(&fs::read(state_file).unwrap()).unwrap() }
     fn leftovers(state_file: &Path) -> Vec<String> {
-        fs::read_dir(mods_dir(state_file)).map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect()).unwrap_or_default()
+        fs::read_dir(legacy_mods_dir(state_file)).map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_package_with_archives_and_configs_becomes_archive_mods_with_the_configs_attached() {
+        let (dir, mut state, state_file) = setup("lib-split");
+        let zip_path = dir.path().join("drop/Foo.zip");
+        fs::create_dir_all(zip_path.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+        for (name, contents) in [("Foo/Foo - Main.ba2", "BTDX main"), ("Foo/Foo - Textures.ba2", "BTDX tex"), ("Foo/Data/MCM/Config/Foo/settings.ini", "[Main]\n"), ("Foo/Foo.json", "{}"), ("Foo/readme.txt", "read me")] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut zip, contents.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let added = import_archive(&mut state, &state_file, &zip_path).unwrap();
+        assert_eq!(added.names, ["Foo - Main.ba2", "Foo - Textures.ba2"]);
+        assert!(added.message.contains("2 file(s) attached to Foo - Main.ba2") && added.message.contains("Left out: readme.txt"), "{}", added.message);
+        let library = legacy_mods_dir(&state_file);
+        assert!(library.join("Foo - Main.ba2").is_file() && !library.join("Foo").exists(), "the package folder is gone");
+        assert!(library.join("Data/MCM/Config/Foo/settings.ini").is_file() && library.join("Data/Foo.json").is_file(), "a leading Data/ is dropped");
+        let attached: Vec<PathBuf> = crate::attached::of(&state, "Foo - Main.ba2").iter().map(|file| file.path.clone()).collect();
+        assert_eq!(attached, [PathBuf::from("MCM/Config/Foo/settings.ini"), PathBuf::from("Foo.json")]);
+        assert!(state.mods.iter().all(|entry| entry.source.is_file()), "no loose-file mod was made of the package");
+        // importing it again is refused before anything moves: the archives and the configs are already there
+        fs::rename(library.join("Foo - Main.ba2"), dir.path().join("aside.ba2")).unwrap();
+        assert!(import_archive(&mut state, &state_file, &zip_path).unwrap_err().to_string().contains("already"));
+        assert!(!library.join("Foo - Main.ba2").exists() && !library.join("Foo").exists(), "nothing half-imported is left");
+    }
+
+    #[test]
+    fn moving_the_library_moves_every_mod_and_repoints_the_games_links() {
+        let (dir, mut state, state_file) = setup("lib-move");
+        dir.write("game/Data/.keep", b"");
+        dir.write("game/Fallout76.exe", b"MZ");
+        state.game_dir = Some(dir.path().join("game"));
+        state.virtual_mode = true;
+        dir.write("drop/Rocks/Meshes/rock.nif", b"mesh");
+        import_folder(&mut state, &state_file, &dir.path().join("drop/Rocks")).unwrap();
+        deploy::deploy(&mut state, &state_file).unwrap();
+        let link = dir.path().join("game/Data/Meshes/rock.nif");
+        assert!(fs::read_link(&link).unwrap().starts_with(legacy_mods_dir(&state_file).canonicalize().unwrap()));
+        let to = dir.path().join("home/fo76mods");
+        let message = move_library(&mut state, &state_file, &to).unwrap();
+        assert!(message.contains("1 game link(s)"), "{message}");
+        assert!(!legacy_mods_dir(&state_file).exists() && to.join("Rocks/Meshes/rock.nif").is_file());
+        assert_eq!(mods_dir(&state, &state_file), to.canonicalize().unwrap());
+        assert!(state.mods[0].source.starts_with(to.canonicalize().unwrap()));
+        assert_eq!(fs::read_to_string(&link).unwrap(), "mesh", "the game's link follows the move");
+        assert!(fs::read_link(&link).unwrap().starts_with(to.canonicalize().unwrap()));
+        assert!(deploy::preview(&state).unwrap().is_empty(), "nothing needs deploying again");
+        assert_eq!(saved(&state_file).library_dir, state.library_dir);
+        // a folder that already holds something is refused, and moving to the same place changes nothing
+        dir.write("busy/file.txt", b"x");
+        assert!(move_library(&mut state, &state_file, &dir.path().join("busy")).unwrap_err().to_string().contains("not empty"));
+        assert!(move_library(&mut state, &state_file, &to.join("inner")).is_err(), "not inside itself");
+        assert!(move_library(&mut state, &state_file, &to).unwrap().contains("already"));
     }
 
     #[test]
@@ -423,7 +614,7 @@ mod tests {
         import_folder(&mut state, &state_file, &dir.path().join("drop/Rocks")).unwrap();
         pack_mod(&mut state, &state_file, 0).unwrap();
         let archive = dir.path().join("drop/Pack.ba2");
-        fs::copy(mods_dir(&state_file).join("Rocks.ba2"), &archive).unwrap();
+        fs::copy(legacy_mods_dir(&state_file).join("Rocks.ba2"), &archive).unwrap();
         dir.write("drop/Trees/tree.nif", b"tree");
         let result = import_paths(&mut state, &state_file, &[dir.path().join("drop/Trees"), notes, archive, dir.path().join("drop/Rocks")]);
         assert_eq!(result.imported, ["Trees", "Pack.ba2"]);
@@ -450,7 +641,7 @@ mod tests {
         dir.write("in/Rocks/Meshes/rock.nif", b"mesh");
         let added = import_folder(&mut state, &state_file, &dir.path().join("in/Rocks")).unwrap();
         assert_eq!(added.names, ["Rocks"]);
-        assert_eq!(fs::read(mods_dir(&state_file).join("Rocks/Meshes/rock.nif")).unwrap(), b"mesh");
+        assert_eq!(fs::read(legacy_mods_dir(&state_file).join("Rocks/Meshes/rock.nif")).unwrap(), b"mesh");
         let rocks = saved(&state_file).mods.into_iter().find(|entry| entry.name == "Rocks").unwrap();
         assert!(rocks.enabled && rocks.load_order == 8, "after the highest load order, not after the count");
         assert!(state.deployment_pending && leftovers(&state_file).is_empty());
@@ -463,7 +654,7 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("in/Linked/real.txt"), dir.path().join("in/Linked/link.txt")).unwrap();
         let error = import_folder(&mut state, &state_file, &dir.path().join("in/Linked")).unwrap_err().to_string();
         assert!(error.contains("symlink"), "{error}");
-        assert!(!mods_dir(&state_file).join("Linked").exists() && leftovers(&state_file).is_empty() && state.mods.is_empty());
+        assert!(!legacy_mods_dir(&state_file).join("Linked").exists() && leftovers(&state_file).is_empty() && state.mods.is_empty());
         dir.write("in/Rocks/a.txt", b"x");
         import_folder(&mut state, &state_file, &dir.path().join("in/Rocks")).unwrap();
         assert!(import_folder(&mut state, &state_file, &dir.path().join("in/Rocks")).unwrap_err().to_string().contains("already exists"));
@@ -494,7 +685,7 @@ mod tests {
         assert!(pack_mod(&mut state, &state_file, 0).unwrap_err().to_string().contains("already exists"));
 
         extract_ba2(&mut state, &state_file, &archive).unwrap();
-        let extracted = mods_dir(&state_file).join("Rocks - Extracted");
+        let extracted = legacy_mods_dir(&state_file).join("Rocks - Extracted");
         assert_eq!(fs::read(extracted.join("meshes/rock.nif")).unwrap(), b"mesh", "the archive's single top folder is kept (BA2 names are lowercase), so the file still deploys to Data/meshes");
 
         let copy = dir.path().join("elsewhere/Copy.ba2");
@@ -513,14 +704,14 @@ mod tests {
         assert!(import_ba2(&mut state, &state_file, &path).unwrap_err().to_string().contains(".ba2"));
         let fake = dir.write("in/fake.ba2", b"not an archive");
         assert!(import_ba2(&mut state, &state_file, &fake).is_err());
-        assert!(state.mods.is_empty() && !mods_dir(&state_file).join("fake.ba2").exists());
+        assert!(state.mods.is_empty() && !legacy_mods_dir(&state_file).join("fake.ba2").exists());
     }
 
     fn loose_mod(dir: &TempDir, state: &mut State, state_file: &Path, name: &str, files: &[(&str, &str)]) {
         for (relative, contents) in files { dir.write(&format!("in/{name}/{relative}"), contents.as_bytes()); }
         import_folder(state, state_file, &dir.path().join(format!("in/{name}"))).unwrap();
     }
-    fn read(state_file: &Path, relative: &str) -> String { fs::read_to_string(mods_dir(state_file).join(relative)).unwrap() }
+    fn read(state_file: &Path, relative: &str) -> String { fs::read_to_string(legacy_mods_dir(state_file).join(relative)).unwrap() }
 
     #[test]
     fn adding_a_folder_merges_it_into_the_mod_and_replaces_files_by_their_game_path() {
@@ -532,7 +723,7 @@ mod tests {
         let result = add_files(&mut state, &state_file, 0, &[dir.path().join("extra")], Path::new("")).unwrap();
         assert_eq!((result.added, result.replaced), (1, 1));
         assert_eq!(read(&state_file, "Rocks/Meshes/rock.nif"), "new", "the existing spelling is kept, so there is still one rock.nif");
-        assert!(!mods_dir(&state_file).join("Rocks/meshes").exists());
+        assert!(!legacy_mods_dir(&state_file).join("Rocks/meshes").exists());
         assert_eq!(read(&state_file, "Rocks/Textures/rock.dds"), "tex");
         assert_eq!(read(&state_file, "Rocks/readme.txt"), "keep");
         assert!(state.deployment_pending && saved(&state_file).deployment_pending, "an enabled mod that changed needs a deploy");
@@ -549,7 +740,7 @@ mod tests {
         assert_eq!(read(&state_file, "Rocks/Meshes/Small/pebble.nif"), "p");
         let twin = dir.write("other/PEBBLE.nif", b"q");
         assert!(add_files(&mut state, &state_file, 0, &[file.clone(), twin], Path::new("x")).unwrap_err().to_string().contains("letter case"));
-        assert!(!mods_dir(&state_file).join("Rocks/x").exists(), "a refused add changes nothing");
+        assert!(!legacy_mods_dir(&state_file).join("Rocks/x").exists(), "a refused add changes nothing");
         for bad in ["../escape", "/abs"] { assert!(add_files(&mut state, &state_file, 0, std::slice::from_ref(&file), Path::new(bad)).is_err(), "{bad}"); }
     }
 
@@ -572,11 +763,11 @@ mod tests {
         state.mods.push(ModEntry { name: "Pack.ba2".into(), source: archive.clone(), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
         assert!(add_files(&mut state, &state_file, 0, std::slice::from_ref(&archive), Path::new("")).unwrap_err().to_string().contains("loose-file mod"));
         loose_mod(&dir, &mut state, &state_file, "Rocks", &[("a.txt", "a")]);
-        assert!(add_files(&mut state, &state_file, 1, &[mods_dir(&state_file).join("Rocks/a.txt")], Path::new("")).unwrap_err().to_string().contains("already inside"));
+        assert!(add_files(&mut state, &state_file, 1, &[legacy_mods_dir(&state_file).join("Rocks/a.txt")], Path::new("")).unwrap_err().to_string().contains("already inside"));
         dir.write("linked/real.txt", b"x");
         std::os::unix::fs::symlink(dir.path().join("linked/real.txt"), dir.path().join("linked/link.txt")).unwrap();
         assert!(add_files(&mut state, &state_file, 1, &[dir.path().join("linked")], Path::new("")).unwrap_err().to_string().contains("symlink"));
-        assert!(!mods_dir(&state_file).join("Rocks/real.txt").exists());
+        assert!(!legacy_mods_dir(&state_file).join("Rocks/real.txt").exists());
     }
 
     #[test]
@@ -588,7 +779,7 @@ mod tests {
         let message = remove_mod(&mut state, &state_file, 1).unwrap();
         assert!(message.starts_with("Moved B into "), "{message}");
         assert_eq!(saved(&state_file).mods.iter().map(|entry| (entry.name.as_str(), entry.load_order)).collect::<Vec<_>>(), [("A", 1), ("C", 2)]);
-        assert!(!mods_dir(&state_file).join("B").exists());
+        assert!(!legacy_mods_dir(&state_file).join("B").exists());
         let trashed: Vec<_> = fs::read_dir(trash_dir(&state_file)).unwrap().flatten().map(|entry| entry.path()).collect();
         assert!(trashed.len() == 1 && trashed[0].join("B.txt").is_file());
     }
@@ -615,7 +806,7 @@ mod tests {
     #[test]
     fn a_mod_outside_the_library_is_never_moved_to_the_trash() {
         let (dir, mut state, state_file) = setup("lib-remove-outside");
-        fs::create_dir_all(mods_dir(&state_file)).unwrap();
+        fs::create_dir_all(legacy_mods_dir(&state_file)).unwrap();
         dir.write("elsewhere/Keep/file.txt", b"x");
         state.mods.push(ModEntry { name: "Keep".into(), source: dir.path().join("elsewhere/Keep"), enabled: false, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index });
         assert!(remove_mod(&mut state, &state_file, 0).unwrap_err().to_string().contains("outside the manager library"));

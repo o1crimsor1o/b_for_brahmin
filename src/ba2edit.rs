@@ -43,7 +43,7 @@ pub fn save_text(state: &mut State, state_file: &Path, index: usize, name: &str,
 fn save_text_unlogged(state: &mut State, state_file: &Path, index: usize, name: &str, text: &str) -> Result<String> {
     let entry = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
     anyhow::ensure!(entry.source.is_file() && crate::is_ba2_file(&entry.source), "{}", tr!("{name} is not a BA2 archive", name = entry.name));
-    let library_dir = library::mods_dir(state_file);
+    let library_dir = library::mods_dir(state, state_file);
     let archive = entry.source.canonicalize().context(tr!("the archive is missing from the library"))?;
     anyhow::ensure!(archive.starts_with(library_dir.canonicalize().context(tr!("the mod library is missing"))?), tr!("refusing to change an archive outside the manager library"));
     anyhow::ensure!(text.len() <= MAX_TEXT_BYTES, "{}", tr!("the text is larger than 4 MiB"));
@@ -87,7 +87,7 @@ mod tests {
     fn library_with_archive(dir: &TempDir, files: &[(&str, &[u8])]) -> (State, PathBuf) {
         let state_file = dir.path().join("state/state.json");
         for (relative, contents) in files { dir.write(&format!("src/{relative}"), contents); }
-        let archive = library::mods_dir(&state_file).join("Pack.ba2");
+        let archive = library::legacy_mods_dir(&state_file).join("Pack.ba2");
         fs::create_dir_all(archive.parent().unwrap()).unwrap();
         ba2::pack(&dir.path().join("src"), Some(&archive), None).unwrap();
         let state = State { mods: vec![ModEntry { name: "Pack.ba2".into(), source: archive, enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index }], ..State::default() };
@@ -119,7 +119,7 @@ mod tests {
         let backups: Vec<_> = walkdir::WalkDir::new(dir.path().join("state/Backups")).into_iter().flatten().filter(|item| item.file_type().is_file()).collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(read_text(backups[0].path(), "interface/settings.ini").unwrap(), "[A]\r\nx=1\r\n", "the backup is the archive as it was");
-        assert!(fs::read_dir(library::mods_dir(&state_file)).unwrap().flatten().all(|item| !item.file_name().to_string_lossy().starts_with('.')), "no staging folder is left behind");
+        assert!(fs::read_dir(library::legacy_mods_dir(&state_file)).unwrap().flatten().all(|item| !item.file_name().to_string_lossy().starts_with('.')), "no staging folder is left behind");
         assert_eq!(save_text(&mut state, &state_file, 0, "interface/settings.ini", "[A]\r\nx=2\r\n").unwrap(), "interface/settings.ini is unchanged");
     }
 
@@ -132,7 +132,7 @@ mod tests {
         state.mods[0].source = outside;
         assert!(save_text(&mut state, &state_file, 0, "a.txt", "b").unwrap_err().to_string().contains("outside the manager library"));
         dir.write("state/f76manager-mods/Loose/a.txt", b"a");
-        state.mods.push(ModEntry { name: "Loose".into(), source: library::mods_dir(&state_file).join("Loose"), enabled: true, load_order: 2, group: None, deploy_name: None, archive_list: ArchiveList::Index });
+        state.mods.push(ModEntry { name: "Loose".into(), source: library::legacy_mods_dir(&state_file).join("Loose"), enabled: true, load_order: 2, group: None, deploy_name: None, archive_list: ArchiveList::Index });
         assert!(save_text(&mut state, &state_file, 1, "a.txt", "b").unwrap_err().to_string().contains("not a BA2 archive"));
     }
 }

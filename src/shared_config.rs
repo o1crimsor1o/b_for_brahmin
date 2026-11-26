@@ -30,7 +30,7 @@ pub struct IniBootstrap { pub imported: usize, pub discovered: usize, pub remove
 pub fn bootstrap_ini_mods(state: &mut State, data_dir: &Path) -> Result<IniBootstrap> {
     let was_done = state.initial_ini_import_done;
     let mut result = IniBootstrap::default();
-    let mods_dir = data_dir.join("f76manager-mods");
+    let mods_dir = state.library_dir.clone().unwrap_or_else(|| data_dir.join("f76manager-mods"));
     fs::create_dir_all(&mods_dir)?;
     let mut entries = Vec::new();
     for candidate in [mods_dir.clone(), data_dir.join("f76manager-mod")] {
@@ -89,7 +89,8 @@ pub fn bootstrap_ini_mods(state: &mut State, data_dir: &Path) -> Result<IniBoots
     let mut known = state.mods.iter().filter_map(|entry| entry.source.file_name().map(|name| name.to_string_lossy().to_lowercase())).collect::<HashSet<_>>();
     for item in entries {
         let name = item.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') { continue; }
+        // hidden staging folders, and `Data`: loose files attached to mods, not a mod itself
+        if name.starts_with('.') || name.eq_ignore_ascii_case("Data") { continue; }
         let kind = item.metadata()?;
         let is_ba2 = kind.is_file() && Path::new(&name).extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"));
         if !is_ba2 && !kind.is_dir() { continue; }

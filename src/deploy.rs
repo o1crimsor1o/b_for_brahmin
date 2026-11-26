@@ -172,7 +172,7 @@ struct Wanted { relative: PathBuf, source: PathBuf, owner: String, layers: Vec<(
 struct Plan { wanted: BTreeMap<String, Wanted>, conflicts: Vec<String>, snippets: Vec<(String, IniTarget, PathBuf)> }
 
 /// Files next to a mod's `Data` folder that are documentation, not game files.
-const DOCUMENT_EXTENSIONS: [&str; 10] = ["txt", "md", "pdf", "url", "html", "htm", "png", "jpg", "jpeg", "rtf"];
+pub(crate) const DOCUMENT_EXTENSIONS: [&str; 10] = ["txt", "md", "pdf", "url", "html", "htm", "png", "jpg", "jpeg", "rtf"];
 
 fn top_level_snippets(dir: &Path) -> Vec<(IniTarget, PathBuf)> {
     fs::read_dir(dir).into_iter().flatten().flatten().filter(|entry| entry.path().is_file())
@@ -184,7 +184,7 @@ fn is_snippet_name(relative: &Path) -> bool { relative.components().count() == 1
 /// files under their `f76i<N>`/`f76a<N>` aliases. A loose mod's `Data` folder (or the mod itself when it has none) goes to `Data`; the
 /// other files next to its `Data` folder, and a `Root` folder, go to the install folder. `Fallout76Custom.ini` and
 /// `Fallout76Prefs.ini` at the top are game INI snippets, not files.
-fn plan(mods: &[ModEntry]) -> Result<Plan> {
+fn plan(mods: &[ModEntry], attached: &BTreeMap<String, Vec<crate::attached::Attached>>) -> Result<Plan> {
     let mut wanted: BTreeMap<String, Wanted> = BTreeMap::new();
     let mut conflicts = Vec::new();
     let mut snippets = Vec::new();
@@ -217,6 +217,10 @@ fn plan(mods: &[ModEntry]) -> Result<Plan> {
                 ArchiveList::Archive2 => { archive2_count += 1; PathBuf::from(format!("f76a{archive2_count}.ba2")) }
             };
             add(relative, entry.source.clone())?;
+            for file in attached.get(&entry.name).into_iter().flatten() {
+                anyhow::ensure!(file.source.is_file(), "{}", tr!("{path}, attached to {name}, is missing from the library", path = file.source.display(), name = entry.name));
+                add(file.path.clone(), file.source.clone())?;
+            }
             continue;
         }
         let has_data = entry.source.join("Data").is_dir();
@@ -246,6 +250,10 @@ fn plan(mods: &[ModEntry]) -> Result<Plan> {
             })?;
         } else if let Some(root_folder) = fs::read_dir(&entry.source)?.flatten().find(|item| item.file_name().eq_ignore_ascii_case("Root") && item.path().is_dir()) {
             walk(&root_folder.path(), &mut add, &|relative| Some(to_game(relative)))?;
+        }
+        for file in attached.get(&entry.name).into_iter().flatten() {
+            anyhow::ensure!(file.source.is_file(), "{}", tr!("{path}, attached to {name}, is missing from the library", path = file.source.display(), name = entry.name));
+            add(file.path.clone(), file.source.clone())?;
         }
     }
     Ok(Plan { wanted, conflicts, snippets })
@@ -293,7 +301,7 @@ pub fn deploy(state: &mut State, state_file: &Path) -> Result<DeployReport> {
 fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport> {
     let data = state.data_dir()?;
     anyhow::ensure!(data.is_dir(), "game Data directory does not exist: {}", data.display());
-    let Plan { wanted, conflicts, snippets } = plan(&state.mods)?;
+    let Plan { wanted, conflicts, snippets } = plan(&state.mods, &state.attached_files)?;
     let previous: HashMap<String, DeployedFile> = state.deployed_files.iter().map(|file| (fold_path(&file.path), file.clone())).collect();
     // Never overwrite files this manager did not deploy, or files that changed since the last deployment. The one exception is a
     // config file, which is merged onto instead (after a backup that is put back when the manager's file goes).
@@ -491,7 +499,7 @@ pub(crate) fn source_changed(source: &Path, owned: &DeployedFile) -> bool {
 /// source changed, its spelling changed, or it was deployed in the other mode (symlink versus copy). Fails the way a deploy would when a
 /// mod cannot be planned (a missing source, a symlink inside a mod).
 pub fn preview(state: &State) -> Result<Preview> {
-    let Plan { wanted, snippets, .. } = plan(&state.mods)?;
+    let Plan { wanted, snippets, .. } = plan(&state.mods, &state.attached_files)?;
     let previous: HashMap<String, &DeployedFile> = state.deployed_files.iter().map(|file| (fold_path(&file.path), file)).collect();
     let mut result = Preview::default();
     for (key, item) in &wanted {
@@ -501,7 +509,7 @@ pub fn preview(state: &State) -> Result<Preview> {
                 let merged = merge::format_of(&item.relative).filter(|_| item.layers.len() > 1 || owned.original.is_some());
                 let changed = match merged {
                     Some(format) => owned.symlink_target.is_some() || owned.path != item.relative || merged_content(format, owned.original.as_deref(), &item.layers).map_or(true, |contents| sha256_hex(&contents) != owned.sha256),
-                    None => owned.symlink_target.is_some() != links(state, owned.original_build.as_ref()) || owned.path != item.relative || source_changed(&item.source, owned),
+                    None => owned.symlink_target.is_some() != links(state, owned.original_build.as_ref()) || owned.path != item.relative || (source_changed(&item.source, owned) && !crate::attached::is_attached(state, &item.source)),
                 };
                 if changed { result.update.push(item.relative.clone()); }
             }
@@ -560,6 +568,51 @@ pub fn list_backups(state_file: &Path, prefix: Option<&Path>) -> Result<Vec<Back
     }
     backups.sort_by(|a, b| b.path.cmp(&a.path));
     Ok(backups)
+}
+
+/// The health check warns when the Backups folder grows past this (60 GB).
+pub const BACKUP_WARNING_BYTES: u64 = 60_000_000_000;
+
+/// How much space the Backups folder takes, in total and by kind (largest first).
+#[derive(Debug, Default)]
+pub struct BackupUsage { pub total: u64, pub parts: Vec<(&'static str, u64)> }
+pub fn backup_usage(state_file: &Path) -> BackupUsage {
+    let Ok(root) = backups_root(state_file) else { return BackupUsage::default() };
+    let mut parts: Vec<(&'static str, u64)> = Vec::new();
+    for item in walkdir::WalkDir::new(&root).follow_links(false).into_iter().flatten().filter(|item| item.file_type().is_file()) {
+        let size = item.metadata().map(|meta| meta.len()).unwrap_or(0);
+        let bucket = item.path().strip_prefix(&root).ok().and_then(|relative| relative.components().next()).map(|first| first.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        let kind = if bucket.starts_with("deploy-") || bucket.starts_with("undeploy-") || bucket.starts_with("restore-") { tr!("deployment snapshots") }
+            else if bucket.starts_with("vanilla-") || bucket.starts_with("originals-") { tr!("game and config originals") }
+            else if bucket.starts_with("configs-") { tr!("edited configs") } else { "INI" };
+        match parts.iter_mut().find(|(name, _)| *name == kind) { Some((_, total)) => *total += size, None => parts.push((kind, size)) }
+    }
+    parts.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    BackupUsage { total: parts.iter().map(|(_, size)| size).sum(), parts }
+}
+
+/// Delete the given backups (paths from [`list_backups`]; anything else is refused, so the originals that undeploy puts back can never
+/// be removed here). Folders left empty go too.
+pub fn delete_backups(state_file: &Path, paths: &[PathBuf]) -> Result<String> {
+    let result = delete_backups_unlogged(state_file, paths);
+    crate::activity::logged(state_file, "Delete backups", result, |message| message.clone())
+}
+fn delete_backups_unlogged(state_file: &Path, paths: &[PathBuf]) -> Result<String> {
+    anyhow::ensure!(!paths.is_empty(), "{}", tr!("no backups are selected"));
+    let root = backups_root(state_file)?;
+    let listed: HashSet<PathBuf> = list_backups(state_file, None)?.into_iter().map(|entry| entry.path).collect();
+    for path in paths { anyhow::ensure!(listed.contains(path), "{}", tr!("{path} is not a backup listed on the Backups page", path = path.display())); }
+    let mut freed = 0;
+    for path in paths {
+        freed += fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        fs::remove_file(path)?;
+        let mut folder = path.parent();
+        while let Some(dir) = folder.filter(|dir| *dir != root && dir.starts_with(&root)) {
+            if fs::remove_dir(dir).is_err() { break; }
+            folder = dir.parent();
+        }
+    }
+    Ok(tr!("Deleted {count} backup(s), freeing {size}", count = paths.len(), size = crate::library::format_size(freed)))
 }
 
 #[derive(Debug)]
@@ -1423,6 +1476,38 @@ mod tests {
         let kept = list_backups(&f.state_file, None).unwrap().into_iter().filter(|e| e.label.starts_with("restore-")).collect::<Vec<_>>();
         assert_eq!(kept.len(), 1, "the file that was replaced is saved under restore-<stamp>");
         assert_eq!(fs::read_to_string(&kept[0].path).unwrap(), "version two");
+    }
+
+    #[test]
+    fn listed_backups_can_be_deleted_together_but_originals_never_and_usage_is_counted_by_kind() {
+        let mut f = fixture();
+        f.state.virtual_mode = false;
+        f.add_loose("A", &[("a.txt", "one"), ("b.txt", "bee")]);
+        f.deploy().unwrap();
+        fs::write(f.dir.path().join("lib/A/a.txt"), "one more").unwrap();
+        fs::write(f.dir.path().join("lib/A/b.txt"), "bee more").unwrap();
+        f.deploy().unwrap();
+        let root = backups_root(&f.state_file).unwrap();
+        let original = root.join("vanilla-100-1/Meshes/vanilla.nif");
+        fs::create_dir_all(original.parent().unwrap()).unwrap();
+        fs::write(&original, "vanilla").unwrap();
+        let listed: Vec<PathBuf> = list_backups(&f.state_file, None).unwrap().into_iter().map(|entry| entry.path).collect();
+        assert_eq!(listed.len(), 2, "the two snapshot files, not the original");
+        let usage = backup_usage(&f.state_file);
+        assert_eq!(usage.total, 3 + 3 + 7);
+        assert_eq!(usage.parts, [("game and config originals", 7), ("deployment snapshots", 6)]);
+        assert!(delete_backups(&f.state_file, std::slice::from_ref(&original)).unwrap_err().to_string().contains("not a backup listed"));
+        assert!(original.is_file());
+        let message = delete_backups(&f.state_file, &listed).unwrap();
+        assert_eq!(message, "Deleted 2 backup(s), freeing 6 B");
+        assert!(list_backups(&f.state_file, None).unwrap().is_empty() && fs::read_dir(&root).unwrap().count() == 1, "the emptied snapshot folder went too");
+        // past 60 GB the health check warns (a sparse file takes no real space)
+        let big = root.join("deploy-9/huge.ba2");
+        fs::create_dir_all(big.parent().unwrap()).unwrap();
+        fs::File::create(&big).unwrap().set_len(61_000_000_000).unwrap();
+        let findings = crate::health::check(&f.state, &f.state_file, crate::health::Scan::Cheap);
+        let backups = findings.iter().find(|finding| finding.title == "Backups").unwrap();
+        assert!(backups.level == crate::health::Level::Warn && backups.detail.contains("over the 60 GB limit") && backups.detail.contains("deployment snapshots"), "{backups:?}");
     }
 
     #[test]

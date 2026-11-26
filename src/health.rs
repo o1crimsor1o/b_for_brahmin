@@ -49,6 +49,7 @@ pub fn report(findings: &[Finding]) -> (String, i32) {
 pub fn check(state: &State, state_file: &Path, scan: Scan) -> Vec<Finding> {
     let mut findings = Vec::new();
     environment(state, &mut findings);
+    if state.library_dir.is_none() { findings.push(Finding::new(Level::Info, tr!("Library folder"), tr!("Your mods are in {path}, a hidden folder. Settings can move them somewhere easier, such as ~/fo76mods", path = crate::library::mods_dir(state, state_file).display())).go(Feature::Settings)); }
     let waiting = crate::downloads::pending(state);
     if !waiting.is_empty() { findings.push(Finding::new(Level::Info, tr!("Downloads"), crate::downloads::summary(&waiting)).go(Feature::Mods)); }
     if let Some(update) = crate::updates::pending(state) { findings.push(Finding::new(Level::Warn, tr!("Game update"), update.message()).go(Feature::Mods)); }
@@ -155,7 +156,7 @@ fn deployment(state: &State, out: &mut Vec<Finding>) {
     }
     // a linked file whose library copy changed since it was deployed: something (a game update, "verify files", another tool) wrote
     // through the link into the library
-    let written: Vec<&DeployedFile> = state.deployed_files.iter().filter(|deployed| deployed.symlink_target.as_deref().is_some_and(|source| deploy::source_changed(source, deployed))).collect();
+    let written: Vec<&DeployedFile> = state.deployed_files.iter().filter(|deployed| deployed.symlink_target.as_deref().is_some_and(|source| deploy::source_changed(source, deployed) && !state.attached_files.values().flatten().any(|file| file.source.canonicalize().ok().as_deref() == Some(source)))).collect();
     if let Some(first) = written.first() {
         out.push(Finding::new(Level::Warn, tr!("Library files"), tr!("{count} library file(s) changed while linked into the game, such as {path}. If you did not edit them, a game update or another program wrote through the link; reinstall that mod", count = written.len(), path = first.path.display())).go(Feature::Mods));
     }
@@ -291,7 +292,13 @@ fn conflicts(state: &State, scan: Scan, out: &mut Vec<Finding>) {
 fn backups(state_file: &Path, out: &mut Vec<Finding>) {
     let count = state_file.parent().map(|parent| parent.join("Backups")).filter(|path| path.is_dir())
         .map(|path| walkdir::WalkDir::new(path).follow_links(false).into_iter().filter_map(|entry| entry.ok()).filter(|entry| entry.file_type().is_file()).count()).unwrap_or(0);
-    out.push(Finding::new(Level::Info, tr!("Backups"), tr!("{count} backup file(s) stored", count)).go(Feature::Backups));
+    let usage = deploy::backup_usage(state_file);
+    let parts = usage.parts.iter().map(|(kind, size)| format!("{kind} {}", crate::library::format_size(*size))).collect::<Vec<_>>().join(", ");
+    if usage.total > deploy::BACKUP_WARNING_BYTES {
+        out.push(Finding::new(Level::Warn, tr!("Backups"), tr!("{count} backup file(s) use {size} ({parts}), over the 60 GB limit; delete old ones on the Backups page", count, size = crate::library::format_size(usage.total), parts)).go(Feature::Backups));
+    } else {
+        out.push(Finding::new(Level::Info, tr!("Backups"), tr!("{count} backup file(s), {size}", count, size = crate::library::format_size(usage.total))).go(Feature::Backups));
+    }
 }
 
 #[cfg(test)]
@@ -622,10 +629,10 @@ mod tests {
     #[test]
     fn the_backup_count_comes_from_the_state_folder() {
         let f = env();
-        assert_eq!(one(&f.full(), "Backups").detail, "0 backup file(s) stored");
+        assert_eq!(one(&f.full(), "Backups").detail, "0 backup file(s), 0 B");
         f.dir.write("state/Backups/ini-1-Fallout76Custom.ini.bak", b"x");
         f.dir.write("state/Backups/deploy-2/a.txt", b"x");
-        assert_eq!(one(&f.full(), "Backups").detail, "2 backup file(s) stored");
+        assert_eq!(one(&f.full(), "Backups").detail, "2 backup file(s), 2 B");
         assert_eq!(one(&f.full(), "Backups").goto, Some(Feature::Backups));
     }
 

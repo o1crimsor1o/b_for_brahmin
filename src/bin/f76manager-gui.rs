@@ -4,7 +4,7 @@ use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, updates, downloads, details, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, anim, ba2, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -37,6 +37,13 @@ struct GuiApp {
     mod_details: Option<details::Details>,
     /// The app icon as a texture, for the Settings page.
     logo: Option<egui::TextureHandle>,
+    /// The attach-files window: the mod and the files offered to it, with ticks.
+    attach: Option<(usize, Vec<attached::Choice>)>,
+    /// The config editor window: the file, its kind and the text being edited.
+    config_edit: Option<(PathBuf, configs::Kind, String)>,
+    /// Backups ticked for deletion, and whether the delete is waiting for a confirmation.
+    backup_marked: std::collections::BTreeSet<usize>, confirm_delete_backups: bool, /// The Backups folder's size, read with the list.
+    backup_total: u64,
     /// Folder inside a mod that Add files puts files into; empty means the mod's top level.
     add_into: String,
     activity: Vec<activity::Entry>,
@@ -53,6 +60,7 @@ impl GuiApp {
         let _ = fs::create_dir_all(data.data_dir());
         let state_file = data.data_dir().join("state.json");
         let mut state: State = fs::read(&state_file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        if !state_file.exists() { state.library_dir = library::home_library(); }
         let migration = migrate_legacy_library(&mut state, data.data_dir());
         if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
         if state.prefix.as_ref().is_none_or(|prefix| !(prefix.join("drive_c").is_dir() || prefix.join("Documents").is_dir() || prefix.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
@@ -88,7 +96,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -115,7 +123,7 @@ impl GuiApp {
             Err(error) => self.notice = tr!("Library scan failed: {error}", error = format!("{error:#}")),
         }
     }
-    fn mods_dir(&self) -> PathBuf { library::mods_dir(&self.state_file) }
+    fn mods_dir(&self) -> PathBuf { library::mods_dir(&self.state, &self.state_file) }
     fn save(&mut self) -> bool {
         let result = serde_json::to_vec_pretty(&self.state).map_err(anyhow::Error::from).and_then(|bytes| atomic_write(&self.state_file, &bytes));
         match result { Ok(()) => true, Err(error) => { self.notice = tr!("Could not save state: {error}", error = format!("{error:#}")); false } }
@@ -236,7 +244,8 @@ impl GuiApp {
     fn deploy(&mut self) -> anyhow::Result<()> { let report = deploy::deploy(&mut self.state, &self.state_file)?; self.notice = report.summary(); self.refresh_health(health::Scan::Cheap); Ok(()) }
     /// Deploy what is queued, then start the game through Steam. `run` starts the program; the button passes [`launch::spawn_detached`].
     fn launch_game(&mut self, run: impl FnOnce(&std::path::Path, &[String]) -> anyhow::Result<()>) {
-        let result = launch::launch(&mut self.state, &self.state_file, run);
+        let setup = self.state.launch_setup.clone().filter(|name| self.state.profiles.iter().any(|profile| &profile.name == name));
+        let result = launch::launch_setup(&mut self.state, &self.state_file, setup.as_deref(), run);
         self.refresh_health(health::Scan::Cheap);
         self.notice = match result { Ok(report) => report.summary(), Err(error) => tr!("Launch failed: {error}", error = format!("{error:#}")) };
     }
@@ -244,6 +253,8 @@ impl GuiApp {
     fn load_backups(&mut self) -> anyhow::Result<()> {
         self.backup_entries = deploy::list_backups(&self.state_file, self.state.prefix.as_deref())?;
         self.backup_index = 0;
+        self.backup_marked.clear(); self.confirm_delete_backups = false;
+        self.backup_total = deploy::backup_usage(&self.state_file).total;
         self.notice = tr!("Loaded {backup_entries} backup file(s)", backup_entries = self.backup_entries.len());
         Ok(())
     }
@@ -297,12 +308,32 @@ impl eframe::App for GuiApp {
                     if ui.selectable_label(self.page == feature, feature.name()).on_hover_text(feature.summary()).clicked() { self.open(feature); }
                 }
                 ui.separator();
+                if !self.state.profiles.is_empty() {
+                    let current = self.state.launch_setup.clone();
+                    let mut chosen = current.clone();
+                    egui::ComboBox::from_id_salt("launch-setup").selected_text(chosen.clone().unwrap_or_else(|| tr!("Current setup").into())).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut chosen, None, tr!("Current setup")).on_hover_text(tr!("Launch with the mods as they are now"));
+                        for profile in &self.state.profiles { ui.selectable_value(&mut chosen, Some(profile.name.clone()), &profile.name).on_hover_text(profiles::describe(profile)); }
+                    }).response.on_hover_text(tr!("The launch setup: a profile's mods, load order and settings are loaded and deployed before the game starts"));
+                    if chosen != current { self.state.launch_setup = chosen; self.save(); }
+                }
                 if ui.button(tr!("Launch game")).on_hover_text(tr!("Deploy any queued changes, then start Fallout 76 (Live or PTS, whichever the game folder is) through Steam")).clicked() { self.launch_game(launch::spawn_detached); }
             });
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.notice); });
         egui::CentralPanel::default().show(ctx, |ui| self.show(ui, self.page));
+        self.attach_window(ctx);
+        self.config_editor(ctx);
     }
+}
+
+/// The color of each kind of piece in the config editor, from the theme (kept readable on its surface).
+fn token_color(theme: &Theme, token: configs::Token) -> Color32 {
+    let pick = match token {
+        configs::Token::Section | configs::Token::Literal => theme.primary, configs::Token::Key => theme.accent, configs::Token::Text => theme.success,
+        configs::Token::Number => theme.warning, configs::Token::Comment | configs::Token::Punctuation => theme.text_muted, configs::Token::Value | configs::Token::Plain => theme.text,
+    };
+    readable(solid(pick, theme.surface), solid(theme.surface, theme.background), 3.0)
 }
 
 /// Where an ordering action is offered: next to the deploy buttons, or on every row.
@@ -319,6 +350,72 @@ fn row_button_text(action: OrderAction) -> &'static str {
 fn nav_features() -> Vec<Feature> { Feature::for_frontend(Frontend::Gui) }
 
 impl GuiApp {
+    /// The files of the library's Data folder offered to a mod: tick the ones it needs, edit INI and JSON files, save.
+    fn attach_window(&mut self, ctx: &egui::Context) {
+        let Some((index, mut choices)) = self.attach.take() else { return };
+        let name = self.state.mods.get(index).map(|entry| entry.name.clone()).unwrap_or_default();
+        let (mut keep, mut save, mut edit) = (true, false, None);
+        egui::Window::new(tr!("Attached files for {name}", name)).collapsible(false).default_width(560.0).show(ctx, |ui| {
+            ui.label(tr!("Files in {folder}, laid out like the game's Data folder. Ticked files are linked into the game while the mod is enabled.", folder = library::attached_root(&self.state, &self.state_file).display()));
+            ui.separator();
+            if choices.is_empty() { ui.label(tr!("No free files there yet. Put the mod's config files in that folder, then open this again.")); }
+            egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                for choice in choices.iter_mut() {
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut choice.attached, choice.path.display().to_string());
+                        if configs::kind_of(&choice.path).is_some() && ui.small_button(tr!("Edit")).clicked() { edit = Some(choice.path.clone()); }
+                    });
+                }
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(tr!("Save")).clicked() { save = true; }
+                if ui.button(tr!("Cancel")).clicked() { keep = false; }
+            });
+        });
+        if let Some(relative) = edit {
+            let path = library::attached_root(&self.state, &self.state_file).join(&relative);
+            match (configs::kind_of(&path), configs::open(&path)) { (Some(kind), Ok(text)) => self.config_edit = Some((path, kind, text)), (_, Err(error)) => self.notice = format!("{error:#}"), _ => {} }
+        }
+        if save {
+            let chosen: Vec<PathBuf> = choices.iter().filter(|choice| choice.attached).map(|choice| choice.path.clone()).collect();
+            match attached::set(&mut self.state, &self.state_file, index, &chosen) { Ok(message) => { self.notice = message; self.refresh_health(health::Scan::Cheap); } Err(error) => { self.notice = format!("{error:#}"); self.attach = Some((index, choices)); } }
+        } else if keep { self.attach = Some((index, choices)); }
+    }
+    /// An INI or JSON file open for editing, colored, with its problems listed under it. It cannot be saved while it has errors.
+    fn config_editor(&mut self, ctx: &egui::Context) {
+        let Some((path, kind, mut text)) = self.config_edit.take() else { return };
+        let theme = self.active_theme();
+        let problems = configs::check(kind, &text);
+        let blocked = problems.iter().any(|problem| problem.error);
+        let (mut keep, mut save) = (true, false);
+        let title = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        egui::Window::new(tr!("Edit {name}", name = title)).id(egui::Id::new("config-editor")).default_size([720.0, 520.0]).show(ctx, |ui| {
+            ui.small(path.display().to_string());
+            let mut layouter = |ui: &egui::Ui, text: &str, wrap: f32| {
+                let mut job = egui::text::LayoutJob::default();
+                let font = egui::FontId::monospace(15.0);
+                for line in text.split_inclusive('\n') {
+                    let body = line.strip_suffix('\n').unwrap_or(line);
+                    for (range, token) in configs::highlight(kind, body) { job.append(&body[range], 0.0, egui::TextFormat { font_id: font.clone(), color: token_color(&theme, token), ..Default::default() }); }
+                    if line.ends_with('\n') { job.append("\n", 0.0, egui::TextFormat { font_id: font.clone(), ..Default::default() }); }
+                }
+                job.wrap.max_width = wrap;
+                ui.fonts(|fonts| fonts.layout_job(job))
+            };
+            egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_width(f32::INFINITY).desired_rows(20).layouter(&mut layouter));
+            });
+            if problems.is_empty() { ui.label(RichText::new(tr!("No problems found")).color(token_color(&theme, configs::Token::Text))); }
+            for problem in &problems { ui.label(RichText::new(problem.text()).color(if problem.error { color32(theme.danger) } else { self.warn_color() })); }
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!blocked, egui::Button::new(tr!("Save"))).on_disabled_hover_text(tr!("Fix the errors first")).clicked() { save = true; }
+                if ui.button(tr!("Close")).clicked() { keep = false; }
+            });
+        });
+        if save { match configs::save(&self.state_file, &path, &text) { Ok(message) => { self.notice = message; keep = false; } Err(error) => self.notice = format!("{error:#}") } }
+        if keep { self.config_edit = Some((path, kind, text)); }
+    }
     fn open(&mut self, feature: Feature) {
         self.page = feature;
         match feature {
@@ -571,6 +668,7 @@ impl GuiApp {
         let mut add_request: Option<(usize, Vec<PathBuf>)> = None;
         let mut replace_request: Option<(usize, bool)> = None;
         let mut details_request: Option<usize> = None;
+        let mut attach_request: Option<usize> = None;
         let drag_color = color32(self.active_theme().primary);
         egui::ScrollArea::vertical().show(ui, |ui| {
             let mut changed = false;
@@ -620,7 +718,12 @@ impl GuiApp {
                         });
                     } else { ui.label("—"); }
                     let mut may_replace = self.state.may_replace_game_files(&self.state.mods[index].name);
-                    if ui.checkbox(&mut may_replace, tr!("may replace")).on_hover_text(tr!("Let this mod replace files the game shipped. The game's file is backed up first (with the Steam build id) and put back when you undeploy or disable the mod")).changed() { replace_request = Some((index, may_replace)); }
+                    let attached_count = attached::of(&self.state, &self.state.mods[index].name).len();
+                    ui.horizontal(|ui| {
+                        let label = if attached_count == 0 { tr!("Attach…").to_string() } else { tr!("Attached ({count})…", count = attached_count).to_string() };
+                        if ui.small_button(label).on_hover_text(tr!("Choose config and other loose files from the library's Data folder that this mod needs")).clicked() { attach_request = Some(index); }
+                        if ui.checkbox(&mut may_replace, tr!("may replace")).on_hover_text(tr!("Let this mod replace files the game shipped. The game's file is backed up first (with the Steam build id) and put back when you undeploy or disable the mod")).changed() { replace_request = Some((index, may_replace)); }
+                    });
                     if !self.state.mods[index].enabled && ui.small_button(tr!("Move to trash")).clicked() { remove_index = Some(index); }
                     else if self.state.mods[index].enabled { ui.label(tr!("disable first")); }
                     ui.end_row();
@@ -667,6 +770,7 @@ impl GuiApp {
             }
         }
         if let Some((index, sources)) = add_request { self.add_files(index, sources); }
+        if let Some(index) = attach_request { match attached::choices(&self.state, &self.state_file, index) { Ok(choices) => self.attach = Some((index, choices)), Err(error) => self.notice = format!("{error:#}") } }
         if let Some(index) = details_request { match details::of(&self.state, index) { Ok(found) => self.mod_details = Some(found), Err(error) => self.notice = format!("{error:#}") } }
         if let Some((index, allow)) = replace_request { self.notice = library::set_replace_game_files(&mut self.state, &self.state_file, index, allow).unwrap_or_else(|error| format!("{error:#}")); }
         if let Some(index) = remove_index { if let Err(error) = self.remove_mod(index) { self.notice = tr!("Could not move mod to trash: {error}", error = format!("{error:#}")); } }
@@ -944,7 +1048,7 @@ impl GuiApp {
                 ui.label(value);
                 ui.horizontal(|ui| {
                     match setting {
-                        Setting::GameDir | Setting::Prefix => { if ui.button(tr!("Choose…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Path(*setting, Some(path))); } } }
+                        Setting::GameDir | Setting::Prefix | Setting::Library => { if ui.button(tr!("Choose…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Path(*setting, Some(path))); } } }
                         Setting::Language => {
                             let chosen = self.state.language.as_deref().and_then(i18n::Language::from_code);
                             egui::ComboBox::from_id_salt("language").selected_text(chosen.map_or(tr!("Automatic"), |language| language.native_name())).show_ui(ui, |ui| {
@@ -983,7 +1087,7 @@ impl GuiApp {
         ui.separator();
         ui.label(RichText::new(tr!("Where the manager keeps its files")).strong());
         egui::Grid::new("locations-grid").show(ui, |ui| {
-            for (label, path) in settings::locations(&self.state_file) { ui.label(label); ui.label(RichText::new(path.display().to_string()).monospace()); ui.end_row(); }
+            for (label, path) in settings::locations(&self.state, &self.state_file) { ui.label(label); ui.label(RichText::new(path.display().to_string()).monospace()); ui.end_row(); }
         });
     }
     fn activity_page(&mut self, ui: &mut egui::Ui) {
@@ -1020,11 +1124,28 @@ impl GuiApp {
                 if ui.button(tr!("Cancel")).clicked() { self.pending_restore = None; }
             }
         });
+        ui.horizontal(|ui| {
+            let all = !self.backup_entries.is_empty() && self.backup_marked.len() == self.backup_entries.len();
+            if ui.button(if all { tr!("Select none") } else { tr!("Select all") }).clicked() { self.backup_marked = if all { Default::default() } else { (0..self.backup_entries.len()).collect() }; self.confirm_delete_backups = false; }
+            if self.confirm_delete_backups {
+                if ui.button(RichText::new(tr!("Delete {count} for good", count = self.backup_marked.len())).color(self.warn_color())).clicked() {
+                    let paths: Vec<PathBuf> = self.backup_marked.iter().filter_map(|index| self.backup_entries.get(*index)).map(|entry| entry.path.clone()).collect();
+                    match deploy::delete_backups(&self.state_file, &paths) { Ok(message) => { self.load_backups().ok(); self.notice = message; self.refresh_health(health::Scan::Cheap); } Err(error) => self.notice = format!("{error:#}") }
+                    self.backup_marked.clear(); self.confirm_delete_backups = false;
+                }
+                if ui.button(tr!("Cancel")).clicked() { self.confirm_delete_backups = false; }
+            } else if ui.add_enabled(!self.backup_marked.is_empty(), egui::Button::new(tr!("Delete selected ({count})", count = self.backup_marked.len()))).clicked() { self.confirm_delete_backups = true; }
+            ui.label(tr!("All backups: {size}", size = library::format_size(self.backup_total)));
+        });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (index, entry) in self.backup_entries.iter().enumerate() {
                 let kind = match entry.kind { BackupKind::Ini => "INI", BackupKind::Deployment => "DEPLOY" };
-                if ui.selectable_label(self.backup_index == index, format!("{kind} • {}", entry.label)).clicked() { self.backup_index = index; }
+                ui.horizontal(|ui| {
+                    let mut marked = self.backup_marked.contains(&index);
+                    if ui.checkbox(&mut marked, "").changed() { if marked { self.backup_marked.insert(index); } else { self.backup_marked.remove(&index); } self.confirm_delete_backups = false; }
+                    if ui.selectable_label(self.backup_index == index, format!("{kind} • {}", entry.label)).clicked() { self.backup_index = index; }
+                });
             }
         });
         if self.backup_entries.is_empty() { ui.label(tr!("No INI or deployment backups found.")); }
@@ -1577,6 +1698,22 @@ mod gui_feature_tests {
         assert_eq!(app.anim_texture.as_ref().map(|(drawn, _)| drawn.1), Some(0), "frame 0 is drawn");
         app.inspect_ba2(0).unwrap();
         assert!(app.ba2_anim.is_none() && app.anim_texture.is_none(), "inspecting again clears it");
+    }
+
+    #[test]
+    fn the_attach_window_and_the_config_editor_draw_and_a_broken_file_is_not_saved() {
+        let sandbox = Sandbox::new("attach-edit");
+        let mut app = sandbox.app(&[]);
+        let file = sandbox.0.join("lib/Data/x.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "{\"a\": 1}").unwrap();
+        app.attach = Some((0, vec![attached::Choice { path: PathBuf::from("x.json"), attached: true }]));
+        app.config_edit = Some((file.clone(), configs::Kind::Json, "{\"a\": }".into()));
+        app.state.profiles.push(f76manager_tui::Profile { name: "No mods".into(), enabled: Vec::new(), order: Vec::new(), settings: None });
+        let ctx = egui::Context::default();
+        for _ in 0..2 { let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::TopBottomPanel::top("nav").show(ctx, |ui| { let _ = &ui; }); app.attach_window(ctx); app.config_editor(ctx); }); }
+        assert!(app.config_edit.is_some() && app.attach.is_some(), "both stay open until closed");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\": 1}", "nothing is written by drawing");
     }
 
     #[test]

@@ -14,13 +14,13 @@ use std::{fs, path::{Path, PathBuf}};
 pub const DEPLOY_BACKUPS_KEPT: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting { GameDir, Prefix, Redetect, DeployMode, Language, SevenZip, Downloads, EmptyTrash, PruneBackups, ClearActivity, Reset }
+pub enum Setting { GameDir, Prefix, Library, Redetect, DeployMode, Language, SevenZip, Downloads, EmptyTrash, PruneBackups, ClearActivity, Reset }
 
 impl Setting {
-    pub const ALL: [Setting; 11] = [Setting::GameDir, Setting::Prefix, Setting::Redetect, Setting::DeployMode, Setting::Language, Setting::SevenZip, Setting::Downloads, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
+    pub const ALL: [Setting; 12] = [Setting::GameDir, Setting::Prefix, Setting::Library, Setting::Redetect, Setting::DeployMode, Setting::Language, Setting::SevenZip, Setting::Downloads, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
     pub fn label(self) -> &'static str {
         match self {
-            Self::GameDir => tr!("Game folder"), Self::Prefix => tr!("Proton/Wine prefix"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
+            Self::GameDir => tr!("Game folder"), Self::Prefix => tr!("Proton/Wine prefix"), Self::Library => tr!("Mod library"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
             Self::SevenZip => tr!("7-Zip program"), Self::Downloads => tr!("Downloads folder"), Self::EmptyTrash => tr!("Empty the Trash"), Self::PruneBackups => tr!("Remove old deployment backups"),
             Self::ClearActivity => tr!("Clear the activity log"), Self::Reset => tr!("Reset settings"),
         }
@@ -29,6 +29,7 @@ impl Setting {
         match self {
             Self::GameDir => tr!("The folder with Fallout76.exe and Data. Cannot change while files are deployed"),
             Self::Prefix => tr!("Where the INI files live (Documents/My Games/Fallout 76). Cannot change while files are deployed"),
+            Self::Library => tr!("Where your mods are kept. Changing it moves them there and updates the game's links; files attached to mods go in its Data folder"),
             Self::Redetect => tr!("Find the game folder and prefix again through Steam and the other launchers"),
             Self::DeployMode => tr!("Symlinks into Data, or copies. Applies on the next deploy"),
             Self::Language => tr!("The interface language. Automatic follows LANG"),
@@ -41,15 +42,15 @@ impl Setting {
         }
     }
     /// A path is typed or picked for it.
-    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::SevenZip | Self::Downloads) }
+    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::Library | Self::SevenZip | Self::Downloads) }
     /// It deletes something or undoes choices, so the interfaces ask first.
     pub fn needs_confirmation(self) -> bool { matches!(self, Self::EmptyTrash | Self::PruneBackups | Self::ClearActivity | Self::Reset) }
 }
 
 /// Where the manager keeps its own files, for the Settings page.
-pub fn locations(state_file: &Path) -> Vec<(&'static str, PathBuf)> {
+pub fn locations(state: &State, state_file: &Path) -> Vec<(&'static str, PathBuf)> {
     let dir = state_file.parent().unwrap_or(Path::new(".")).to_path_buf();
-    vec![(tr!("State file"), state_file.to_path_buf()), (tr!("Mod library"), library::mods_dir(state_file)), ("Trash", library::trash_dir(state_file)),
+    vec![(tr!("State file"), state_file.to_path_buf()), (tr!("Mod library"), library::mods_dir(state, state_file)), ("Trash", library::trash_dir(state_file)),
         ("Backups", dir.join("Backups")), ("Activity log", activity::log_path(state_file)), ("Themes", theme::themes_dir(state_file))]
 }
 
@@ -73,6 +74,7 @@ pub fn values(state: &State, state_file: &Path) -> Vec<(Setting, String)> {
     Setting::ALL.into_iter().map(|setting| (setting, match setting {
         Setting::GameDir => shown(&state.game_dir, tr!("not set")),
         Setting::Prefix => shown(&state.prefix, tr!("not set")),
+        Setting::Library => library::mods_dir(state, state_file).display().to_string(),
         Setting::Redetect => String::new(),
         Setting::DeployMode => if state.virtual_mode { "symlinks".into() } else { "copies".into() },
         Setting::Language => language_value(state.language.as_deref(), &|name| std::env::var_os(name)),
@@ -128,6 +130,10 @@ fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, pat
             if let Some(path) = &path { anyhow::ensure!(archive::is_executable(path), "{} is not an executable program", path.display()); }
             state.seven_zip = path.clone();
             save(state, state_file, before, match path { Some(path) => tr!("7-Zip program set to {path}", path = path.display()), None => "7-Zip is found on PATH again".into() })
+        }
+        Setting::Library => {
+            let path = path.context(tr!("choose the folder for the mod library"))?;
+            library::move_library(state, state_file, &path)
         }
         Setting::Downloads => {
             if let Some(path) = &path { anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display()); }

@@ -3,6 +3,40 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.34.0 (2026-11-26)
+
+### Added
+
+- The mod library folder is a setting. New installs use `~/fo76mods`;
+  existing ones keep their folder until moved, and the health check points
+  at the setting. Moving moves every mod and rewrites the game's symlinks in
+  place, so nothing needs deploying again.
+- Attached config files: files in the library's `Data` folder (laid out like
+  the game's) can be attached to a mod (`c` on the TUI Mods page, **Attach…**
+  in the GUI). They are linked into the game while the mod is enabled and
+  removed when it is disabled, and editing them needs no redeploy.
+- Importing a package that contains BA2s splits it: each BA2 becomes an
+  archive mod and the other files are attached to the main one. Before, such
+  a package became a loose-file mod whose BA2 was never added to the INI
+  lists.
+- Config editing with checks: `e` in the TUI picker uses `$EDITOR`; the GUI
+  has an editor with syntax colors. INI and JSON problems are listed by line,
+  files with errors are not saved, and the old file is backed up.
+- Launch setups: pick a profile (or the current setup) at launch; its mods,
+  order and settings are loaded and deployed before the game starts.
+- Backups: the health check shows their size and warns above 60 GB; several
+  can be deleted at once (Space/M/D in the TUI, tick boxes in the GUI).
+  The originals that undeploy puts back cannot be deleted there.
+
+### Changed
+
+- Removing a mod to the Trash also works when the library is on another
+  drive.
+
+### Removed
+
+- The GitHub release workflow (it costs money); build and test locally.
+
 ## 0.33.1 (2026-11-26)
 
 ### Fixed

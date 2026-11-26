@@ -117,7 +117,7 @@ fn add_files_unlogged(state: &mut State, state_file: &Path, name: &str, sources:
     let bundle = find(state, name)?.clone();
     let extras = bundle.extras_name();
     if mod_index(state, &extras).is_none() {
-        let folder = library::mods_dir(state_file).join(&extras);
+        let folder = library::mods_dir(state, state_file).join(&extras);
         anyhow::ensure!(!folder.exists(), "{} already exists in the library but is not a mod", folder.display());
         fs::create_dir_all(&folder)?;
         let load_order = state.mods.iter().map(|entry| entry.load_order).max().unwrap_or(0) + 1;
@@ -151,7 +151,7 @@ fn build_unlogged(state: &mut State, state_file: &Path, name: &str) -> Result<St
     anyhow::ensure!(!bundle.members.is_empty(), "the bundle {} has no members; add mods to it first", bundle.name);
     let mut members: Vec<ModEntry> = bundle.members.iter().map(|member| mod_index(state, member).map(|index| state.mods[index].clone()).with_context(|| format!("the member {member} is no longer in the library; take it out of the bundle"))).collect::<Result<_>>()?;
     members.sort_by_key(|entry| entry.load_order);
-    let library_dir = library::mods_dir(state_file);
+    let library_dir = library::mods_dir(state, state_file);
     fs::create_dir_all(&library_dir)?;
     let staging = library_dir.join(format!(".bundle-{}", nanos()));
     fs::create_dir(&staging)?;
@@ -301,7 +301,7 @@ mod tests {
         add_member(&mut state, &state_file, "Scenery", fixes).unwrap();
         let message = build(&mut state, &state_file, "scenery").unwrap();
         assert!(message.starts_with("Built the bundle Scenery: 2 file(s) from 2 mod(s) into Scenery - Bundle.ba2"), "{message}");
-        let archive = library::mods_dir(&state_file).join("Scenery - Bundle.ba2");
+        let archive = library::legacy_mods_dir(&state_file).join("Scenery - Bundle.ba2");
         assert_eq!(entries(&archive), ["meshes/pebble.nif", "meshes/rock.nif"], "one rock.nif: the later member's");
         let extracted = dir.path().join("check");
         ba2::extract(&archive, &extracted).unwrap();
@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(state.bundles[0].archives, ["Pack - Bundle.ba2", "Pack - Bundle - Textures.ba2"]);
         let order: Vec<_> = state.mods.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(order, ["A", "Pack - Bundle.ba2", "Last", "Tex", "Pack - Bundle - Textures.ba2"], "the rebuilt archive keeps its place; the new one joins the end");
-        assert_eq!(entries(&library::mods_dir(&state_file).join("Pack - Bundle - Textures.ba2")), ["textures/t.dds"]);
+        assert_eq!(entries(&library::legacy_mods_dir(&state_file).join("Pack - Bundle - Textures.ba2")), ["textures/t.dds"]);
     }
 
     #[test]
@@ -340,9 +340,9 @@ mod tests {
         let a = loose(&dir, &mut state, &state_file, "A", &[("Meshes/a.nif", "a")]);
         add_member(&mut state, &state_file, "Pack", a).unwrap();
         build(&mut state, &state_file, "Pack").unwrap();
-        let archive = library::mods_dir(&state_file).join("Pack - Bundle.ba2");
+        let archive = library::legacy_mods_dir(&state_file).join("Pack - Bundle.ba2");
         let first = fs::read(&archive).unwrap();
-        let member = library::mods_dir(&state_file).join("A");
+        let member = library::legacy_mods_dir(&state_file).join("A");
         std::os::unix::fs::symlink(member.join("Meshes/a.nif"), member.join("Meshes/link.nif")).unwrap();
         state.bundles[0].stale = true;
         let before = names(&state);
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(fs::read(&archive).unwrap(), first, "the previous build is untouched");
         assert_eq!(names(&state), before);
         assert!(state.bundles[0].stale);
-        assert!(fs::read_dir(library::mods_dir(&state_file)).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().starts_with('.')), "no staging folder is left behind");
+        assert!(fs::read_dir(library::legacy_mods_dir(&state_file)).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().starts_with('.')), "no staging folder is left behind");
     }
 
     #[test]
@@ -363,7 +363,7 @@ mod tests {
         let message = dissolve(&mut state, &state_file, "Pack").unwrap();
         assert!(message.starts_with("Dissolved the bundle Pack: 1 archive(s) moved to the Trash and 1 member(s) enabled again"), "{message}");
         assert_eq!(names(&state), [("A".into(), true)]);
-        assert!(state.bundles.is_empty() && !library::mods_dir(&state_file).join("Pack - Bundle.ba2").exists());
+        assert!(state.bundles.is_empty() && !library::legacy_mods_dir(&state_file).join("Pack - Bundle.ba2").exists());
         assert!(fs::read_dir(library::trash_dir(&state_file)).unwrap().count() == 1);
     }
 
@@ -399,7 +399,7 @@ mod tests {
         assert!(message.starts_with("Added 1 and replaced 0 file(s) in Pack - Extra files") && message.ends_with("build the bundle Pack to pack them"), "{message}");
         assert_eq!(state.bundles[0].members, ["A", "Pack - Extra files"]);
         build(&mut state, &state_file, "Pack").unwrap();
-        assert_eq!(entries(&library::mods_dir(&state_file).join("Pack - Bundle.ba2")), ["meshes/a.nif", "meshes/b.nif"]);
+        assert_eq!(entries(&library::legacy_mods_dir(&state_file).join("Pack - Bundle.ba2")), ["meshes/a.nif", "meshes/b.nif"]);
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub struct Details {
     pub overridden_by: Vec<(String, usize)>,
     /// Files other mods also ship with identical contents.
     pub identical: usize,
+    /// Loose files attached to the mod, by their path under `Data`.
+    pub attached: Vec<PathBuf>,
 }
 
 impl Details {
@@ -39,6 +41,7 @@ impl Details {
                 tr!("Conflicts: {parts}", parts = parts.join("; "))
             }
         });
+        if !self.attached.is_empty() { lines.push(tr!("Attached files: {files}", files = self.attached.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", "))); }
         if self.identical > 0 { lines.push(tr!("{count} file(s) also shipped identically by other mods (harmless)", count = self.identical)); }
         lines
     }
@@ -95,7 +98,7 @@ pub fn of(state: &State, index: usize) -> Result<Details> {
         for name in &conflict.mods[..at] { *overrides.entry(name.clone()).or_default() += 1; }
         for name in &conflict.mods[at + 1..] { *overridden_by.entry(name.clone()).or_default() += 1; }
     }
-    Ok(Details { name: entry.name.clone(), kind, files: files.len(), bytes, folders, game_files, overrides: overrides.into_iter().collect(), overridden_by: overridden_by.into_iter().collect(), identical })
+    Ok(Details { name: entry.name.clone(), kind, files: files.len(), bytes, folders, game_files, overrides: overrides.into_iter().collect(), overridden_by: overridden_by.into_iter().collect(), identical, attached: crate::attached::of(state, &entry.name).iter().map(|file| file.path.clone()).collect() })
 }
 
 #[cfg(test)]

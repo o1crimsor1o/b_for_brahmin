@@ -71,11 +71,36 @@ pub fn spawn_detached(program: &Path, args: &[String]) -> Result<()> {
 }
 
 #[derive(Debug)]
-pub struct LaunchReport { pub branch: Branch, pub deployed: Option<DeployReport> }
+pub struct LaunchReport { pub branch: Branch, pub deployed: Option<DeployReport>, /// The launch setup (profile) loaded first, if any.
+    pub setup: Option<String> }
 impl LaunchReport {
     pub fn summary(&self) -> String {
         let started = tr!("Asked Steam to start Fallout 76 ({name})", name = self.branch.name());
-        match &self.deployed { Some(report) => format!("{}. {started}", report.summary()), None => tr!("Deployment is up to date. {started}", started) }
+        let text = match &self.deployed { Some(report) => format!("{}. {started}", report.summary()), None => tr!("Deployment is up to date. {started}", started).to_string() };
+        match &self.setup { Some(setup) => format!("{}: {text}", tr!("With {setup}", setup)), None => text }
+    }
+}
+
+/// [`launch`] with a launch setup: the profile `setup` is loaded first (its enabled mods and load order, and its tweak and Pip-Boy
+/// values), so the deploy before starting brings the game folder and the INI archive lists in line with it. `None` starts the current
+/// setup. The choice is remembered for next time. Nothing is started when loading or deploying fails.
+pub fn launch_setup(state: &mut State, state_file: &Path, setup: Option<&str>, run: impl FnOnce(&Path, &[String]) -> Result<()>) -> Result<LaunchReport> {
+    let result = launch_setup_with_path(state, state_file, setup, &std::env::var_os("PATH").unwrap_or_default(), run);
+    crate::activity::logged(state_file, "Launch", result, |value| value.summary())
+}
+fn launch_setup_with_path(state: &mut State, state_file: &Path, setup: Option<&str>, path_var: &OsStr, run: impl FnOnce(&Path, &[String]) -> Result<()>) -> Result<LaunchReport> {
+    {
+        state.launch_setup = setup.map(str::to_string);
+        if let Some(name) = setup {
+            let backups = state_file.parent().context(tr!("state directory missing"))?.join("Backups");
+            let loaded = crate::profiles::load_profile(state, name, false, &backups)?;
+            if let Some(error) = loaded.settings_error { anyhow::bail!("{}", tr!("could not apply the settings of {name}: {error}", name, error)); }
+            state.deployment_pending |= loaded.mods.changed;
+        }
+        state.save_to(state_file)?;
+        let mut report = launch_with_path(state, state_file, path_var, run)?;
+        report.setup = setup.map(str::to_string);
+        Ok(report)
     }
 }
 
@@ -95,7 +120,7 @@ fn launch_with_path(state: &mut State, state_file: &Path, path_var: &OsStr, run:
     let needs_deploy = state.deployment_pending || deploy::preview(state).map_or(true, |preview| !preview.is_empty());
     let deployed = if needs_deploy { Some(deploy::deploy(state, state_file).context(tr!("deploy failed, so the game was not started"))?) } else { None };
     run(&program, &args)?;
-    Ok(LaunchReport { branch, deployed })
+    Ok(LaunchReport { branch, deployed, setup: None })
 }
 
 #[cfg(test)]
@@ -185,6 +210,31 @@ mod tests {
         assert!(dir.path().join(PTS).join("Data/Meshes/Rocks.nif").exists());
         assert!(!state.deployment_pending);
         assert!(report.summary().starts_with("Deployed 1 files") && report.summary().ends_with("(PTS)"), "{}", report.summary());
+    }
+
+    #[test]
+    fn a_launch_setup_loads_its_profile_and_deploys_before_starting() {
+        let dir = TempDir::new("launch-setup");
+        fake_program(&dir, "steam");
+        manifest(&dir, Branch::Live, "Fallout76");
+        let mut state = game(&dir, LIVE);
+        add_loose_mod(&dir, &mut state, "Rocks");
+        let state_file = dir.path().join("state/state.json");
+        crate::profiles::save_profile(&mut state, "With rocks", false).unwrap();
+        state.mods[0].enabled = false;
+        crate::profiles::save_profile(&mut state, "No mods", false).unwrap();
+        let path = dir.path().join("bin").into_os_string();
+        let report = launch_setup_with_path(&mut state, &state_file, Some("With rocks"), &path, |_, _| Ok(())).unwrap();
+        assert!(state.mods[0].enabled && dir.path().join(LIVE).join("Data/Meshes/Rocks.nif").exists(), "the profile's mods are deployed");
+        assert!(report.summary().starts_with("With With rocks: Deployed 1 files"), "{}", report.summary());
+        assert_eq!(state.launch_setup.as_deref(), Some("With rocks"), "the choice is remembered");
+        launch_setup_with_path(&mut state, &state_file, Some("No mods"), &path, |_, _| Ok(())).unwrap();
+        assert!(!state.mods[0].enabled && !dir.path().join(LIVE).join("Data/Meshes/Rocks.nif").exists(), "switching setups takes the mods out again");
+        let started = RefCell::new(false);
+        assert!(launch_setup_with_path(&mut state, &state_file, Some("Gone"), &path, |_, _| { *started.borrow_mut() = true; Ok(()) }).is_err());
+        assert!(!started.into_inner(), "an unknown setup starts nothing");
+        launch_setup_with_path(&mut state, &state_file, None, &path, |_, _| Ok(())).unwrap();
+        assert_eq!(state.launch_setup, None);
     }
 
     #[test]
