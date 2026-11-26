@@ -4,7 +4,7 @@
 
 use crate::{deploy::{self, DeployReport}, shared_config::manifest_install_dir, State};
 use anyhow::{Context, Result};
-use std::{ffi::OsStr, fs, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{ffi::OsStr, path::{Path, PathBuf}, process::{Command, Stdio}};
 
 /// Which Steam app the configured game folder belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -42,11 +42,7 @@ pub fn detect_branch(root: &Path) -> Result<Branch> {
 
 /// The first executable called `name` in a `PATH`-style list of folders.
 pub fn find_program(name: &str, path_var: &OsStr) -> Option<PathBuf> {
-    std::env::split_paths(path_var).map(|dir| dir.join(name)).find(|candidate| is_executable(candidate))
-}
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    std::env::split_paths(path_var).map(|dir| dir.join(name)).find(|candidate| crate::archive::is_executable(candidate))
 }
 
 /// The command that hands `url` to Steam: the `steam` client when it is on `PATH`, otherwise `xdg-open`, which reaches Flatpak and
@@ -98,7 +94,7 @@ fn launch_with_path(state: &mut State, state_file: &Path, path_var: &OsStr, run:
 mod tests {
     use super::*;
     use crate::{test_util::TempDir, ArchiveList, ModEntry};
-    use std::{cell::RefCell, os::unix::fs::PermissionsExt};
+    use std::{cell::RefCell, fs, os::unix::fs::PermissionsExt};
 
     const LIVE: &str = "steamapps/common/Fallout76";
     const PTS: &str = "steamapps/common/Fallout 76 Playtest";

@@ -21,6 +21,7 @@ pub mod pipboy;
 pub mod profiles;
 pub mod theme;
 pub mod tweaks;
+pub mod settings;
 pub mod shared_config;
 pub mod stats;
 pub use shared_config::{bootstrap_ini_mods, clear_managed_archive_list, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, sync_managed_archive_list, IniBootstrap};
@@ -89,6 +90,8 @@ pub struct State {
     #[serde(default)] pub deployment_pending: bool,
     /// The Live or PTS install that is not active, with its own deployment record (see [`branches`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub parked_branches: Vec<branches::Parked>,
+    /// The 7-Zip program chosen in Settings; `None` looks for `7zz`, `7z` or `7za` on `PATH`.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub seven_zip: Option<PathBuf>,
 }
 fn default_virtual_mode() -> bool { true }
 impl State {
@@ -98,7 +101,7 @@ impl State {
     pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new() } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }

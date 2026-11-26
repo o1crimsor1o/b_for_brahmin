@@ -120,7 +120,7 @@ pub fn import_archive(state: &mut State, state_file: &Path, path: &Path) -> Resu
     crate::activity::logged(state_file, "Import", result, |value| value.message.clone())
 }
 fn import_archive_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
-    let imported = archive::import_archive(path, &mods_dir(state_file))?;
+    let imported = archive::import_archive_using(path, &mods_dir(state_file), state.seven_zip.as_deref())?;
     let name = imported.name.clone();
     let names = register(state, state_file, vec![(imported.name, imported.target, None)])?;
     Ok(Added { names, message: format!("Imported {name}. Deploy to apply it.") })

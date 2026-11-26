@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, health, launch, library, modlist, stats};
+use f76manager_tui::{activity, ba2, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -33,8 +33,8 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
         warn: paint(theme.warning, theme.surface), ok: paint(theme.success, theme.surface), error: paint(theme.danger, theme.surface),
     }
 }
-#[derive(Clone, Copy)] enum InputMode { ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
-struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>, activity: Vec<activity::Entry>,
+#[derive(Clone, Copy)] enum InputMode { SettingPath, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -90,7 +90,7 @@ impl App {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
         App { state, state_file, page: Feature::Dashboard, selected: 0, notice: "F76 Manager - Linux TUI, press ? for keys".into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
-            health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(),
+            health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
             themes, theme_warnings, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)) }
     }
@@ -105,6 +105,38 @@ impl App {
         self.notice = branches::switch_here(&mut self.state, &self.state_file, to)?;
         self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_path = None; self.ini_content.clear();
         self.refresh_health_quietly();
+        Ok(())
+    }
+    fn selected_setting(&self) -> Setting { Setting::ALL[self.selected.min(Setting::ALL.len() - 1)] }
+    /// Enter on Settings: type a path, ask before a destructive action, or run the action.
+    fn setting_choose(&mut self) {
+        let setting = self.selected_setting();
+        if setting.takes_path() {
+            self.editing_setting = Some(setting);
+            self.input_mode = InputMode::SettingPath;
+            let current = match setting { Setting::GameDir => self.state.game_dir.clone(), Setting::Prefix => self.state.prefix.clone(), _ => self.state.seven_zip.clone() };
+            self.input = Some(current.map(|path| path.display().to_string()).unwrap_or_default());
+            self.notice = format!("{}: {}. Enter saves, Esc cancels", setting.label(), setting.hint());
+        } else if setting.needs_confirmation() {
+            self.pending_setting = Some(setting);
+            self.notice = format!("{}? {}. Press y to confirm or n to cancel", setting.label(), setting.hint());
+        } else { let result = self.setting_run(setting); report(self, setting.label(), result); }
+    }
+    fn setting_path(&mut self, value: &str) -> Result<()> {
+        let setting = self.editing_setting.take().context("no setting is being edited")?;
+        let path = (!value.trim().is_empty()).then(|| PathBuf::from(value.trim()));
+        let result = settings::set_path(&mut self.state, &self.state_file, setting, path);
+        self.after_setting(result)
+    }
+    fn setting_run(&mut self, setting: Setting) -> Result<()> {
+        let result = settings::run(&mut self.state, &self.state_file, setting);
+        self.after_setting(result)
+    }
+    fn after_setting(&mut self, result: Result<String>) -> Result<()> {
+        self.settings = settings::values(&self.state, &self.state_file);
+        self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None;
+        self.refresh_health_quietly();
+        self.notice = result?;
         Ok(())
     }
     fn load_activity(&mut self) {
@@ -236,6 +268,7 @@ impl App {
             Feature::Conflicts => { if let Err(e) = self.refresh_conflicts() { self.notice = format!("Conflict analysis failed: {e:#}"); } }
             Feature::Backups => { if let Err(e) = self.load_backups() { self.notice = format!("Could not list backups: {e:#}"); } }
             Feature::Activity => self.load_activity(),
+            Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.selected = self.selected.min(Setting::ALL.len() - 1); }
             Feature::Groups => self.selected = self.selected.min(self.state.groups.len().saturating_sub(1)),
             Feature::Tweaks => { self.ensure_tweaks(); self.selected = self.selected.min(self.tweak_items().len().saturating_sub(1)); }
             Feature::Pipboy => self.ensure_pipboy(),
@@ -666,6 +699,14 @@ fn run(app: &mut App) -> Result<()> {
                     }
                     continue;
                 }
+                if let Some(setting) = app.pending_setting.take() {
+                    match key.code {
+                        KeyCode::Char('y') => { let result = app.setting_run(setting); report(app, setting.label(), result); }
+                        KeyCode::Char('n') | KeyCode::Esc => app.notice = "Cancelled".into(),
+                        _ => app.pending_setting = Some(setting),
+                    }
+                    continue;
+                }
                 if let Some(id) = app.pending_delete_theme.take() {
                     match key.code {
                         KeyCode::Char('y') => { let result = app.theme_delete(&id); report(app, "Could not delete theme", result); }
@@ -688,6 +729,7 @@ fn run(app: &mut App) -> Result<()> {
                         KeyCode::Enter => {
                             let value = app.input.take().unwrap();
                             let result = match app.input_mode {
+                                InputMode::SettingPath => app.setting_path(&value),
                                 InputMode::ImportFolder => app.import_folder(Path::new(&value)),
                                 InputMode::ImportArchive => app.import_archive(Path::new(&value)),
                                 InputMode::ImportBa2 => app.import_ba2(Path::new(&value)),
@@ -721,6 +763,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('G') => app.launch_game(launch::spawn_detached),
                     KeyCode::Char('r') if app.page == Feature::Dashboard => app.refresh_health(),
                     KeyCode::Char('r') if app.page == Feature::Activity => app.load_activity(),
+                    KeyCode::Enter if app.page == Feature::Settings => app.setting_choose(),
                     KeyCode::Char('b') if app.page == Feature::Dashboard => { let result = app.switch_branch(); report(app, "Could not switch branch", result); },
                     KeyCode::Char('R') if app.page == Feature::Mods => {
                         match bootstrap_ini_mods(&mut app.state, app.state_file.parent().unwrap_or(Path::new("."))) {
@@ -730,7 +773,7 @@ fn run(app: &mut App) -> Result<()> {
                     },
                     KeyCode::Char('S') if app.page == Feature::Mods => { app.mod_sizes.borrow_mut().clear(); app.notice = "Mod sizes refreshed".into(); },
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
-                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • A activity log • G deploy and launch the game • j/k move • q quit".into(),
+                    KeyCode::Char('?') => app.notice = "Tab/Shift-Tab or 1-9 0 t switch pages • Mods: [ ] move, { } top/bottom, e enabled mods to top • Tweaks: h/l change, c category, p/F1-F4 presets, s save • Pip-Boy: j/k channel, h/l +-1, H/L +-10, [ ] screen, x hex, y sync, s save • Profiles: s save, u update, r rename, l load, m mods only, D delete • Themes: Enter use, i import, c copy, e edit, D delete • Mods: f add files, X export list, O import list, R rescan, S refresh sizes, L switch BA2 list, g group, m copy/symlink mode, d deploy, u undeploy • Conflicts: j/k overlap, h/l pick a mod, w make it the winner, v switch view • Groups: c create/e rename/Space toggle/r remove • Dashboard: b switch Live/PTS • A activity log • o settings • G deploy and launch the game • j/k move • q quit".into(),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives && !app.ba2_entries.is_empty() => app.ba2_selected = (app.ba2_selected + 1).min(app.ba2_entries.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Conflicts => app.conflicts.move_selection(1),
@@ -920,6 +963,17 @@ fn draw(f: &mut Frame, app: &App) {
         }
         Feature::Pipboy => draw_pipboy(f, app, theme, chunks[1]),
         Feature::Themes => draw_themes(f, app, theme, chunks[1]),
+        Feature::Settings => {
+            let parts = Layout::default().direction(Direction::Vertical).constraints([Constraint::Min(4), Constraint::Length(8)].as_ref()).split(chunks[1]);
+            let items: Vec<ListItem> = app.settings.iter().map(|(setting, value)| {
+                let action = if setting.takes_path() { "Enter to change" } else if setting.needs_confirmation() { "Enter, then y" } else { "Enter" };
+                ListItem::new(Line::from(vec![Span::styled(format!("{:<31}", setting.label()), Style::default().fg(theme.accent)), Span::styled(value.clone(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)), Span::styled(format!("   {action}"), Style::default().fg(theme.muted))]))
+            }).collect();
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(format!("Settings • j/k select • Enter change • {}", Setting::ALL[app.selected.min(Setting::ALL.len() - 1)].hint()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            let mut list_state = ListState::default(); list_state.select(Some(app.selected.min(Setting::ALL.len() - 1))); f.render_stateful_widget(list, parts[0], &mut list_state);
+            let lines: Vec<Line> = settings::locations(&app.state_file).into_iter().map(|(label, path)| Line::from(vec![Span::styled(format!("{label:<14}"), Style::default().fg(theme.accent)), Span::raw(path.display().to_string())])).collect();
+            f.render_widget(Paragraph::new(lines).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title("WHERE THE MANAGER KEEPS ITS FILES")), parts[1]);
+        }
         Feature::Activity => {
             let items = if app.activity.is_empty() { vec![ListItem::new("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here.")] }
                 else { app.activity.iter().map(|entry| ListItem::new(entry.line()).style(Style::default().fg(if entry.ok { theme.text } else { theme.error }))).collect() };
@@ -927,7 +981,7 @@ fn draw(f: &mut Frame, app: &App) {
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::ExportList => format!(" Export mod list to: {s}_ "), InputMode::ImportList => format!(" Import mod list from: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::SettingPath => format!(" {} (blank: {}): {s}_ ", app.editing_setting.map_or("Path", |setting| setting.label()), if app.editing_setting == Some(Setting::SevenZip) { "find on PATH" } else { "keep" }), InputMode::ImportFolder => format!(" Folder path: {s}_ "), InputMode::ImportArchive => format!(" Archive path: {s}_ "), InputMode::ImportBa2 => format!(" BA2 path: {s}_ "), InputMode::AddFiles => format!(" File or folder[|folder inside the mod]: {s}_ "), InputMode::ExportList => format!(" Export mod list to: {s}_ "), InputMode::ImportList => format!(" Import mod list from: {s}_ "), InputMode::EditIni => format!(" Section|Key|Value: {s}_ "), InputMode::SetModGroup => format!(" Mod group (blank clears): {s}_ "), InputMode::CreateGroup => format!(" New group name: {s}_ "), InputMode::RenameGroup => format!(" Rename group: {s}_ "), InputMode::PipboyHex => format!(" Hex color: {s}_ "), InputMode::ImportTheme => format!(" Theme file: {s}_ "), InputMode::CopyTheme => format!(" Copy name: {s}_ "), InputMode::EditTheme => format!(" role=#hex: {s}_ "), InputMode::SaveProfile => format!(" Profile name: {s}_ "), InputMode::RenameProfile => format!(" New profile name: {s}_ ") }).unwrap_or_else(|| format!(" {}   •   q quit   ? help ", app.notice));
     f.render_widget(Paragraph::new(footer).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme)), chunks[2]);
 }
 /// Color for a health finding. No wildcard arm: a new [`health::Level`] must be given a color here.
@@ -937,17 +991,17 @@ fn health_color(theme: UiTheme, level: health::Level) -> Color {
 fn nav_label(feature: Feature) -> &'static str {
     match feature {
         Feature::Dashboard => "Dash", Feature::Mods => "Mods", Feature::Groups => "Groups", Feature::Profiles => "Profiles", Feature::Tweaks => "Tweaks", Feature::Pipboy => "Pip-Boy",
-        Feature::Themes => "Themes", Feature::IniEditor => "INI", Feature::Archives => "BA2", Feature::Conflicts => "Conf", Feature::Backups => "Back", Feature::Activity => "Log",
+        Feature::Themes => "Themes", Feature::IniEditor => "INI", Feature::Archives => "BA2", Feature::Conflicts => "Conf", Feature::Backups => "Back", Feature::Activity => "Log", Feature::Settings => "Set",
     }
 }
 /// Where the export and import prompts start: `f76-modlist.json` in the home folder.
 fn default_list_path() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("f76-modlist.json") }
-/// The key that opens each page. Digits keep their old meaning; `t` is Themes and `A` Activity. No wildcard arm, so a new feature
+/// The key that opens each page. Digits keep their old meaning; `t` is Themes, `A` Activity and `o` Settings (options). No wildcard arm, so a new feature
 /// cannot be forgotten.
 fn key_for_feature(feature: Feature) -> char {
     match feature {
         Feature::Dashboard => '1', Feature::Mods => '2', Feature::Profiles => '3', Feature::IniEditor => '4', Feature::Archives => '5', Feature::Conflicts => '6', Feature::Backups => '7',
-        Feature::Tweaks => '8', Feature::Groups => '9', Feature::Pipboy => '0', Feature::Themes => 't', Feature::Activity => 'A',
+        Feature::Tweaks => '8', Feature::Groups => '9', Feature::Pipboy => '0', Feature::Themes => 't', Feature::Activity => 'A', Feature::Settings => 'o',
     }
 }
 /// The key for each reordering action on the Mods page. No wildcard arm: a new [`OrderAction`] must be given a key here.
@@ -1672,6 +1726,29 @@ mod tui_feature_tests {
         let screen = rendered(&app);
         assert!(screen.contains("Launch FAILED") && screen.contains("Deploy  Deployed 1 files"), "{screen}");
         assert_eq!(feature_for_key('A'), Some(Feature::Activity));
+    }
+
+    #[test]
+    fn the_settings_page_changes_paths_and_asks_before_upkeep() {
+        let dir = Scratch::new("tui-settings");
+        let mut app = app_with_game(&dir);
+        app.open_feature(Feature::Settings);
+        assert!(rendered(&app).contains("WHERE THE MANAGER KEEPS ITS FILES"));
+        app.selected = Setting::ALL.iter().position(|setting| *setting == Setting::GameDir).unwrap();
+        app.setting_choose();
+        assert!(matches!(app.input_mode, InputMode::SettingPath) && app.input.as_deref() == Some(dir.path().join("game").display().to_string().as_str()));
+        fs::create_dir_all(dir.path().join("other/Data")).unwrap();
+        app.input = None;
+        app.setting_path(&dir.path().join("other").display().to_string()).unwrap();
+        assert_eq!(app.state.game_dir, Some(dir.path().join("other")));
+        dir.write("state/f76-manager-trash/Old-1/a.txt", "x");
+        app.selected = Setting::ALL.iter().position(|setting| *setting == Setting::EmptyTrash).unwrap();
+        app.setting_choose();
+        assert_eq!(app.pending_setting, Some(Setting::EmptyTrash));
+        assert!(dir.path().join("state/f76-manager-trash/Old-1").exists(), "nothing is deleted before y");
+        app.setting_run(Setting::EmptyTrash).unwrap();
+        assert!(!dir.path().join("state/f76-manager-trash/Old-1").exists());
+        assert_eq!(feature_for_key('o'), Some(Feature::Settings));
     }
 
     #[test]

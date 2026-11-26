@@ -7,16 +7,16 @@ pub enum Frontend { Tui, Gui }
 impl Frontend { pub fn name(self) -> &'static str { match self { Self::Tui => "TUI", Self::Gui => "GUI" } } }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups, Activity }
+pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups, Activity, Settings }
 
 impl Feature {
     /// Every feature, in navigation order.
-    pub const ALL: [Feature; 12] = [Feature::Dashboard, Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Tweaks, Feature::Pipboy, Feature::Themes, Feature::IniEditor, Feature::Archives, Feature::Conflicts, Feature::Backups, Feature::Activity];
+    pub const ALL: [Feature; 13] = [Feature::Dashboard, Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Tweaks, Feature::Pipboy, Feature::Themes, Feature::IniEditor, Feature::Archives, Feature::Conflicts, Feature::Backups, Feature::Activity, Feature::Settings];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard", Self::Mods => "Mods", Self::Groups => "Groups", Self::Profiles => "Profiles", Self::Tweaks => "Tweaks", Self::Pipboy => "Pip-Boy",
-            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity",
+            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings",
         }
     }
     pub fn summary(self) -> &'static str {
@@ -33,13 +33,14 @@ impl Feature {
             Self::Conflicts => "Files provided by more than one enabled mod",
             Self::Backups => "Restore INI and deployment backups",
             Self::Activity => "What the manager did, newest first",
+            Self::Settings => "Paths, 7-Zip, deployment mode, where files are kept, and upkeep",
         }
     }
     /// Position in [`Feature::ALL`]. The match is exhaustive on purpose: a new variant cannot compile until it gets a position here.
     pub fn index(self) -> usize {
         match self {
             Self::Dashboard => 0, Self::Mods => 1, Self::Groups => 2, Self::Profiles => 3, Self::Tweaks => 4, Self::Pipboy => 5, Self::Themes => 6,
-            Self::IniEditor => 7, Self::Archives => 8, Self::Conflicts => 9, Self::Backups => 10, Self::Activity => 11,
+            Self::IniEditor => 7, Self::Archives => 8, Self::Conflicts => 9, Self::Backups => 10, Self::Activity => 11, Self::Settings => 12,
         }
     }
     /// Whether a frontend offers this feature at all (see [`EXCEPTIONS`]).

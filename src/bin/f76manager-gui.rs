@@ -3,7 +3,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
-use f76manager_tui::{activity, ba2, deploy::{self, BackupEntry, BackupKind}, branches, health, launch, library, modlist, stats};
+use f76manager_tui::{activity, ba2, deploy::{self, BackupEntry, BackupKind}, branches, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -22,6 +22,9 @@ struct GuiApp {
     /// Folder inside a mod that Add files puts files into; empty means the mod's top level.
     add_into: String,
     activity: Vec<activity::Entry>,
+    settings: Vec<(Setting, String)>,
+    /// A setting that deletes or undoes something, waiting for Confirm.
+    pending_setting: Option<Setting>,
 }
 
 impl GuiApp {
@@ -63,7 +66,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: "Ready — shared state loaded".into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), mod_sizes: HashMap::new() }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, mod_sizes: HashMap::new() }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -264,6 +267,7 @@ impl GuiApp {
             Feature::Pipboy => self.ensure_pipboy(),
             Feature::Themes => self.reload_themes(),
             Feature::Activity => self.activity = activity::recent(&self.state_file, 500),
+            Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.pending_setting = None; }
             Feature::Dashboard | Feature::Mods | Feature::Groups | Feature::Profiles | Feature::Archives => {}
         }
     }
@@ -274,6 +278,7 @@ impl GuiApp {
             Feature::Tweaks => self.tweaks(ui), Feature::Pipboy => self.pipboy(ui), Feature::Themes => self.themes_page(ui),
             Feature::IniEditor => self.ini(ui), Feature::Archives => self.archives(ui), Feature::Conflicts => self.conflicts(ui), Feature::Backups => self.backups(ui),
             Feature::Activity => self.activity_page(ui),
+            Feature::Settings => self.settings_page(ui),
         }
     }
     fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); }
@@ -372,13 +377,13 @@ impl GuiApp {
             ui.vertical(|ui| {
                 ui.label(RichText::new("Game install").strong());
                 ui.label(self.state.game_dir.as_deref().map_or("Not configured".into(), |path| path.display().to_string()));
-                if ui.button("Choose install folder…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { self.state.game_dir = Some(path); self.save(); self.refresh_health(health::Scan::Cheap); } }
+                if ui.button("Choose install folder…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { let result = settings::set_path(&mut self.state, &self.state_file, Setting::GameDir, Some(path)); self.apply_setting(result); } }
             });
             ui.separator();
             ui.vertical(|ui| {
                 ui.label(RichText::new("Proton / Wine prefix").strong());
                 ui.label(self.state.prefix.as_deref().map_or("Not configured".into(), |path| path.display().to_string()));
-                if ui.button("Choose prefix…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { self.state.prefix = Some(path); self.save(); self.bootstrap_ini_mods(); self.refresh_health(health::Scan::Cheap); } }
+                if ui.button("Choose prefix…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { let result = settings::set_path(&mut self.state, &self.state_file, Setting::Prefix, Some(path)); let ok = result.is_ok(); self.apply_setting(result); if ok { self.bootstrap_ini_mods(); } } }
             });
             ui.separator();
             ui.vertical(|ui| {
@@ -646,6 +651,53 @@ impl GuiApp {
         if let Some((path, winner)) = promote { self.conflict_make_winner(&path, &winner); }
         if self.conflicts.all.is_empty() { ui.label("No path overlaps found. Press Refresh analysis after changing mod state."); }
         else if rows.is_empty() { ui.label("Nothing in this view."); }
+    }
+    fn apply_setting(&mut self, result: anyhow::Result<String>) {
+        self.notice = match result { Ok(message) => message, Err(error) => format!("{error:#}") };
+        self.settings = settings::values(&self.state, &self.state_file);
+        self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None;
+        self.refresh_health(health::Scan::Cheap);
+    }
+    fn settings_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Settings");
+        if self.settings.is_empty() { self.settings = settings::values(&self.state, &self.state_file); }
+        enum Do { Path(Setting, Option<PathBuf>), Run(Setting), Ask(Setting), Cancel }
+        let mut todo = None;
+        egui::Grid::new("settings-grid").striped(true).num_columns(3).show(ui, |ui| {
+            for (setting, value) in &self.settings {
+                ui.label(RichText::new(setting.label()).strong()).on_hover_text(setting.hint());
+                ui.label(value);
+                ui.horizontal(|ui| {
+                    match setting {
+                        Setting::GameDir | Setting::Prefix => { if ui.button("Choose…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Path(*setting, Some(path))); } } }
+                        Setting::SevenZip => {
+                            if ui.button("Choose…").clicked() { if let Some(path) = rfd::FileDialog::new().pick_file() { todo = Some(Do::Path(*setting, Some(path))); } }
+                            if self.state.seven_zip.is_some() && ui.button("Find on PATH").clicked() { todo = Some(Do::Path(*setting, None)); }
+                        }
+                        _ if setting.needs_confirmation() && self.pending_setting == Some(*setting) => {
+                            if ui.button(RichText::new("Confirm").color(self.warn_color())).clicked() { todo = Some(Do::Run(*setting)); }
+                            if ui.button("Cancel").clicked() { todo = Some(Do::Cancel); }
+                        }
+                        _ if setting.needs_confirmation() => { if ui.button(setting.label()).clicked() { todo = Some(Do::Ask(*setting)); } }
+                        _ => { if ui.button(if *setting == Setting::DeployMode { "Switch" } else { "Run" }).clicked() { todo = Some(Do::Run(*setting)); } }
+                    }
+                    ui.label(RichText::new(setting.hint()).small().weak());
+                });
+                ui.end_row();
+            }
+        });
+        match todo {
+            Some(Do::Path(setting, path)) => { let result = settings::set_path(&mut self.state, &self.state_file, setting, path); self.apply_setting(result); }
+            Some(Do::Run(setting)) => { self.pending_setting = None; let result = settings::run(&mut self.state, &self.state_file, setting); self.apply_setting(result); }
+            Some(Do::Ask(setting)) => { self.pending_setting = Some(setting); self.notice = format!("{}? {}. Press Confirm to go ahead", setting.label(), setting.hint()); }
+            Some(Do::Cancel) => { self.pending_setting = None; self.notice = "Cancelled".into(); }
+            None => {}
+        }
+        ui.separator();
+        ui.label(RichText::new("Where the manager keeps its files").strong());
+        egui::Grid::new("locations-grid").show(ui, |ui| {
+            for (label, path) in settings::locations(&self.state_file) { ui.label(label); ui.label(RichText::new(path.display().to_string()).monospace()); ui.end_row(); }
+        });
     }
     fn activity_page(&mut self, ui: &mut egui::Ui) {
         ui.heading("Activity");
@@ -1232,6 +1284,23 @@ mod gui_feature_tests {
         let output = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Activity)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         assert!(texts.iter().any(|text| text == "Launch FAILED"), "{texts:?}");
+    }
+
+    #[test]
+    fn the_settings_page_lays_out_every_setting_and_confirms_before_upkeep() {
+        let sandbox = Sandbox::new("settings");
+        let mut app = sandbox.app(&[]);
+        app.open(Feature::Settings);
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Settings)); });
+        let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
+        for setting in Setting::ALL { assert!(texts.iter().any(|text| text == setting.label()), "{} missing", setting.label()); }
+        assert!(texts.iter().any(|text| text == "Where the manager keeps its files"));
+        fs::create_dir_all(sandbox.0.join("game/Data")).unwrap();
+        let result = settings::set_path(&mut app.state, &app.state_file, Setting::GameDir, Some(sandbox.0.join("game")));
+        app.apply_setting(result);
+        assert!(app.notice.starts_with("Game folder set to"), "{}", app.notice);
+        assert!(app.settings.iter().any(|(setting, value)| *setting == Setting::GameDir && value.ends_with("game")));
     }
 
     #[test]

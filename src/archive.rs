@@ -25,9 +25,11 @@ pub struct Imported { pub name: String, pub target: PathBuf }
 
 /// Extract `archive_path` (.zip/.7z/.rar) into a new `<mods_dir>/<archive stem>` directory. A single top-level folder is flattened.
 /// Extraction happens in a staging directory that is removed on every failure, so nothing partial is ever left in the library.
-pub fn import_archive(archive_path: &Path, mods_dir: &Path) -> Result<Imported> { import_archive_with(archive_path, mods_dir, &Limits::default()) }
+pub fn import_archive(archive_path: &Path, mods_dir: &Path) -> Result<Imported> { import_archive_with(archive_path, mods_dir, &Limits::default(), None) }
+/// [`import_archive`] with a chosen 7-Zip program (`None` looks on `PATH`).
+pub fn import_archive_using(archive_path: &Path, mods_dir: &Path, tool: Option<&Path>) -> Result<Imported> { import_archive_with(archive_path, mods_dir, &Limits::default(), tool) }
 
-pub fn import_archive_with(archive_path: &Path, mods_dir: &Path, limits: &Limits) -> Result<Imported> {
+pub fn import_archive_with(archive_path: &Path, mods_dir: &Path, limits: &Limits, tool: Option<&Path>) -> Result<Imported> {
     let archive_path = archive_path.canonicalize().context("archive not found")?;
     anyhow::ensure!(archive_path.is_file(), "archive path is not a file");
     let extension = archive_path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
@@ -41,7 +43,7 @@ pub fn import_archive_with(archive_path: &Path, mods_dir: &Path, limits: &Limits
     let staging = mods_dir.join(format!(".importing-{nonce}"));
     fs::create_dir(&staging)?;
     let result = (|| -> Result<()> {
-        if extension == "zip" { extract_zip(&archive_path, &staging, limits)?; } else { extract_seven_zip(&archive_path, &staging, limits)?; }
+        if extension == "zip" { extract_zip(&archive_path, &staging, limits)?; } else { extract_seven_zip(&archive_path, &staging, limits, tool)?; }
         let roots = fs::read_dir(&staging)?.collect::<std::result::Result<Vec<_>, _>>()?;
         if roots.len() == 1 && roots[0].file_type()?.is_dir() { fs::rename(roots[0].path(), &target)?; } else { fs::rename(&staging, &target)?; }
         Ok(())
@@ -108,8 +110,8 @@ pub fn extract_zip(archive_path: &Path, target: &Path, limits: &Limits) -> Resul
 
 /// Extract a .7z/.rar with an external 7-Zip into `target` (an empty staging directory). The listing is validated before extraction
 /// and the extracted tree is validated again afterwards.
-pub fn extract_seven_zip(archive_path: &Path, target: &Path, limits: &Limits) -> Result<()> {
-    let tool = find_archive_tool().context("7-Zip was not found. Install 7zz/7z to import .7z and .rar archives")?;
+pub fn extract_seven_zip(archive_path: &Path, target: &Path, limits: &Limits, tool: Option<&Path>) -> Result<()> {
+    let tool = archive_tool(tool).context("7-Zip was not found. Install 7zz/7z to import .7z and .rar archives")?;
     let listing = Command::new(&tool).arg("l").arg("-slt").arg(archive_path).output()
         .with_context(|| format!("running {} to inspect archive", tool.display()))?;
     anyhow::ensure!(listing.status.success(), "{} could not read the archive: {}", tool.display(), String::from_utf8_lossy(&listing.stderr).trim());
@@ -185,7 +187,11 @@ pub fn parse_seven_zip_listing(listing: &str, limits: &Limits) -> Result<(Vec<St
     Ok((entries, total_size))
 }
 
-pub fn find_archive_tool() -> Option<PathBuf> {
+pub fn find_archive_tool() -> Option<PathBuf> { archive_tool(None) }
+
+/// The 7-Zip program to use: `preferred` when it is an executable file, otherwise the first `7zz`, `7z` or `7za` on `PATH`.
+pub fn archive_tool(preferred: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = preferred.filter(|path| is_executable(path)) { return Some(path.to_path_buf()); }
     let paths = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&paths) {
         for name in ["7zz", "7z", "7za"] {
@@ -194,6 +200,12 @@ pub fn find_archive_tool() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// A regular file with an execute bit.
+pub fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(test)]
@@ -461,7 +473,7 @@ mod tests {
         assert!(import_archive(&evil, &mods).is_err());
         let bomb = dir.path().join("big.zip");
         write_zip(&bomb, &[("big.bin", &[0u8; 5000])]);
-        assert!(import_archive_with(&bomb, &mods, &Limits { max_file: 100, max_total: 100, max_entries: 10 }).is_err());
+        assert!(import_archive_with(&bomb, &mods, &Limits { max_file: 100, max_total: 100, max_entries: 10 }, None).is_err());
         assert_eq!(staging_leftovers(&mods), 0);
         assert!(!mods.join("broken").exists() && !mods.join("evil").exists() && !mods.join("big").exists());
         assert!(!dir.path().join("escape.txt").exists() && !mods.join("escape.txt").exists());
@@ -517,9 +529,9 @@ mod tests {
         dir.write("src/big.bin", &[0u8; 5000]);
         let archive = make_7z(&tool, &dir, ".", "big.7z", &[], &["src"]);
         let mods = dir.path().join("mods");
-        let err = import_archive_with(&archive, &mods, &Limits { max_file: 100, max_total: 100, max_entries: 10 }).unwrap_err().to_string();
+        let err = import_archive_with(&archive, &mods, &Limits { max_file: 100, max_total: 100, max_entries: 10 }, None).unwrap_err().to_string();
         assert!(err.contains("safety limit"), "{err}");
         assert_eq!(staging_leftovers(&mods), 0);
-        assert!(import_archive_with(&archive, &mods, &Limits { max_file: 100_000, max_total: 100_000, max_entries: 1 }).unwrap_err().to_string().contains("too many entries"));
+        assert!(import_archive_with(&archive, &mods, &Limits { max_file: 100_000, max_total: 100_000, max_entries: 1 }, None).unwrap_err().to_string().contains("too many entries"));
     }
 }

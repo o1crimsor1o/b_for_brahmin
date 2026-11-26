@@ -3,6 +3,28 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.17.0 (2026-11-25)
+
+### Added
+
+- Settings page (`o` in the TUI). It sets the game folder, the Proton/Wine
+  prefix and the 7-Zip program used for .7z and .rar imports (blank finds it
+  on `PATH` as before), detects the paths again, switches the deployment
+  mode, and lists where the manager keeps its files. Upkeep, each asked
+  first: empty the Trash, remove all but the 10 newest deployment backups
+  (INI backups are already capped and are not touched), clear the activity
+  log, and reset the settings (paths detected again, symlinks, the default
+  theme, 7-Zip from `PATH`; mods, groups and profiles are kept). Every change
+  is logged. Both interfaces show the same list from `settings.rs`.
+
+### Changed
+
+- The game folder and prefix are checked when chosen, and cannot change while
+  files are deployed, because the manager would lose track of the files in
+  the old game folder and the aliases in the old INI lists. This also applies
+  to the folder pickers on the GUI Dashboard, which used to accept any folder.
+  Undeploy first, or use the Live/PTS switch.
+
 ## 0.16.0 (2026-11-25)
 
 ### Added
