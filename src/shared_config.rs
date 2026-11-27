@@ -115,6 +115,20 @@ fn managed_source_names(mods: &[ModEntry]) -> Vec<String> {
     let mut names = mods.iter().filter(|entry| is_ba2_file(&entry.source)).filter_map(|entry| entry.source.file_name().map(|name| name.to_string_lossy().to_string())).collect::<Vec<_>>();
     names.sort_by_key(|name| name.to_lowercase()); names.dedup_by(|a, b| a.eq_ignore_ascii_case(b)); names
 }
+/// `text` (a Fallout76Custom.ini) with both archive lists naming `index` and `archive2` at their ends, in that order: names the
+/// manager wrote before (aliases or source file names, see [`State::managed_archive_aliases`]) are taken out and every other entry
+/// (the game's own, or ones added by hand) keeps its place. Deploy passes the aliases; the sharing export the real file names.
+pub fn with_archive_lists(state: &State, text: &str, index: &[String], archive2: &[String]) -> String {
+    let current_sources = managed_source_names(&state.mods);
+    let old_names = state.managed_archive_aliases.iter().chain(&state.managed_source_archive_names).chain(&current_sources).cloned().collect::<Vec<_>>();
+    let update_list = |text: &str, key: &str, desired: &[String]| {
+        let mut names = ini_value(text, "Archive", key).unwrap_or_default().split(',').map(str::trim).filter(|name| !name.is_empty() && !old_names.iter().any(|old| old.eq_ignore_ascii_case(name))).map(str::to_string).collect::<Vec<_>>();
+        names.retain(|name| !desired.iter().any(|wanted| wanted.eq_ignore_ascii_case(name)));
+        names.extend(desired.iter().cloned());
+        set_ini_value(text, "Archive", key, &names.join(","))
+    };
+    update_list(&update_list(text, "sResourceIndexFileList", index), "sResourceArchive2List", archive2)
+}
 pub fn sync_managed_archive_list(state: &mut State, state_file: &Path) -> Result<()> {
     let index_aliases = ordered_ba2_aliases(&state.mods, ArchiveList::Index);
     let archive2_aliases = ordered_ba2_aliases(&state.mods, ArchiveList::Archive2);
@@ -129,14 +143,7 @@ pub fn sync_managed_archive_list(state: &mut State, state_file: &Path) -> Result
         Err(error) => anyhow::bail!("{}", tr!("{path} cannot be read ({error}), so its archive lists were not updated", path = path.display(), error)),
         Ok(bytes) => String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{}", tr!("{path} is not UTF-8 text, so its archive lists were not updated; fix or remove the non-text bytes", path = path.display())))?,
     };
-    let old_names = state.managed_archive_aliases.iter().chain(&state.managed_source_archive_names).chain(&current_sources).cloned().collect::<Vec<_>>();
-    let update_list = |text: &str, key: &str, desired: &[String]| {
-        let mut names = ini_value(text, "Archive", key).unwrap_or_default().split(',').map(str::trim).filter(|name| !name.is_empty() && !old_names.iter().any(|old| old.eq_ignore_ascii_case(name))).map(str::to_string).collect::<Vec<_>>();
-        names.retain(|name| !desired.iter().any(|alias| alias.eq_ignore_ascii_case(name)));
-        names.extend(desired.iter().cloned());
-        set_ini_value(text, "Archive", key, &names.join(","))
-    };
-    let updated = update_list(&update_list(&original, "sResourceIndexFileList", &index_aliases), "sResourceArchive2List", &archive2_aliases);
+    let updated = with_archive_lists(state, &original, &index_aliases, &archive2_aliases);
     // set_ini_value returns BOM-less, LF-normalized text, so compare against the normalized original;
     // otherwise every CRLF INI (the Proton default) looks "changed" and gets rewritten + backed up on each sync.
     let normalized_original = original.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");

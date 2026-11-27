@@ -170,6 +170,9 @@ and then
 .B y
 to delete the selected mod: it is disabled, taken out of the game, and moved together with its attached files into one folder in f76-manager-trash, from where it can be recovered until the Trash is emptied in Settings. The manager safely updates any currently deployed BA2 aliases first.
 .TP
+.B E
+On Mods, write the sharing export into a folder (~/f76-share by default): a copy of Fallout76Custom.ini whose sResourceIndexFileList and sResourceArchive2List name the enabled archives by their real file names in load order (other entries keep their places), and How to install.txt, which says where each enabled mod's files and attached files go in the game and where the INI goes. Send both with a zip of the mod library; the guide's paths are relative to it, and neither file names a path of this computer. Archive names with a comma or with spaces at either end are refused, and the folder holding the game's own Fallout76Custom.ini is never written to.
+.TP
 .B X, O
 On Mods, X exports the mod list (names, load order, enabled state, groups and INI lists) to a JSON file, and O applies one. Listed mods that are in the library get the list's order and settings, mods the list does not name are disabled, and missing ones are reported. No mod files are exported.
 .TP

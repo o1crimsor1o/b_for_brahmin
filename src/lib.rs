@@ -36,6 +36,7 @@ pub mod theme;
 pub mod tweaks;
 pub mod updates;
 pub mod settings;
+pub mod share;
 pub mod shared_config;
 pub mod startup;
 pub mod stats;
@@ -190,7 +191,7 @@ pub fn is_ba2_file(path: &Path) -> bool {
 
 /// Enabled, existing `.ba2` mods of one archive list, in load order. This is the single source of truth for alias numbering:
 /// the INI writer and every UI label must derive their `f76i<N>.ba2` / `f76a<N>.ba2` names from it.
-fn active_ba2s(mods: &[ModEntry], list: ArchiveList) -> Vec<&ModEntry> {
+pub fn active_ba2s(mods: &[ModEntry], list: ArchiveList) -> Vec<&ModEntry> {
     let mut active = mods.iter().filter(|entry| entry.enabled && entry.archive_list == list && is_ba2_file(&entry.source)).collect::<Vec<_>>();
     active.sort_by_key(|entry| entry.load_order);
     active

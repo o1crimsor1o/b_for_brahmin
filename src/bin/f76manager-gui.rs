@@ -4,7 +4,7 @@ use fs2::FileExt;
 use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, search, settings::{self, Setting}, stats, about};
+use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -118,6 +118,7 @@ impl GuiApp {
             Err(error) => self.notice = tr!("Could not switch branch: {error}", error = format!("{error:#}")),
         }
     }
+    fn export_for_sharing(&mut self, folder: &Path) { self.notice = share::export(&self.state, &self.state_file, folder).map(|exported| exported.message).unwrap_or_else(|error| tr!("Sharing export failed: {error}", error = format!("{error:#}"))); }
     fn export_list(&mut self, path: &Path) { self.notice = modlist::export_to(&self.state, path).unwrap_or_else(|error| tr!("Export failed: {error}", error = format!("{error:#}"))); }
     fn import_list(&mut self, path: &Path) {
         match modlist::import_from(&mut self.state, &self.state_file, path) {
@@ -646,6 +647,9 @@ impl GuiApp {
             if ui.button(tr!("Import mod folder…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { if let Err(error) = self.import_folder(&path) { self.notice = tr!("Import failed: {error}", error = format!("{error:#}")); } } }
             if ui.button(if self.state.deployment_pending { tr!("Apply queued changes / deploy") } else { tr!("Deploy enabled mods") }).clicked() { if let Err(error) = self.deploy() { self.notice = tr!("Deploy failed: {error}", error = format!("{error:#}")); } }
             if ui.button(tr!("Undeploy tracked files")).clicked() { if let Err(error) = self.undeploy() { self.notice = tr!("Undeploy failed: {error}", error = format!("{error:#}")); } }
+            if ui.button(tr!("Export for sharing…")).on_hover_text(tr!("Write Fallout76Custom.ini with the real archive names instead of the short aliases, and an install guide, into a folder. Give both to another player with a zip of your mod library")).clicked() {
+                if let Some(folder) = rfd::FileDialog::new().set_title(tr!("Folder for the sharing export")).pick_folder() { self.export_for_sharing(&folder); }
+            }
             if ui.button(tr!("Export mod list…")).on_hover_text(tr!("Save the names, order, enabled state and groups of your mods to a JSON file")).clicked() {
                 if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod list"), &["json"]).set_file_name("f76-modlist.json").save_file() { self.export_list(&path); }
             }
@@ -1915,6 +1919,18 @@ mod gui_feature_tests {
         assert!(sandbox.0.join("state/f76manager-mods/Rocks/rock.nif").is_file());
         let _ = ctx.run(egui::RawInput { hovered_files: vec![egui::HoveredFile::default()], ..Default::default() }, |ctx| app.handle_dropped_files(ctx));
         assert_eq!(app.state.mods.len(), 1, "hovering imports nothing");
+    }
+
+    #[test]
+    fn the_sharing_export_reports_through_the_notice() {
+        let sandbox = Sandbox::new("share");
+        let mut app = sandbox.app(&["Better Inventory"]);
+        app.export_for_sharing(&sandbox.0.join("out"));
+        assert!(app.notice.starts_with("Sharing export failed") && app.notice.contains("Proton prefix"), "{}", app.notice);
+        app.state.prefix = Some(sandbox.0.join("pfx"));
+        app.export_for_sharing(&sandbox.0.join("out"));
+        assert!(app.notice.starts_with("Wrote Fallout76Custom.ini and How to install.txt"), "{}", app.notice);
+        assert!(fs::read_to_string(sandbox.0.join("out/Fallout76Custom.ini")).unwrap().contains("sResourceIndexFileList=Better Inventory.ba2"));
     }
 
     #[test]
