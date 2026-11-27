@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
-use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
+use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars_for_prefix, is_ba2_file, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
 use f76manager_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, search, settings::{self, Setting}, share, stats, about};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
@@ -272,7 +272,7 @@ impl App {
     }
     fn open_selected_ba2(&mut self) -> Result<()> {
         let entry = self.state.mods.get(self.selected).context(tr!("no mod is selected"))?;
-        anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "{}", tr!("select an imported BA2 file first"));
+        anyhow::ensure!(is_ba2_file(&entry.source), "{}", tr!("select an imported BA2 file first"));
         let path = entry.source.clone();
         let (kind, entries) = ba2::list(&path)?;
         self.ba2_path = Some(path.clone());
@@ -681,7 +681,7 @@ impl App {
     }
     fn toggle_selected_archive_list(&mut self) -> Result<()> {
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
-        anyhow::ensure!(self.state.mods.get(index).is_some_and(|entry| entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))), tr!("select a BA2 mod first"));
+        anyhow::ensure!(self.state.mods.get(index).is_some_and(|entry| is_ba2_file(&entry.source)), tr!("select a BA2 mod first"));
         let entry = &mut self.state.mods[index];
         entry.archive_list = match entry.archive_list { ArchiveList::Index => ArchiveList::Archive2, ArchiveList::Archive2 => ArchiveList::Index };
         self.state.deployment_pending = true;
@@ -780,10 +780,6 @@ fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
     let size = library::size_on_disk(source).ok();
     app.mod_sizes.borrow_mut().insert(source.to_path_buf(), size);
     size
-}
-fn index_file_list_line_chars_for_prefix(prefix: Option<&Path>) -> usize {
-    let Some(prefix) = prefix else { return 0; };
-    fs::read_to_string(custom_ini_path(prefix)).map(|contents| index_file_list_line_chars(&contents)).unwrap_or(0)
 }
 /// Hand `text` to `$VISUAL`/`$EDITOR` (vi when neither is set) in a temporary file named with `extension`, and return what the editor
 /// saved. The terminal leaves the alternate screen while the editor runs.
@@ -1107,7 +1103,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('O') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportList; app.input = Some(default_list_path().display().to_string()); app.notice = tr!("Mod list to apply: sets enabled mods, load order and groups, and disables mods it does not list. Enter applies, Esc cancels").into(); },
                     KeyCode::Char('f') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::AddFiles; app.input = Some(String::new()); app.notice = tr!("Path to a file or folder to add to the selected mod; add |Meshes/Rocks to put it in a folder inside the mod. Enter adds, Esc cancels").into(); },
                     KeyCode::Char('g') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.input_mode = InputMode::SetModGroup; app.input = Some(String::new()); app.notice = tr!("Enter group name (blank removes group), then Enter").into(); },
-                    KeyCode::Char('m') if app.page == Feature::Mods => { app.state.virtual_mode = !app.state.virtual_mode; app.state.virtual_mode_configured = true; app.save()?; app.notice = if app.state.virtual_mode { tr!("Deployment mode: virtual symlinks (applies next time you deploy)") } else { tr!("Deployment mode: copy files (applies next time you deploy)") }.to_string(); },
+                    KeyCode::Char('m') if app.page == Feature::Mods => { let result = settings::run(&mut app.state, &app.state_file, Setting::DeployMode); match result { Ok(message) => app.notice = message, Err(error) => app.notice = format!("{error:#}") } },
                     KeyCode::Char('p') if app.page == Feature::Archives => { let result = app.preview_selected_ba2_entry(); report(app, tr!("Preview failed"), result); },
                     KeyCode::Char('s') if app.page == Feature::Archives => app.stop_audio(),
                     KeyCode::Char(' ') if app.page == Feature::Archives && app.ba2_anim.is_some() => app.toggle_animation_pause(),
@@ -1430,14 +1426,13 @@ fn draw_mods(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     }
     let selected = app.selected.min(app.state.mods.len() - 1);
     let entry = &app.state.mods[selected];
-    let is_ba2 = |source: &Path| source.is_file() && source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"));
     // the selected mod at a glance, plus its contents and conflicts once Enter was pressed for it
     let mut lines: Vec<String> = Vec::new();
-    let kind = if is_ba2(&entry.source) { tr!("BA2 archive") } else { tr!("Loose files") };
+    let kind = if is_ba2_file(&entry.source) { tr!("BA2 archive") } else { tr!("Loose files") };
     let size = cached_mod_size(app, &entry.source).map(library::format_size).unwrap_or_else(|| "?".into());
     lines.push(tr!("{name} • {kind} • {size} • {state} • load order {order}", name = entry.name, kind, size, state = if entry.enabled { tr!("enabled") } else { tr!("disabled") }, order = entry.load_order));
     lines.push(tr!("Source: {path}", path = entry.source.display()));
-    if is_ba2(&entry.source) {
+    if is_ba2_file(&entry.source) {
         lines.push(tr!("INI list: {list} • Data alias: {alias}", list = archive_list_key(entry.archive_list), alias = ba2_alias_for(&app.state.mods, selected).unwrap_or_else(|| tr!("none while disabled").into())));
     }
     let mut notes = vec![tr!("Group: {group}", group = entry.group.as_deref().unwrap_or(tr!("none"))).to_string()];
@@ -1461,7 +1456,7 @@ fn draw_mods(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     } else {
         let header = Row::new([tr!("#"), tr!("On"), tr!("Mod"), tr!("Size"), tr!("Group"), tr!("INI list"), tr!("Data alias"), tr!("Files"), tr!("Notes")]).style(Style::default().fg(theme.accent).add_modifier(Modifier::BOLD));
         let rows: Vec<Row> = app.state.mods.iter().enumerate().map(|(index, m)| {
-            let ba2 = is_ba2(&m.source);
+            let ba2 = is_ba2_file(&m.source);
             let list = if ba2 { if m.archive_list == ArchiveList::Index { "Index" } else { "Archive2" } } else { "—" };
             let alias = if ba2 { ba2_alias_for(&app.state.mods, index).unwrap_or_else(|| "—".into()) } else { tr!("loose").into() };
             let files = attached::of(&app.state, &m.name).len();

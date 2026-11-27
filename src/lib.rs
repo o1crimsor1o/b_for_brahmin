@@ -40,7 +40,7 @@ pub mod share;
 pub mod shared_config;
 pub mod startup;
 pub mod stats;
-pub use shared_config::{bootstrap_ini_mods, clear_managed_archive_list, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, sync_managed_archive_list, IniBootstrap};
+pub use shared_config::{bootstrap_ini_mods, clear_managed_archive_list, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, index_file_list_line_chars_for_prefix, normalize_game_dir, sync_managed_archive_list, IniBootstrap};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ModEntry {

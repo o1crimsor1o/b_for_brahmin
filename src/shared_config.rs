@@ -7,6 +7,8 @@ use directories::BaseDirs;
 use std::{collections::{HashMap, HashSet}, ffi::OsString, fs, path::{Path, PathBuf}};
 
 /// Character count of the `sResourceIndexFileList=` line inside `[Archive]` (the engine truncates long lists); 0 when absent.
+/// The length of the prefix's `sResourceIndexFileList` line (0 when there is no prefix or no Custom.ini), for the Mods page.
+pub fn index_file_list_line_chars_for_prefix(prefix: Option<&Path>) -> usize { prefix.and_then(|prefix| fs::read_to_string(custom_ini_path(prefix)).ok()).map_or(0, |contents| index_file_list_line_chars(&contents)) }
 pub fn index_file_list_line_chars(text: &str) -> usize {
     let mut in_archive = false;
     for line in text.trim_start_matches('\u{feff}').lines() {

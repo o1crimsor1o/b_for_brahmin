@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
-use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars, archive_list_key, ArchiveList, State};
+use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
 use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
@@ -165,7 +165,7 @@ impl GuiApp {
     fn after_add(&mut self, added: library::Added) { self.notice = added.message; self.refresh_health(health::Scan::Cheap); }
     fn inspect_ba2(&mut self, mod_index: usize) -> anyhow::Result<()> {
         let entry = self.state.mods.get(mod_index).context(tr!("select a mod first"))?;
-        anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "{}", tr!("selected mod is not a BA2"));
+        anyhow::ensure!(is_ba2_file(&entry.source), "{}", tr!("selected mod is not a BA2"));
         let (kind, entries) = ba2::list(&entry.source)?;
         if self.ba2_listed.as_ref() != Some(&entry.name) { self.ba2_filter = search::Filter::default(); }
         self.ba2_filter.refresh(&entries);
@@ -555,8 +555,8 @@ impl GuiApp {
         ui.separator();
         let mut virtual_mode = self.state.virtual_mode;
         if ui.checkbox(&mut virtual_mode, tr!("Virtual deployment (symlink mod files into Data instead of copying)")).changed() {
-            self.state.virtual_mode = virtual_mode; self.state.virtual_mode_configured = true; self.save();
-            self.notice = if virtual_mode { tr!("Symlinks will be used on the next deployment") } else { tr!("File copies will be used on the next deployment") }.to_string();
+            let result = settings::run(&mut self.state, &self.state_file, Setting::DeployMode);
+            self.apply_setting(result);
         }
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -668,7 +668,7 @@ impl GuiApp {
         ui.small(tr!("Library: {mods_dir}", mods_dir = self.mods_dir().display()));
         ui.small(tr!("Drag the ☰ handle to reorder. The top loads first (lowest priority); the bottom loads last and wins conflicts."));
         ui.separator();
-        let index_list_chars = self.state.prefix.as_deref().and_then(|prefix| fs::read_to_string(custom_ini_path(prefix)).ok()).map(|contents| index_file_list_line_chars(&contents)).unwrap_or(0);
+        let index_list_chars = index_file_list_line_chars_for_prefix(self.state.prefix.as_deref());
         ui.label(tr!("Fallout76Custom.ini • sResourceIndexFileList line: {index_list_chars} characters (including key)", index_list_chars));
         let mut remove_index = None;
         let mut add_request: Option<(usize, Vec<PathBuf>)> = None;
@@ -804,7 +804,7 @@ impl GuiApp {
             }
         });
         ui.separator();
-        let ba2_names = self.state.mods.iter().filter(|entry| entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))).map(|entry| entry.name.clone()).collect::<Vec<_>>();
+        let ba2_names = self.state.mods.iter().filter(|entry| is_ba2_file(&entry.source)).map(|entry| entry.name.clone()).collect::<Vec<_>>();
         ui.horizontal(|ui| {
             let mut selected = self.ba2_mod.clone().filter(|name| ba2_names.contains(name)).unwrap_or_else(|| ba2_names.first().cloned().unwrap_or_default());
             let choices: Vec<(String, String)> = ba2_names.iter().map(|name| (name.clone(), name.clone())).collect();
