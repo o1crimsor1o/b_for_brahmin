@@ -35,11 +35,7 @@ pub fn prepare_with(state: &mut State, state_file: &Path, existed: bool, game_di
     if let Some(prefix) = prefix { state.prefix = Some(prefix); } else if needs_prefix { state.prefix = found_prefix; }
     let data_dir = state_file.parent().unwrap_or(Path::new("."));
     match shared_config::bootstrap_ini_mods(state, data_dir) {
-        Ok(result) if result.removed > 0 => notices.push(tr!("Removed {removed} missing mod(s) from the library index; apply deployment changes to clean up", removed = result.removed)),
-        Ok(result) if result.imported > 0 || result.discovered > 0 => notices.push(tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = result.imported, discovered = result.discovered)),
-        Ok(result) if !result.missing.is_empty() => notices.push(tr!("Some INI-listed BA2s are missing from f76manager-mods: {missing}", missing = result.missing.join(", "))),
-        Ok(_) if state.mods.is_empty() => notices.push(tr!("No mods found. Expected library: {mods_dir}", mods_dir = library::mods_dir(state, state_file).display())),
-        Ok(_) => {}
+        Ok(result) => notices.extend(bootstrap_notice(&result, state, state_file)),
         Err(error) => notices.push(tr!("Could not read initial BA2 configuration: {error}", error = format!("{error:#}"))),
     }
     updates::note(state);
@@ -67,6 +63,26 @@ fn migrate_legacy(state: &mut State, state_file: &Path) -> Result<Option<PathBuf
     deploy::copy_tree(&old, &new)?;
     for entry in &mut state.mods { if let Ok(relative) = entry.source.strip_prefix(&old) { entry.source = new.join(relative); } }
     Ok(Some(old))
+}
+
+/// What reading the INI archive lists and the library found at startup, for the status line; `None` when there is nothing to say.
+pub fn bootstrap_notice(result: &shared_config::IniBootstrap, state: &State, state_file: &Path) -> Option<String> {
+    Some(if result.removed > 0 { tr!("Removed {removed} missing mod(s) from the library index; apply deployment changes to clean up", removed = result.removed) }
+        else if result.imported > 0 || result.discovered > 0 { tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = result.imported, discovered = result.discovered) }
+        else if !result.missing.is_empty() { tr!("Some INI-listed BA2s are missing from {library}: {missing}", library = library::mods_dir(state, state_file).display(), missing = result.missing.join(", ")) }
+        else if state.mods.is_empty() { tr!("No mods found. Expected library: {mods_dir}", mods_dir = library::mods_dir(state, state_file).display()) }
+        else { return None })
+}
+
+/// Scan the library folder again (the Mods page's rescan): mods added to or removed from it by hand are picked up, then saved.
+pub fn rescan(state: &mut State, state_file: &Path) -> Result<String> {
+    let result = shared_config::bootstrap_ini_mods(state, state_file.parent().unwrap_or(Path::new("."))).context(tr!("Library scan failed"))?;
+    state.save_to(state_file)?;
+    let total = state.mods.len();
+    Ok(if result.removed > 0 { tr!("Removed {removed} missing mod(s); {total} remain. Deploy to clean up", total, removed = result.removed) }
+        else if result.imported + result.discovered > 0 { tr!("Found {discovered} new mod(s); {total} total", discovered = result.imported + result.discovered, total) }
+        else if total > 0 { tr!("Library scan complete; {total} mod(s) registered", total) }
+        else { tr!("No mods found. Expected library: {mods_dir}", mods_dir = library::mods_dir(state, state_file).display()) })
 }
 
 #[cfg(test)]

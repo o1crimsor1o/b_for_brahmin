@@ -4,11 +4,11 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
-use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars_for_prefix, is_ba2_file, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
+use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars_for_prefix, is_ba2_file, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
 use f76manager_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, groups, bundles, ba2edit, health, launch, library, mesh, modlist, preview, search, settings::{self, Setting}, share, stats, about};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
-use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
+use std::{cell::RefCell, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
 #[derive(Parser)]
 #[command(version, about = "Fallout 76 mod manager for Linux")]
 struct Args {
@@ -42,7 +42,7 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
 /// The attach-files picker on the Mods page.
 struct Picker { index: usize, choices: Vec<attached::Choice>, selected: usize }
 #[derive(Clone, Copy)] enum InputMode { ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
-struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter,
+struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<library::SizeCache>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -92,7 +92,7 @@ impl App {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
         App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("F76 Manager - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_file: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, ba2_filter: search::Filter::default(), bundle_filter: search::Filter::default(), conflicts: ConflictBrowser::default(),
-            health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
+            health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(library::SizeCache::default()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
             themes, theme_warnings, downloads: 0, mod_details: None, picker: None, unsaved_edit: None, backup_marked: Default::default(), pending_delete_backups: false, backup_total: 0, help_scroll: None, launch_pick: None, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
     }
@@ -744,12 +744,7 @@ impl App {
         Ok(())
     }
 }
-fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
-    if let Some(cached) = app.mod_sizes.borrow().get(source).copied() { return cached; }
-    let size = library::size_on_disk(source).ok();
-    app.mod_sizes.borrow_mut().insert(source.to_path_buf(), size);
-    size
-}
+fn cached_mod_size(app: &App, source: &Path) -> Option<u64> { app.mod_sizes.borrow_mut().get(source) }
 /// Hand `text` to `$VISUAL`/`$EDITOR` (vi when neither is set) in a temporary file named with `extension`, and return what the editor
 /// saved. The terminal leaves the alternate screen while the editor runs.
 fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal: &mut Terminal<B>, text: &str, extension: &str) -> Result<String> {
@@ -981,12 +976,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('f') if app.page == Feature::Bundles && app.selected_bundle().is_some() => { app.input_mode = InputMode::BundleFiles; app.input = Some(String::new()); app.notice = tr!("File or folder to add to the bundle, optionally |folder inside it (e.g. ~/rock.nif|Meshes/Rocks). Enter adds, Esc cancels").into(); },
                     KeyCode::Char('D') if app.page == Feature::Bundles && app.selected_bundle().is_some() => { let name = app.selected_bundle().map(|bundle| bundle.name.clone()).unwrap_or_default(); app.notice = tr!("Dissolve {name}? Its archives go to the Trash and its members are enabled again. Press y to confirm or n to cancel", name); app.pending_dissolve = Some(name); },
                     KeyCode::Char('b') if app.page == Feature::Dashboard => { let result = app.switch_branch(); report(app, tr!("Could not switch branch"), result); },
-                    KeyCode::Char('R') if app.page == Feature::Mods => {
-                        match bootstrap_ini_mods(&mut app.state, app.state_file.parent().unwrap_or(Path::new("."))) {
-                    Ok(result) => { let total = app.state.mods.len(); app.save()?; app.notice = if result.removed > 0 { tr!("Removed {removed} missing mod(s); {total} remain. Press d to clean up deployment", total, removed = result.removed) } else if result.imported + result.discovered > 0 { tr!("Found {discovered} new mod(s); {total} total", total, discovered = result.imported + result.discovered) } else if total > 0 { tr!("Library scan complete; {total} mod(s) registered", total) } else { tr!("No mods found. Expected library: {new}", new = app.state_file.parent().unwrap_or(Path::new(".")).join("f76manager-mods").display()) }; }
-                            Err(error) => app.notice = tr!("Library scan failed: {error}", error = format!("{error:#}")),
-                        }
-                    },
+                    KeyCode::Char('R') if app.page == Feature::Mods => { let result = startup::rescan(&mut app.state, &app.state_file); match result { Ok(message) => { app.notice = message; app.refresh_health_quietly(); } Err(error) => app.notice = format!("{error:#}") } },
                     KeyCode::Char('c') if app.page == Feature::Mods => { let result = app.open_picker(); report(app, tr!("Could not list the files"), result); },
                     KeyCode::Char(' ') if app.page == Feature::Backups && !app.backups.is_empty() => { let at = app.backup_selected.min(app.backups.len() - 1); if !app.backup_marked.remove(&at) { app.backup_marked.insert(at); } app.backup_selected = (at + 1).min(app.backups.len() - 1); },
                     KeyCode::Char('M') if app.page == Feature::Backups => { if app.backup_marked.len() == app.backups.len() { app.backup_marked.clear(); } else { app.backup_marked = (0..app.backups.len()).collect(); } },

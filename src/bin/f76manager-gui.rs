@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
 use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
-use std::{collections::HashMap, fs, path::{Path, PathBuf}};
+use std::{fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
 use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, groups, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
@@ -32,7 +32,7 @@ struct GuiApp {
     preview_texture: Option<(preview::View, egui::TextureHandle)>, preview_view: preview::View, audio: preview::AudioPlayer,
     conflicts: ConflictBrowser, backup_entries: Vec<BackupEntry>, backup_index: usize,
     pending_restore: Option<usize>,
-    mod_sizes: HashMap<PathBuf, Option<u64>>,
+    mod_sizes: library::SizeCache,
     /// The language whose fonts are installed in egui, so a CJK font is loaded once when such a language is chosen.
     fonts_for: Option<i18n::Language>,
     /// New archives waiting in the downloads folder, read with each health check.
@@ -77,32 +77,18 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
         match bootstrap_ini_mods(&mut self.state, data_dir) {
-            Ok(result) if result.removed > 0 => { self.save(); self.notice = tr!("Removed {removed} missing mod(s) from the library index; apply deployment changes to clean up", removed = result.removed); }
-            Ok(result) if result.imported > 0 || result.discovered > 0 => { self.save(); self.notice = tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = result.imported, discovered = result.discovered); }
-            Ok(result) if !result.missing.is_empty() => { self.notice = tr!("Some INI-listed BA2s are missing from f76manager-mods: {missing}", missing = result.missing.join(", ")); }
+            Ok(result) => { if let Some(notice) = startup::bootstrap_notice(&result, &self.state, &self.state_file) { self.notice = notice; } self.save(); }
             Err(error) => self.notice = tr!("Could not read initial BA2 configuration: {error}", error = format!("{error:#}")),
-            _ => {}
         }
-        if self.state.initial_ini_import_done { self.save(); }
     }
     fn scan_mod_library(&mut self) {
-        let Some(data_dir) = self.state_file.parent() else { return; };
-        match bootstrap_ini_mods(&mut self.state, data_dir) {
-            Ok(result) => {
-                let total = self.state.mods.len();
-                self.save();
-                self.notice = if result.removed > 0 { tr!("Removed {removed} missing mod(s); {total} remain. Apply deployment changes to clean up", total, removed = result.removed) }
-                    else if result.imported + result.discovered > 0 { tr!("Found {discovered} new mod(s); {total} total", discovered = result.imported + result.discovered, total = total) }
-                    else if total > 0 { tr!("Library scan complete; {total} mod(s) registered", total = total) }
-                    else { tr!("No mods found. Expected library: {mods_dir}", mods_dir = self.mods_dir().display()) };
-            }
-            Err(error) => self.notice = tr!("Library scan failed: {error}", error = format!("{error:#}")),
-        }
+        self.notice = startup::rescan(&mut self.state, &self.state_file).unwrap_or_else(|error| format!("{error:#}"));
+        self.refresh_health(health::Scan::Cheap);
     }
     fn mods_dir(&self) -> PathBuf { library::mods_dir(&self.state, &self.state_file) }
     fn save(&mut self) -> bool {
@@ -698,7 +684,7 @@ impl GuiApp {
                     let hover = match bundles::bundle_of(&self.state, &self.state.mods[index].name) { Some(bundle) => tr!("In the bundle {name}. Click for details", name = bundle.name).to_string(), None => tr!("Click for what this mod contains and overrides").to_string() };
                     if ui.link(&self.state.mods[index].name).on_hover_text(hover).clicked() { details_request = Some(index); }
                     let source = self.state.mods[index].source.clone();
-                    let size = if let Some(size) = self.mod_sizes.get(&source) { *size } else { let size = library::size_on_disk(&source).ok(); self.mod_sizes.insert(source.clone(), size); size };
+                    let size = self.mod_sizes.get(&source);
                     ui.label(size.map(library::format_size).unwrap_or_else(|| "—".into()));
                     let mut group = self.state.mods[index].group.clone().unwrap_or_default();
                     egui::ComboBox::from_id_salt(("mod-group", index)).selected_text(if group.is_empty() { tr!("Ungrouped") } else { &group }).show_ui(ui, |ui| {

@@ -38,6 +38,22 @@ pub fn size_on_disk(source: &Path) -> Result<u64> {
     Ok(total)
 }
 
+/// Sizes of library mods for the Mods page, measured once and kept until the mod's file or folder changes (its modification time:
+/// a repacked BA2, a file added at the top of a folder) or [`SizeCache::clear`] (a change deeper inside a folder).
+#[derive(Debug, Default)]
+pub struct SizeCache(std::collections::HashMap<PathBuf, (Option<SystemTime>, Option<u64>)>);
+impl SizeCache {
+    /// The size of `source` (see [`size_on_disk`]), `None` when it cannot be measured.
+    pub fn get(&mut self, source: &Path) -> Option<u64> {
+        let modified = fs::symlink_metadata(source).and_then(|metadata| metadata.modified()).ok();
+        match self.0.get(source) {
+            Some((stamp, size)) if *stamp == modified => *size,
+            _ => { let size = size_on_disk(source).ok(); self.0.insert(source.to_path_buf(), (modified, size)); size }
+        }
+    }
+    pub fn clear(&mut self) { self.0.clear(); }
+}
+
 /// A size for people: bytes below 1 KiB, otherwise one decimal in KiB, MiB, GiB or TiB.
 pub fn format_size(bytes: u64) -> String {
     if bytes < 1024 { return format!("{bytes} B"); }
@@ -949,6 +965,19 @@ mod tests {
         state.mods[archive].enabled = false;
         remove_mod(&mut state, &state_file, archive).unwrap();
         assert!(state.bundles[0].archives.is_empty() && !state.bundles[0].is_built());
+    }
+
+    #[test]
+    fn the_size_cache_measures_again_when_the_mod_changes() {
+        let dir = TempDir::new("lib-size-cache");
+        let archive = dir.write("A.ba2", b"1234");
+        let mut cache = SizeCache::default();
+        assert_eq!(cache.get(&archive), Some(4));
+        let modified = fs::metadata(&archive).unwrap().modified().unwrap();
+        fs::write(&archive, b"123456789").unwrap();
+        fs::File::options().write(true).open(&archive).unwrap().set_modified(modified + std::time::Duration::from_secs(1)).unwrap();
+        assert_eq!(cache.get(&archive), Some(9), "a repacked archive shows its new size");
+        assert_eq!(cache.get(&dir.path().join("missing")), None);
     }
 
     #[test]
