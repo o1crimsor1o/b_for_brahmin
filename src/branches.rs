@@ -21,20 +21,26 @@ pub struct Parked {
     #[serde(default)] pub managed_archive_aliases: Vec<String>,
     #[serde(default)] pub managed_source_archive_names: Vec<String>,
     #[serde(default)] pub deployment_pending: bool,
+    /// The game INI keys mods' snippets set in this install's prefix, with their previous values (see [`crate::merge`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub ini_merges: Vec<crate::merge::IniMerge>,
 }
 
 impl Parked {
+    /// A record for an install the manager has not deployed into.
+    pub fn empty(branch: Branch) -> Self {
+        Self { branch, game_dir: None, prefix: None, deployed_files: Vec::new(), managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), deployment_pending: false, ini_merges: Vec::new() }
+    }
     fn take_from(state: &mut State, branch: Branch) -> Self {
         Self {
             branch, game_dir: state.game_dir.take(), prefix: state.prefix.take(), deployed_files: std::mem::take(&mut state.deployed_files),
             managed_archive_aliases: std::mem::take(&mut state.managed_archive_aliases), managed_source_archive_names: std::mem::take(&mut state.managed_source_archive_names),
-            deployment_pending: state.deployment_pending,
+            deployment_pending: state.deployment_pending, ini_merges: std::mem::take(&mut state.ini_merges),
         }
     }
     fn restore_into(self, state: &mut State) {
         state.game_dir = self.game_dir; state.prefix = self.prefix; state.deployed_files = self.deployed_files;
         state.managed_archive_aliases = self.managed_archive_aliases; state.managed_source_archive_names = self.managed_source_archive_names;
-        state.deployment_pending = self.deployment_pending;
+        state.deployment_pending = self.deployment_pending; state.ini_merges = self.ini_merges;
     }
 }
 
@@ -75,7 +81,7 @@ fn switch_unlogged(state: &mut State, state_file: &Path, to: Branch, find: impl 
         Some(index) => state.parked_branches.remove(index),
         None => {
             let (game, prefix) = find(to.app_id()).with_context(|| format!("Fallout 76 {} is not installed in any Steam library", to.name()))?;
-            Parked { branch: to, game_dir: Some(game), prefix, deployed_files: Vec::new(), managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), deployment_pending: false }
+            Parked { game_dir: Some(game), prefix, ..Parked::empty(to) }
         }
     };
     let outgoing = Parked::take_from(state, from);
@@ -98,7 +104,7 @@ pub fn set_inactive_paths(state: &mut State, branch: Branch, game_dir: Option<Op
     }
     let index = match state.parked_branches.iter().position(|parked| parked.branch == branch) {
         Some(index) => index,
-        None => { state.parked_branches.push(Parked { branch, game_dir: None, prefix: None, deployed_files: Vec::new(), managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), deployment_pending: false }); state.parked_branches.len() - 1 }
+        None => { state.parked_branches.push(Parked::empty(branch)); state.parked_branches.len() - 1 }
     };
     let parked = &mut state.parked_branches[index];
     anyhow::ensure!(parked.deployed_files.is_empty(), "{}", tr!("{count} file(s) are deployed into the {name} install; switch to it and undeploy them first", count = parked.deployed_files.len(), name = branch.name()));
@@ -113,13 +119,14 @@ pub fn set_inactive_paths(state: &mut State, branch: Branch, game_dir: Option<Op
 pub fn switch_here(state: &mut State, state_file: &Path, to: Branch) -> Result<String> { switch(state, state_file, to, shared_config::steam_install) }
 
 /// What is needed to put the branch fields back after a failed save.
-pub struct BranchFields(Option<PathBuf>, Option<PathBuf>, Vec<DeployedFile>, Vec<String>, Vec<String>, bool, Vec<Parked>);
+pub struct BranchFields(Option<PathBuf>, Option<PathBuf>, Vec<DeployedFile>, Vec<String>, Vec<String>, bool, Vec<Parked>, Vec<crate::merge::IniMerge>);
 impl State {
     fn clone_branch_fields(&self) -> BranchFields {
-        BranchFields(self.game_dir.clone(), self.prefix.clone(), self.deployed_files.clone(), self.managed_archive_aliases.clone(), self.managed_source_archive_names.clone(), self.deployment_pending, self.parked_branches.clone())
+        BranchFields(self.game_dir.clone(), self.prefix.clone(), self.deployed_files.clone(), self.managed_archive_aliases.clone(), self.managed_source_archive_names.clone(), self.deployment_pending, self.parked_branches.clone(), self.ini_merges.clone())
     }
     fn restore_branch_fields(&mut self, fields: BranchFields) {
-        let BranchFields(game_dir, prefix, deployed, aliases, sources, pending, parked) = fields;
+        let BranchFields(game_dir, prefix, deployed, aliases, sources, pending, parked, merges) = fields;
+        self.ini_merges = merges;
         (self.game_dir, self.prefix, self.deployed_files, self.managed_archive_aliases, self.managed_source_archive_names, self.deployment_pending, self.parked_branches) = (game_dir, prefix, deployed, aliases, sources, pending, parked);
     }
 }
@@ -144,6 +151,21 @@ mod tests {
         dir.write("lib/Rocks/Meshes/rock.nif", b"mesh");
         let rocks = ModEntry { name: "Rocks".into(), source: dir.path().join("lib/Rocks"), enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index };
         State { game_dir: Some(dir.path().join(LIVE)), prefix: Some(dir.path().join("live-pfx")), mods: vec![rocks], ..State::default() }
+    }
+
+    #[test]
+    fn the_game_ini_keys_mods_set_stay_with_the_install_whose_prefix_has_them() {
+        let dir = TempDir::new("branches-ini-merges");
+        let find = installs(&dir);
+        let state_file = dir.path().join("state/state.json");
+        let mut state = on_live(&dir);
+        let live_record = crate::merge::IniMerge { file: "Fallout76Custom.ini".into(), section: "Display".into(), key: "fGamma".into(), value: "1.4".into(), previous: Some("1.0".into()), owner: "Bright".into() };
+        state.ini_merges = vec![live_record.clone()];
+        switch(&mut state, &state_file, Branch::Pts, &find).unwrap();
+        assert!(state.ini_merges.is_empty(), "the PTS prefix has none of Live's mod settings");
+        assert_eq!(state.parked_branches[0].ini_merges, [live_record.clone()]);
+        switch(&mut state, &state_file, Branch::Live, &find).unwrap();
+        assert_eq!(state.ini_merges, [live_record], "back on Live, its records can undo its keys again");
     }
 
     #[test]

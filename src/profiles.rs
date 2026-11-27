@@ -591,7 +591,7 @@ mod tests {
         for at in ["steamapps/common/Fallout76/Data", "steamapps/common/Fallout 76 Playtest/Data"] { std::fs::create_dir_all(dir.path().join(at)).unwrap(); }
         let state_file = dir.path().join("state/state.json");
         let mut state = State { game_dir: Some(dir.path().join("steamapps/common/Fallout76")), ..state(&[("a", true)]) };
-        state.parked_branches.push(crate::branches::Parked { branch: Branch::Pts, game_dir: Some(dir.path().join("steamapps/common/Fallout 76 Playtest")), prefix: None, deployed_files: Vec::new(), managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), deployment_pending: false });
+        state.parked_branches.push(crate::branches::Parked { game_dir: Some(dir.path().join("steamapps/common/Fallout 76 Playtest")), ..crate::branches::Parked::empty(Branch::Pts) });
         save_profile(&mut state, "Test", false).unwrap();
         assert_eq!(set_branch(&mut state, "test", Some(Branch::Pts)).unwrap(), "Test is now for PTS");
         assert!(describe(&state.profiles[0]).ends_with("• PTS"));
