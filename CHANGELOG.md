@@ -3,6 +3,40 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.36.2 (2026-11-27)
+
+The rest of the code review: a module-by-module logic check, a dependency
+audit, and a check that the TUI and the GUI behave alike.
+
+### Fixed
+
+- A deploy could replace an unreadable `Fallout76Custom.ini` (one with a
+  non-UTF-8 byte, or one it lacked permission to read) with a file holding
+  only the archive lists, losing every other setting. It now stops, says
+  why, and leaves the file alone.
+- The GUI's INI editor showed an unreadable INI as empty and could save over
+  it. Both apps now open and save INI files through the same code, which
+  refuses such a file.
+- Switching between Live and PTS did not keep the game INI keys that mods
+  set with each install, so a deploy on one tried to undo the other's and
+  the original values could be lost.
+- The TUI's INI editor could open a different `Fallout76Custom.ini` from the
+  one deploy and the tweaks write, in a prefix with more than one
+  `My Games` folder.
+- Removing a mod left its permission to replace game files behind for any
+  later mod of the same name.
+- Moving the library to another drive made every copied mod look changed
+  (copies now keep their file times), and the move from the oldest
+  versions' `Mods` folder ignored the chosen library folder.
+- The two apps started differently (the GUI did not renumber duplicate load
+  order positions, and some failures stopped one but not the other); both
+  now start through the same code.
+- Updated `url` to 2.5.9 (RUSTSEC-2026-0592).
+
+### Changed
+
+- The TUI Backups page shows the total size of the backups, as the GUI does.
+
 ## 0.36.1 (2026-11-26)
 
 Fixes from a review of the whole code base.

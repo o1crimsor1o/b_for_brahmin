@@ -71,6 +71,9 @@ pub const MEDIUM_SPECIFIC: &[(&str, Frontend, &str)] = &[
     ("Mods: importing by dropping folders and archives onto the window", Frontend::Gui, "the TUI imports the same kinds with i, a and b and a typed path"),
     ("Archives: texture preview at full resolution", Frontend::Gui, "the TUI draws the texture with half-block characters, two pixels per cell"),
     ("Pip-Boy and theme live preview in 24-bit color", Frontend::Tui, "needs a truecolor terminal; the TUI says so when it is missing"),
+    ("Mods: a built-in INI/JSON editor with syntax colors for attached config files", Frontend::Gui, "the TUI opens them in $VISUAL/$EDITOR, which colors them itself, and checks them the same way before saving"),
+    ("Archives: turning mesh and animation previews by dragging with the mouse", Frontend::Gui, "the TUI turns, tilts and zooms with H/L, J/K and +/-"),
+    ("Archives: PgUp/PgDn/Home/End to jump through long entry lists", Frontend::Tui, "the GUI's list scrolls with the mouse wheel and scroll bar"),
 ];
 
 #[cfg(test)]

@@ -37,6 +37,16 @@ pub struct Outcome {
 /// Put the list in load-order sequence. Stable, so equal numbers keep their current order.
 pub fn sort_by_load_order(mods: &mut [ModEntry]) { mods.sort_by_key(|entry| entry.load_order); }
 /// Number the list 1 to n in its current sequence.
+/// Sort by load order and number the mods 1, 2, 3… with no gaps or repeats; mods without a position (0) go last, by name.
+pub fn normalize(mods: &mut [ModEntry]) {
+    mods.sort_by(|a, b| match (a.load_order, b.load_order) {
+        (0, 0) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        (0, _) => std::cmp::Ordering::Greater,
+        (_, 0) => std::cmp::Ordering::Less,
+        (a_order, b_order) => a_order.cmp(&b_order),
+    });
+    renumber(mods);
+}
 pub fn renumber(mods: &mut [ModEntry]) { for (position, entry) in mods.iter_mut().enumerate() { entry.load_order = position + 1; } }
 
 fn identity(entry: &ModEntry) -> (&str, &std::path::Path) { (entry.name.as_str(), entry.source.as_path()) }

@@ -1,5 +1,6 @@
 //! Prefix/game discovery and `Fallout76Custom.ini` archive-list management shared by the TUI and GUI.
 
+use crate::tr;
 use crate::{atomic_write, backup_ini, ini_value, is_ba2_file, ordered_ba2_aliases, set_ini_value, ArchiveList, ModEntry, State};
 use anyhow::{Context, Result};
 use directories::BaseDirs;
@@ -122,7 +123,12 @@ pub fn sync_managed_archive_list(state: &mut State, state_file: &Path) -> Result
     if aliases.is_empty() && state.managed_archive_aliases.is_empty() && current_sources.is_empty() && state.managed_source_archive_names.is_empty() { return Ok(()); }
     let Some(prefix) = state.prefix.as_deref() else { state.managed_archive_aliases = aliases; state.managed_source_archive_names = current_sources; return Ok(()); };
     let path = custom_ini_path(prefix);
-    let original = fs::read_to_string(&path).unwrap_or_default();
+    // a Custom.ini that exists but cannot be read as text is never replaced by one holding only the archive lists
+    let original = match fs::read(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => anyhow::bail!("{}", tr!("{path} cannot be read ({error}), so its archive lists were not updated", path = path.display(), error)),
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{}", tr!("{path} is not UTF-8 text, so its archive lists were not updated; fix or remove the non-text bytes", path = path.display())))?,
+    };
     let old_names = state.managed_archive_aliases.iter().chain(&state.managed_source_archive_names).chain(&current_sources).cloned().collect::<Vec<_>>();
     let update_list = |text: &str, key: &str, desired: &[String]| {
         let mut names = ini_value(text, "Archive", key).unwrap_or_default().split(',').map(str::trim).filter(|name| !name.is_empty() && !old_names.iter().any(|old| old.eq_ignore_ascii_case(name))).map(str::to_string).collect::<Vec<_>>();
@@ -583,6 +589,18 @@ mod tests {
 
         sync_managed_archive_list(&mut f.state, &f.state_file).unwrap();
         assert_eq!(read_lists(&f.prefix).0.as_deref(), Some("Vanilla.ba2,f76i1.ba2,f76i2.ba2"), "re-deploy restores aliases");
+    }
+
+    #[test]
+    fn a_custom_ini_that_is_not_text_is_never_replaced_by_the_archive_lists() {
+        let mut f = sync_fixture("[Archive]\nsResourceIndexFileList=Vanilla.ba2\n");
+        let ini = f.dir.path().join(format!("prefix/{INI_REL}"));
+        let bytes = b"[Display]\r\nfGamma=1.0\r\nname=\xff\xfe\r\n[Archive]\r\nsResourceIndexFileList=Vanilla.ba2\r\n".to_vec();
+        fs::write(&ini, &bytes).unwrap();
+        let error = sync_managed_archive_list(&mut f.state, &f.state_file).unwrap_err().to_string();
+        assert!(error.contains("not UTF-8") && error.contains("not updated"), "{error}");
+        assert_eq!(fs::read(&ini).unwrap(), bytes, "the file is left exactly as it was");
+        assert!(backups(&f.state_file).is_empty());
     }
 
     #[test]

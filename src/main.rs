@@ -4,8 +4,8 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
-use f76manager_tui::{atomic_write, load_state, typed_path, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, anim, i18n, ba2, updates, downloads, details, attached, configs, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
+use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
+use f76manager_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -54,7 +54,8 @@ struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, 
     /// of them that could not be saved yet (its path and text), kept so the next edit starts from it.
     picker: Option<Picker>, unsaved_edit: Option<(PathBuf, String)>,
     /// Backups marked for deletion (Space on Backups), and whether `D` is waiting for y.
-    backup_marked: std::collections::BTreeSet<usize>, pending_delete_backups: bool,
+    backup_marked: std::collections::BTreeSet<usize>, pending_delete_backups: bool, /// The Backups folder's size, read with the list.
+    backup_total: u64,
     /// `G` with saved profiles: the launch setup chooser (0 is the current setup, then each profile).
     launch_pick: Option<usize>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool,
     /// The decoded texture shown beside the BA2 entries, how it is shown, the sound playing and its entry name.
@@ -78,46 +79,11 @@ fn main() -> Result<()> {
     let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
     lock_file.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
     let (mut state, existed) = load_state(&state_file)?;
-    if !existed { state.library_dir = library::home_library(); }
-    let migrated_library = migrate_legacy_library(&mut state, dirs.data_dir())?;
-    if !state.virtual_mode_configured { state.virtual_mode = true; state.virtual_mode_configured = true; }
-    normalize_load_order(&mut state.mods);
-    for entry in &state.mods { if let Some(group) = &entry.group { if !state.groups.iter().any(|known| known.eq_ignore_ascii_case(group)) { state.groups.push(group.clone()); } } }
-    if let Some(game_dir) = args.game_dir { state.game_dir = Some(game_dir); }
-    else if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
-    if let Some(prefix) = args.prefix { state.prefix = Some(prefix); }
-    else if state.prefix.as_ref().is_none_or(|path| !(path.join("drive_c").is_dir() || path.join("Documents").is_dir() || path.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
-    let bootstrap = bootstrap_ini_mods(&mut state, dirs.data_dir())?;
-    i18n::apply(&state);
+    let started = startup::prepare(&mut state, &state_file, existed, args.game_dir, args.prefix);
     let mut app = App::new(state, state_file);
     app.refresh_health();
-    if bootstrap.removed > 0 { app.notice = tr!("Removed {removed} missing mod(s) from the library index; press d to clean up deployment", removed = bootstrap.removed); }
-    else if bootstrap.imported > 0 || bootstrap.discovered > 0 { app.notice = tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = bootstrap.imported, discovered = bootstrap.discovered); }
-    else if !bootstrap.missing.is_empty() { app.notice = tr!("Some INI-listed BA2s are missing from f76manager-mods: {missing}", missing = bootstrap.missing.join(", ")); }
-    else if app.state.mods.is_empty() { app.notice = tr!("No mods registered. Expected library: {new}", new = library::mods_dir(&app.state, &app.state_file).display()); }
-    updates::note(&mut app.state);
-    if let Some(update) = updates::pending(&app.state) { app.notice = tr!("{update} Press d on the Mods page to deploy.", update = update.message()); }
-    app.save()?;
-    if let Some(old_library) = migrated_library {
-        if !app.state.deployed_files.is_empty() { app.deploy()?; }
-        fs::remove_dir_all(old_library)?;
-    }
+    if let Some(notice) = started.notice { app.notice = notice; }
     run(&mut app)
-}
-fn migrate_legacy_library(state: &mut State, data_dir: &Path) -> Result<Option<PathBuf>> {
-    let old = data_dir.join("Mods");
-    let new = data_dir.join("f76manager-mods");
-    let migrated = if old.is_dir() && !new.exists() {
-        copy_tree(&old, &new)?;
-        for entry in &mut state.mods {
-            if let Ok(relative) = entry.source.strip_prefix(&old) { entry.source = new.join(relative); }
-        }
-        Some(old.clone())
-    } else { None };
-    let old_trash = data_dir.join("Trash");
-    let new_trash = data_dir.join("f76-manager-trash");
-    if old_trash.is_dir() && !new_trash.exists() { fs::rename(old_trash, new_trash)?; }
-    Ok(migrated)
 }
 impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
@@ -126,7 +92,7 @@ impl App {
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
-            themes, theme_warnings, downloads: 0, mod_details: None, picker: None, unsaved_edit: None, backup_marked: Default::default(), pending_delete_backups: false, launch_pick: None, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
+            themes, theme_warnings, downloads: 0, mod_details: None, picker: None, unsaved_edit: None, backup_marked: Default::default(), pending_delete_backups: false, backup_total: 0, launch_pick: None, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
     }
     fn save(&self) -> Result<()> {
         atomic_write(&self.state_file, &serde_json::to_vec_pretty(&self.state)?)
@@ -361,9 +327,10 @@ impl App {
     }
     fn pack_selected_mod(&mut self) -> Result<()> { let added = library::pack_mod(&mut self.state, &self.state_file, self.selected)?; self.after_add(added); Ok(()) }
     fn open_ini(&mut self, filename: &str) -> Result<()> {
-        let dir = ini_dir(self).context(tr!("Proton Documents folder was not found; configure --prefix"))?;
+        // the folder the library uses for the archive lists and tweaks, so this edits the same files
+        let dir = self.state.prefix.as_deref().map(custom_ini_path).and_then(|path| path.parent().map(Path::to_path_buf)).context(tr!("Proton Documents folder was not found; configure --prefix"))?;
         let path = dir.join(filename);
-        self.ini_content = if path.is_file() { fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))? } else { String::new() };
+        self.ini_content = ini_docs::read_text(&path)?;
         self.ini_path = Some(path.clone());
         self.backup_selected = 0;
         self.notice = if self.ini_content.is_empty() && !path.exists() { tr!("{path} does not exist yet; editing will create it", path = path.display()) } else { tr!("Opened {path}", path = path.display()) };
@@ -380,7 +347,7 @@ impl App {
         let value = fields.next().context(tr!("enter Section|Key|Value"))?;
         anyhow::ensure!(!section.is_empty() && !key.is_empty(), "{}", tr!("section and key cannot be empty"));
         anyhow::ensure!(!section.chars().any(|c| "[]\r\n".contains(c)) && !key.chars().any(|c| "=\r\n".contains(c)) && !value.chars().any(|c| "\r\n".contains(c)), "{}", tr!("section, key, and value must each be on one line"));
-        let original = if path.is_file() { fs::read_to_string(&path)? } else { String::new() };
+        let original = ini_docs::read_text(&path)?;
         let updated = set_ini_value(&original, section, key, value);
         self.save_ini_contents(&updated, &tr!("Updated [{section}] {key}", section, key))
     }
@@ -391,11 +358,8 @@ impl App {
     }
     fn save_ini_contents_unlogged(&mut self, contents: &str, description: &str) -> Result<()> {
         let path = self.ini_path.clone().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
-        anyhow::ensure!(!contents.contains('\0'), "{}", tr!("INI content cannot contain NUL bytes"));
         let backup_dir = self.state_file.parent().context(tr!("state directory missing"))?.join("Backups");
-        let backup = backup_ini(&path, &backup_dir)?;
-        let normalized = contents.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
-        atomic_write(&path, normalized.as_bytes())?;
+        let backup = ini_docs::write_text(&path, contents, &backup_dir)?;
         self.ini_content = contents.to_string();
         self.notice = match &backup { Some(backup) => tr!("{description}; backup: {backup}", description, backup = backup.display()), None => description.to_string() };
         Ok(())
@@ -465,6 +429,7 @@ impl App {
         self.backups = deploy::list_backups(&self.state_file, self.state.prefix.as_deref())?;
         self.backup_selected = 0;
         self.backup_marked.clear();
+        self.backup_total = deploy::backup_usage(&self.state_file).total;
         self.page = Feature::Backups;
         self.notice = tr!("Found {backups} INI and deployment backup(s)", backups = self.backups.len());
         Ok(())
@@ -780,15 +745,6 @@ impl App {
         Ok(())
     }
 }
-fn normalize_load_order(mods: &mut [ModEntry]) {
-    mods.sort_by(|a, b| match (a.load_order, b.load_order) {
-        (0, 0) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        (0, _) => std::cmp::Ordering::Greater,
-        (_, 0) => std::cmp::Ordering::Less,
-        (a_order, b_order) => a_order.cmp(&b_order),
-    });
-    for (index, m) in mods.iter_mut().enumerate() { m.load_order = index + 1; }
-}
 fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
     if let Some(cached) = app.mod_sizes.borrow().get(source).copied() { return cached; }
     let size = library::size_on_disk(source).ok();
@@ -798,26 +754,6 @@ fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
 fn index_file_list_line_chars_for_prefix(prefix: Option<&Path>) -> usize {
     let Some(prefix) = prefix else { return 0; };
     fs::read_to_string(custom_ini_path(prefix)).map(|contents| index_file_list_line_chars(&contents)).unwrap_or(0)
-}
-fn ini_dir(app: &App) -> Option<PathBuf> {
-    let prefix = app.state.prefix.as_ref()?;
-    let direct = [
-        prefix.join("Documents/My Games/Fallout 76"),
-        prefix.join("My Documents/My Games/Fallout 76"),
-        prefix.join("drive_c/users/steamuser/Documents/My Games/Fallout 76"),
-        prefix.join("drive_c/users/steamuser/My Documents/My Games/Fallout 76"),
-    ];
-    if let Some(found) = direct.iter().find(|path| path.is_dir()) { return Some(found.clone()); }
-    let users = prefix.join("drive_c/users");
-    if let Ok(entries) = fs::read_dir(users) {
-        for entry in entries.flatten() {
-            for suffix in ["Documents/My Games/Fallout 76", "My Documents/My Games/Fallout 76"] {
-                let candidate = entry.path().join(suffix);
-                if candidate.is_dir() { return Some(candidate); }
-            }
-        }
-    }
-    direct.first().cloned()
 }
 /// Hand `text` to `$VISUAL`/`$EDITOR` (vi when neither is set) in a temporary file named with `extension`, and return what the editor
 /// saved. The terminal leaves the alternate screen while the editor runs.
@@ -1246,7 +1182,7 @@ fn draw(f: &mut Frame, app: &App) {
         Feature::Backups => {
             let items = if app.backups.is_empty() { vec![ListItem::new(tr!("No backups found."))] }
                 else { app.backups.iter().enumerate().map(|(at, backup)| ListItem::new(format!("{} {}  {}", if app.backup_marked.contains(&at) { "[*]" } else { "[ ]" }, match backup.kind { BackupKind::Ini => "INI", BackupKind::Deployment => "DEPLOY" }, backup.label))).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Backups • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh", marked = app.backup_marked.len()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Backups • {size} in all • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh", size = library::format_size(app.backup_total), marked = app.backup_marked.len()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut list_state = ListState::default(); if !app.backups.is_empty() { list_state.select(Some(app.backup_selected.min(app.backups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Tweaks => draw_tweaks(f, app, theme, chunks[1]),
@@ -1623,6 +1559,7 @@ mod virtual_deployment_tests {
 #[cfg(test)]
 mod tui_feature_tests {
     use super::*;
+    use f76manager_tui::ModEntry;
     use ratatui::{backend::TestBackend, Terminal};
     use std::sync::atomic::{AtomicU64, Ordering};
 
