@@ -41,6 +41,28 @@ pub const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1
 type Stamp = Option<(u64, Option<SystemTime>)>;
 fn stamp(path: &Path) -> Stamp { fs::metadata(path).ok().map(|metadata| (metadata.len(), metadata.modified().ok())) }
 
+/// An INI file opened in an editor for the whole text, and when it was read: saving refuses to write over anything that changed it
+/// since (a deploy rewriting the archive lists, a tweak or Pip-Boy save, a profile load, another program).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedIni { pub path: PathBuf, stamp: Stamp }
+
+impl OpenedIni {
+    /// Read `path` (empty when it does not exist yet; see [`read_text`]).
+    pub fn open(path: &Path) -> Result<(Self, String)> {
+        let stamp = stamp(path);
+        let text = read_text(path)?;
+        Ok((Self { path: path.to_path_buf(), stamp }, text))
+    }
+    pub fn changed_on_disk(&self) -> bool { stamp(&self.path) != self.stamp }
+    /// Write `text` after a backup (see [`write_text`]), unless the file changed since it was read.
+    pub fn save(&mut self, text: &str, backups_dir: &Path) -> Result<Option<PathBuf>> {
+        anyhow::ensure!(!self.changed_on_disk(), "{}", crate::tr!("{path} changed since it was opened (by a deploy, a tweak save or another program); reload it, then make the change again", path = self.path.display()));
+        let backup = write_text(&self.path, text, backups_dir)?;
+        self.stamp = stamp(&self.path);
+        Ok(backup)
+    }
+}
+
 /// What [`TweakSession::sync_with_disk`](crate::tweaks::TweakSession::sync_with_disk) and the Pip-Boy equivalent found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiskSync {
@@ -161,6 +183,21 @@ impl IniDocs {
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+
+    #[test]
+    fn an_opened_ini_is_not_saved_over_a_change_made_since_it_was_read() {
+        let dir = crate::test_util::TempDir::new("opened-ini");
+        let path = dir.write("Fallout76Custom.ini", b"[Archive]\r\nsResourceIndexFileList=f76i1.ba2\r\n");
+        let (mut opened, text) = OpenedIni::open(&path).unwrap();
+        assert!(text.contains("f76i1.ba2") && !opened.changed_on_disk());
+        opened.save("[Archive]\nsResourceIndexFileList=a.ba2\n", &dir.path().join("Backups")).unwrap();
+        assert!(!opened.changed_on_disk(), "its own save is not a change from outside");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "[Archive]\r\nsResourceIndexFileList=f76i1.ba2,f76i2.ba2\r\n").unwrap();
+        assert!(opened.changed_on_disk());
+        assert!(opened.save("old text", &dir.path().join("Backups")).unwrap_err().to_string().contains("changed since it was opened"));
+        assert!(fs::read_to_string(&path).unwrap().contains("f76i2.ba2"), "the newer file is kept");
+    }
 
     #[test]
     fn disk_sync_notices_say_what_happened() {

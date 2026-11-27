@@ -721,8 +721,13 @@ fn restore_backup_unlogged(state: &mut State, state_file: &Path, selected: &Back
             fs::copy(&backup, &temporary)?;
             if let Err(error) = fs::rename(&temporary, &target) { let _ = fs::remove_file(&temporary); return Err(error.into()); }
             let previous = state.deployed_files.clone();
-            let restored = DeployedFile { path: relative.clone(), sha256: digest, symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original: None, original_build: None };
-            match state.deployed_files.iter_mut().find(|file| fold_path(&file.path) == fold_path(relative)) { Some(managed) => *managed = restored, None => state.deployed_files.push(restored) }
+            let mut restored = DeployedFile { path: relative.clone(), sha256: digest, symlink_target: None, source_path: None, source_size: None, source_mtime_ns: None, original: None, original_build: None };
+            // the backup of the game's own file (a merged config, or a game file a mod replaced) stays with the record, so it is
+            // still put back when the manager's file goes
+            match state.deployed_files.iter_mut().find(|file| fold_path(&file.path) == fold_path(relative)) {
+                Some(managed) => { (restored.original, restored.original_build) = (managed.original.clone(), managed.original_build.clone()); *managed = restored }
+                None => state.deployed_files.push(restored),
+            }
             if let Err(error) = state.save_to(state_file) {
                 state.deployed_files = previous;
                 let _ = fs::remove_file(&target);
@@ -1512,6 +1517,24 @@ mod tests {
         assert!(entries.windows(2).all(|pair| pair[0].path > pair[1].path), "newest (largest path) first");
         assert!(list_backups(&state_file, None).unwrap().iter().filter(|e| e.kind == BackupKind::Ini).all(|e| e.target.is_none()), "without a prefix INI backups are listed but have no target");
         assert!(list_backups(&dir.path().join("elsewhere/state.json"), None).unwrap().is_empty(), "no Backups folder means no backups");
+    }
+
+    #[test]
+    fn restoring_a_backup_over_a_replaced_game_file_still_puts_the_game_file_back_later() {
+        let mut f = steam_fixture("100");
+        f.dir.write("steamapps/common/Fallout76/Data/Meshes/vanilla.nif", b"vanilla");
+        f.add_loose("Better", &[("Meshes/vanilla.nif", "better")]);
+        crate::library::set_replace_game_files(&mut f.state, &f.state_file, 0, true).unwrap();
+        f.deploy().unwrap();
+        f.dir.write("lib/Better/Meshes/vanilla.nif", b"better, version two");
+        f.deploy().unwrap();
+        let entry = list_backups(&f.state_file, None).unwrap().into_iter().find(|e| e.kind == BackupKind::Deployment).expect("the redeploy backed up the first version");
+        restore_backup(&mut f.state, &f.state_file, &entry).unwrap();
+        assert_eq!(fs::read_to_string(game_file(&f)).unwrap(), "better");
+        assert_eq!(f.state.deployed_files[0].original_build.as_deref(), Some("100"), "the record of the game's file survives the restore");
+        f.enable("Better", false);
+        f.deploy().unwrap();
+        assert_eq!(fs::read_to_string(game_file(&f)).unwrap(), "vanilla");
     }
 
     #[test]

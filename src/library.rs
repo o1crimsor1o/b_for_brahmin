@@ -63,7 +63,10 @@ impl Staging {
 }
 impl Drop for Staging { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
+/// Names a mod in the library cannot have: `Data` holds the attached files, and hidden names are the library's own staging folders.
+pub fn is_reserved_name(name: &str) -> bool { name.eq_ignore_ascii_case("Data") || name.starts_with('.') }
 fn ensure_free(target: &Path, name: &str) -> Result<()> {
+    anyhow::ensure!(!is_reserved_name(name), "{}", tr!("a mod cannot be called {name}: the library keeps attached files in its Data folder and its own work in hidden folders", name));
     anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
     Ok(())
 }
@@ -115,6 +118,8 @@ fn import_folder_unlogged(state: &mut State, state_file: &Path, source: &Path) -
     let library = mods_dir(state, state_file);
     let target = library.join(&name);
     ensure_free(&target, &name)?;
+    // copying a folder that holds the library would copy the copy into itself without end
+    anyhow::ensure!(!library.canonicalize().unwrap_or_else(|_| library.clone()).starts_with(&source), "{}", tr!("{path} holds the mod library itself; choose the mod's own folder", path = source.display()));
     let staging = Staging::new(&library, "import")?;
     copy_without_links(&source, &staging.0)?;
     fs::rename(&staging.0, &target)?;
@@ -944,6 +949,16 @@ mod tests {
         state.mods[archive].enabled = false;
         remove_mod(&mut state, &state_file, archive).unwrap();
         assert!(state.bundles[0].archives.is_empty() && !state.bundles[0].is_built());
+    }
+
+    #[test]
+    fn a_folder_named_data_or_one_that_holds_the_library_is_not_imported() {
+        let (dir, mut state, state_file) = setup("lib-reserved");
+        dir.write("in/Data/Interface/x.swf", b"x");
+        assert!(import_folder(&mut state, &state_file, &dir.path().join("in/Data")).unwrap_err().to_string().contains("cannot be called Data"));
+        fs::create_dir_all(legacy_mods_dir(&state_file)).unwrap();
+        assert!(import_folder(&mut state, &state_file, dir.path()).unwrap_err().to_string().contains("holds the mod library itself"));
+        assert!(state.mods.is_empty() && leftovers(&state_file).is_empty());
     }
 
     #[test]

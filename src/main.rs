@@ -42,7 +42,7 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
 /// The attach-files picker on the Mods page.
 struct Picker { index: usize, choices: Vec<attached::Choice>, selected: usize }
 #[derive(Clone, Copy)] enum InputMode { ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
-struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_path: Option<PathBuf>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter,
+struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<HashMap<PathBuf, Option<u64>>>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -90,7 +90,7 @@ fn main() -> Result<()> {
 impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
-        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("F76 Manager - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_path: None, ini_content: String::new(),
+        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("F76 Manager - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_file: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, ba2_filter: search::Filter::default(), bundle_filter: search::Filter::default(), conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
@@ -105,7 +105,7 @@ impl App {
     fn switch_branch(&mut self) -> Result<()> {
         let to = branches::other(branches::active(&self.state).context(tr!("switching branches needs a Steam install of Fallout 76 as the game folder"))?);
         self.notice = branches::switch_here(&mut self.state, &self.state_file, to)?;
-        self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_path = None; self.ini_content.clear();
+        self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_file = None; self.ini_content.clear();
         self.refresh_health_quietly();
         Ok(())
     }
@@ -199,7 +199,7 @@ impl App {
     fn setting_run(&mut self, setting: Setting) -> Result<()> {
         let result = settings::run(&mut self.state, &self.state_file, setting);
         // another install has another prefix: the open INI editors are stale
-        if setting == Setting::Branch && result.is_ok() { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_path = None; self.ini_content.clear(); }
+        if setting == Setting::Branch && result.is_ok() { self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None; self.ini_file = None; self.ini_content.clear(); }
         self.after_setting(result)
     }
     fn after_setting(&mut self, result: Result<String>) -> Result<()> {
@@ -359,8 +359,8 @@ impl App {
         // the folder the library uses for the archive lists and tweaks, so this edits the same files
         let dir = self.state.prefix.as_deref().map(custom_ini_path).and_then(|path| path.parent().map(Path::to_path_buf)).context(tr!("Proton Documents folder was not found; configure --prefix"))?;
         let path = dir.join(filename);
-        self.ini_content = ini_docs::read_text(&path)?;
-        self.ini_path = Some(path.clone());
+        let (file, text) = ini_docs::OpenedIni::open(&path)?;
+        (self.ini_file, self.ini_content) = (Some(file), text);
         self.backup_selected = 0;
         self.notice = if self.ini_content.is_empty() && !path.exists() { tr!("{path} does not exist yet; editing will create it", path = path.display()) } else { tr!("Opened {path}", path = path.display()) };
         Ok(())
@@ -368,8 +368,17 @@ impl App {
 
 
 
+    /// Read the open INI file again when something else changed it, so an edit starts from what is on disk. (The TUI keeps no
+    /// unsaved INI text, so nothing typed is lost.)
+    fn reload_ini_if_changed(&mut self) -> Result<()> {
+        let Some(path) = self.ini_file.as_ref().filter(|file| file.changed_on_disk()).map(|file| file.path.clone()) else { return Ok(()) };
+        let (file, text) = ini_docs::OpenedIni::open(&path)?;
+        (self.ini_file, self.ini_content) = (Some(file), text);
+        Ok(())
+    }
     fn edit_ini(&mut self, input: &str) -> Result<()> {
-        let path = self.ini_path.clone().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
+        self.reload_ini_if_changed()?;
+        let path = self.ini_file.as_ref().map(|file| file.path.clone()).context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
         let mut fields = input.splitn(3, '|');
         let section = fields.next().unwrap_or_default().trim();
         let key = fields.next().unwrap_or_default().trim();
@@ -386,9 +395,8 @@ impl App {
         activity::logged(&self.state_file, "Edit INI", result.map(|()| self.notice.clone()), |notice| notice.clone()).map(|_| ())
     }
     fn save_ini_contents_unlogged(&mut self, contents: &str, description: &str) -> Result<()> {
-        let path = self.ini_path.clone().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
         let backup_dir = self.state_file.parent().context(tr!("state directory missing"))?.join("Backups");
-        let backup = ini_docs::write_text(&path, contents, &backup_dir)?;
+        let backup = self.ini_file.as_mut().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?.save(contents, &backup_dir)?;
         self.ini_content = contents.to_string();
         self.notice = match &backup { Some(backup) => tr!("{description}; backup: {backup}", description, backup = backup.display()), None => description.to_string() };
         Ok(())
@@ -409,7 +417,8 @@ impl App {
             Feature::Pipboy => self.ensure_pipboy(),
             Feature::Themes => { self.reload_themes(); self.selected = self.themes.iter().position(|each| each.id == self.state.active_theme_id()).unwrap_or(0); }
             Feature::About => self.selected = 0,
-            Feature::Dashboard | Feature::Mods | Feature::Profiles | Feature::IniEditor | Feature::Archives => {}
+            Feature::IniEditor => { if let Err(error) = self.reload_ini_if_changed() { self.notice = format!("{error:#}"); } }
+            Feature::Dashboard | Feature::Mods | Feature::Profiles | Feature::Archives => {}
         }
     }
     fn cycle_feature(&mut self, direction: isize) {
@@ -466,7 +475,7 @@ impl App {
     }
     fn restore_backup(&mut self, selected: &BackupEntry) -> Result<()> {
         let restored = deploy::restore_backup(&mut self.state, &self.state_file, selected)?;
-        if let Some(target) = &restored.ini_target { if self.ini_path.as_deref() == Some(target.as_path()) { self.ini_content = fs::read_to_string(target)?; } }
+        if let Some(target) = &restored.ini_target { if self.ini_file.as_ref().is_some_and(|file| &file.path == target) { let (file, text) = ini_docs::OpenedIni::open(target)?; (self.ini_file, self.ini_content) = (Some(file), text); } }
         self.notice = restored.message;
         self.refresh_health_quietly();
         Ok(())
@@ -771,7 +780,8 @@ fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal
     edited.context(tr!("editor removed its temporary file"))
 }
 fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
-    let _ = app.ini_path.as_ref().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
+    let _ = app.ini_file.as_ref().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
+    app.reload_ini_if_changed()?;
     let contents = edit_externally(app, terminal, &app.ini_content.clone(), "ini")?;
     if contents != app.ini_content { app.save_ini_contents(&contents, tr!("Saved full-file INI edit")) }
     else { app.notice = tr!("INI file unchanged").into(); Ok(()) }
@@ -1143,8 +1153,8 @@ fn draw(f: &mut Frame, app: &App) {
             let mut state = ListState::default(); if !app.state.profiles.is_empty() { state.select(Some(app.selected.min(app.state.profiles.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::IniEditor => {
-            let title = app.ini_path.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_else(|| tr!("Choose an INI file").into());
-            let text = if app.ini_path.is_some() { app.ini_content.clone() } else { tr!("Press c to open Fallout76Custom.ini or p to open Fallout76Prefs.ini. Use e for a key edit, f for a full-file editor, b for backup management, or 8 for tweak presets.").into() };
+            let title = app.ini_file.as_ref().map(|file| &file.path).map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_else(|| tr!("Choose an INI file").into());
+            let text = if app.ini_file.is_some() { app.ini_content.clone() } else { tr!("Press c to open Fallout76Custom.ini or p to open Fallout76Prefs.ini. Use e for a key edit, f for a full-file editor, b for backup management, or 8 for tweak presets.").into() };
             f.render_widget(Paragraph::new(text).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Configuration • {title} • c Custom • p Prefs • e key • f full file • b backups • 8 tweaks", title))).wrap(Wrap { trim: false }), chunks[1]);
         }
         Feature::Archives => {
@@ -2549,6 +2559,20 @@ mod tui_feature_tests {
         let mut app = app_in(&dir, true);
         assert!(app.deploy().unwrap_err().to_string().contains("game directory is not set"));
         assert!(app.data_dir().is_err());
+    }
+
+    #[test]
+    fn an_open_ini_is_read_again_before_an_edit_so_a_deploy_in_between_is_not_undone() {
+        let dir = Scratch::new("tui-ini-stale");
+        dir.write(&format!("{INI_DIR}/Fallout76Custom.ini"), "[Archive]\r\nsResourceIndexFileList=f76i1.ba2\r\n");
+        let mut app = app_with_game(&dir);
+        app.open_ini("Fallout76Custom.ini").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        dir.write(&format!("{INI_DIR}/Fallout76Custom.ini"), "[Archive]\r\nsResourceIndexFileList=f76i1.ba2,f76i2.ba2\r\n");
+        app.edit_ini("Display|fGamma|1.2").unwrap();
+        let text = ini(&dir, "Fallout76Custom.ini");
+        assert!(text.contains("f76i2.ba2") && text.contains("fGamma=1.2"), "{text}");
+        assert!(app.ini_content.contains("f76i2.ba2"), "the editor shows the file as it is now");
     }
 
     #[test]

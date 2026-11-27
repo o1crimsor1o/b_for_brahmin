@@ -12,7 +12,7 @@ struct GuiApp {
     group_name: String, profile_name: String, confirm_delete_profile: Option<String>, /// The profile being renamed on its row, and the name typed.
     renaming_profile: Option<(String, String)>, health: Vec<health::Finding>, drag_mod: Option<usize>, row_handles: Vec<egui::Pos2>, ini_text: String,
     rename_text: String, editing_group: Option<String>, ini_is_custom: bool, /// The INI file the text box holds, once it was read.
-    ini_loaded: Option<PathBuf>,
+    ini_loaded: Option<f76manager_tui::ini_docs::OpenedIni>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -244,7 +244,7 @@ impl GuiApp {
     }
     fn restore_backup(&mut self, selected: &BackupEntry) -> anyhow::Result<()> {
         let restored = deploy::restore_backup(&mut self.state, &self.state_file, selected)?;
-        if restored.ini_target.is_some() && self.ini_path() == restored.ini_target { self.ini_text = fs::read_to_string(restored.ini_target.as_deref().unwrap_or(Path::new("")))?; }
+        if restored.ini_target.is_some() && self.ini_path() == restored.ini_target { self.load_ini(); }
         self.notice = restored.message;
         self.refresh_health(health::Scan::Cheap);
         Ok(())
@@ -255,8 +255,8 @@ impl GuiApp {
     }
     fn load_ini(&mut self) {
         let Some(path) = self.ini_path() else { self.notice = tr!("Set the Proton/Wine prefix first").into(); return; };
-        match f76manager_tui::ini_docs::read_text(&path) {
-            Ok(text) => { self.ini_text = text; self.ini_loaded = Some(path.clone()); self.notice = tr!("Editing {path}", path = path.display()); }
+        match f76manager_tui::ini_docs::OpenedIni::open(&path) {
+            Ok((opened, text)) => { self.ini_text = text; self.ini_loaded = Some(opened); self.notice = tr!("Editing {path}", path = path.display()); }
             // an unreadable file is not shown as empty, and cannot be saved over
             Err(error) => { self.ini_text.clear(); self.ini_loaded = None; self.notice = format!("{error:#}"); }
         }
@@ -264,8 +264,8 @@ impl GuiApp {
     fn save_ini(&mut self) {
         let Some(path) = self.ini_path() else { self.notice = tr!("Set the Proton/Wine prefix first").into(); return; };
         let result = (|| -> anyhow::Result<()> {
-            anyhow::ensure!(self.ini_loaded.as_ref() == Some(&path), "{}", tr!("{path} was not opened successfully, so it is not saved", path = path.display()));
-            f76manager_tui::ini_docs::write_text(&path, &self.ini_text, &self.state_file.parent().unwrap_or(Path::new(".")).join("Backups")).map(|_| ())
+            let opened = self.ini_loaded.as_mut().filter(|opened| opened.path == path).with_context(|| tr!("{path} was not opened successfully, so it is not saved", path = path.display()))?;
+            opened.save(&self.ini_text, &self.state_file.parent().unwrap_or(Path::new(".")).join("Backups")).map(|_| ())
         })();
         let result = activity::logged(&self.state_file, "Edit INI", result.map(|()| tr!("Saved {path} (backup created when replacing an existing file)", path = path.display())), |message| message.clone());
         self.notice = match result { Ok(message) => message, Err(error) => tr!("Could not save INI: {error}", error = format!("{error:#}")) };

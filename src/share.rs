@@ -36,10 +36,11 @@ fn export_unlogged(state: &State, state_file: &Path, folder: &Path) -> Result<Ex
     // the lists are comma separated and trimmed by the game, so such names cannot be written into them
     let unlistable: Vec<&String> = index.iter().chain(&archive2).filter(|name| name.contains(',') || name.trim() != name.as_str() || name.chars().any(char::is_control)).collect();
     anyhow::ensure!(unlistable.is_empty(), "{}", tr!("rename these archives first; an INI archive list cannot hold a name with a comma or with spaces at either end: {names}", names = unlistable.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", ")));
-    fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
     let ini = folder.join(INI_NAME);
-    let same_as_live = |path: &Path| path.canonicalize().ok().zip(live.canonicalize().ok()).is_some_and(|(a, b)| a == b);
-    anyhow::ensure!(!same_as_live(&ini), "{}", tr!("choose another folder: this one holds the game's own Fallout76Custom.ini, which the export must not replace"));
+    // compared by folder, so the guard holds when the game has no Fallout76Custom.ini yet
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    anyhow::ensure!(!live.parent().is_some_and(|parent| resolved(parent) == resolved(folder)), "{}", tr!("choose another folder: this one holds the game's own Fallout76Custom.ini, which the export must not replace"));
+    fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
     let text = shared_config::with_archive_lists(state, &original, &index, &archive2);
     let guide_text = guide(state, state_file, &index, &archive2);
     let crlf = |text: &str| text.replace("\r\n", "\n").replace('\n', "\r\n");
@@ -185,6 +186,9 @@ mod tests {
         let (mut state, state_file) = setup(&dir);
         let live_folder = custom_ini_path(state.prefix.as_deref().unwrap()).parent().unwrap().to_path_buf();
         assert!(export(&state, &state_file, &live_folder).unwrap_err().to_string().contains("choose another folder"));
+        fs::remove_file(custom_ini_path(state.prefix.as_deref().unwrap())).unwrap();
+        assert!(export(&state, &state_file, &live_folder).unwrap_err().to_string().contains("choose another folder"), "also when the game has no Fallout76Custom.ini yet");
+        assert!(!live_folder.join(INI_NAME).exists());
         ba2(&dir, &mut state, "A, B.ba2", ArchiveList::Index, true);
         assert!(export(&state, &state_file, &dir.path().join("out")).unwrap_err().to_string().contains("A, B.ba2"));
         state.prefix = None;
