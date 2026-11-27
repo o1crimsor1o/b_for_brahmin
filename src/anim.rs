@@ -22,10 +22,13 @@ struct Item { kind: Option<usize>, offset: usize, count: usize }
 #[derive(Clone, Debug)]
 enum Value { Null, Int(i64), Float(f32), Text(String), Pointer(usize), Class(usize, usize), Array(usize), Tuple(Vec<Value>) }
 
-struct Doc<'a> { data: &'a [u8], types: Vec<TagType>, items: Vec<Item> }
+/// `budget` is how many more values may be read: counts come from the file, so a crafted one must not make reading endless.
+struct Doc<'a> { data: &'a [u8], types: Vec<TagType>, items: Vec<Item>, budget: std::cell::Cell<usize> }
 
 mod sub { pub const STRING: u32 = 3; pub const INT: u32 = 4; pub const FLOAT: u32 = 5; pub const POINTER: u32 = 6; pub const CLASS: u32 = 7; pub const ARRAY: u32 = 8; pub const TUPLE: u32 = 0x28; pub const BOOL: u32 = 2; }
 
+/// The most values one document may yield; real animations and skeletons need far fewer.
+const MAX_VALUES: usize = 20_000_000;
 struct Reader<'a> { data: &'a [u8], at: usize }
 impl Reader<'_> {
     fn byte(&mut self) -> Result<u32> { let value = *self.data.get(self.at).context("the tagfile is cut short")?; self.at += 1; Ok(u32::from(value)) }
@@ -121,7 +124,7 @@ impl<'a> Doc<'a> {
             anyhow::ensure!(offset <= data_end, "an item points past the data");
             items.push(Item { kind, offset, count });
         }
-        Ok(Self { data, types, items })
+        Ok(Self { data, types, items, budget: std::cell::Cell::new(MAX_VALUES) })
     }
     fn super_type(&self, mut kind: usize) -> usize {
         for _ in 0..64 { match self.types[kind].parent { Some(parent) if self.types[kind].flags & 0x1 == 0 => kind = parent, _ => break } }
@@ -141,7 +144,8 @@ impl<'a> Doc<'a> {
         (index != 0 && index < self.items.len()).then_some(index)
     }
     fn read(&self, kind: usize, offset: usize, depth: usize) -> Value {
-        if depth > 32 { return Value::Null; }
+        if depth > 32 || self.budget.get() == 0 { return Value::Null; }
+        self.budget.set(self.budget.get() - 1);
         let base = self.super_type(kind);
         let sub_type = self.types[base].sub_type;
         match sub_type & 0xff {
@@ -152,9 +156,11 @@ impl<'a> Doc<'a> {
             sub::CLASS => Value::Class(kind, offset),
             sub::ARRAY => self.item_index(offset).map_or(Value::Tuple(Vec::new()), Value::Array),
             sub::TUPLE => {
-                let Some(element) = self.types[base].pointer else { return Value::Null };
+                let Some(element) = self.types[base].pointer.filter(|element| self.super_type(*element) != base) else { return Value::Null };
                 let size = self.types[self.super_type(element)].byte_size;
-                Value::Tuple((0..(sub_type >> 8) as usize).map(|at| self.read(element, offset + at * size, depth + 1)).collect())
+                // no more elements than the data after `offset` can hold
+                let fits = self.data.len().saturating_sub(offset).checked_div(size).unwrap_or(0);
+                Value::Tuple((0..((sub_type >> 8) as usize).min(fits)).map(|at| self.read(element, offset + at * size, depth + 1)).collect())
             }
             _ => Value::Null,
         }

@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, io::{Read, Write}, path::{Component, Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+pub mod about;
 pub mod activity;
 pub mod anim;
 pub mod archive;
@@ -18,6 +19,7 @@ pub mod deploy;
 pub mod details;
 pub mod downloads;
 pub mod features;
+pub mod groups;
 pub mod health;
 pub mod i18n;
 pub mod ini_docs;
@@ -30,14 +32,16 @@ pub mod modorder;
 pub mod preview;
 pub mod pipboy;
 pub mod profiles;
+pub mod search;
 pub mod theme;
 pub mod tweaks;
 pub mod updates;
 pub mod settings;
+pub mod share;
 pub mod shared_config;
 pub mod startup;
 pub mod stats;
-pub use shared_config::{bootstrap_ini_mods, clear_managed_archive_list, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, sync_managed_archive_list, IniBootstrap};
+pub use shared_config::{bootstrap_ini_mods, clear_managed_archive_list, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, index_file_list_line_chars_for_prefix, normalize_game_dir, sync_managed_archive_list, IniBootstrap};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ModEntry {
@@ -188,7 +192,7 @@ pub fn is_ba2_file(path: &Path) -> bool {
 
 /// Enabled, existing `.ba2` mods of one archive list, in load order. This is the single source of truth for alias numbering:
 /// the INI writer and every UI label must derive their `f76i<N>.ba2` / `f76a<N>.ba2` names from it.
-fn active_ba2s(mods: &[ModEntry], list: ArchiveList) -> Vec<&ModEntry> {
+pub fn active_ba2s(mods: &[ModEntry], list: ArchiveList) -> Vec<&ModEntry> {
     let mut active = mods.iter().filter(|entry| entry.enabled && entry.archive_list == list && is_ba2_file(&entry.source)).collect::<Vec<_>>();
     active.sort_by_key(|entry| entry.load_order);
     active

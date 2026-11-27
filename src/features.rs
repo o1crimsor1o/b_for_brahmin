@@ -8,16 +8,16 @@ pub enum Frontend { Tui, Gui }
 impl Frontend { pub fn name(self) -> &'static str { match self { Self::Tui => "TUI", Self::Gui => "GUI" } } }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups, Activity, Settings, Bundles }
+pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups, Activity, Settings, Bundles, About }
 
 impl Feature {
     /// Every feature, in navigation order.
-    pub const ALL: [Feature; 14] = [Feature::Dashboard, Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Tweaks, Feature::Pipboy, Feature::Themes, Feature::IniEditor, Feature::Archives, Feature::Conflicts, Feature::Backups, Feature::Activity, Feature::Settings, Feature::Bundles];
+    pub const ALL: [Feature; 15] = [Feature::Dashboard, Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Tweaks, Feature::Pipboy, Feature::Themes, Feature::IniEditor, Feature::Archives, Feature::Conflicts, Feature::Backups, Feature::Activity, Feature::Settings, Feature::Bundles, Feature::About];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard", Self::Mods => "Mods", Self::Groups => "Groups", Self::Profiles => "Profiles", Self::Tweaks => "Tweaks", Self::Pipboy => "Pip-Boy",
-            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings", Self::Bundles => "Bundles",
+            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings", Self::Bundles => "Bundles", Self::About => "About",
         }
     }
     pub fn summary(self) -> &'static str {
@@ -36,6 +36,7 @@ impl Feature {
             Self::Activity => tr!("What the manager did, newest first"),
             Self::Settings => tr!("Paths, 7-Zip, deployment mode, where files are kept, and upkeep"),
             Self::Bundles => tr!("Pack several loose-file mods into one shared BA2"),
+            Self::About => tr!("Version, build, install, helper programs and where files are kept"),
         }
     }
     /// The title in the interface language (see [`crate::i18n`]); [`Feature::title`] stays English.
@@ -44,6 +45,7 @@ impl Feature {
             Self::Dashboard => "dashboard", Self::Mods => "mods", Self::Profiles => "profiles", Self::Tweaks => "tweaks", Self::Pipboy => "pip_boy", Self::IniEditor => "ini_editor_title",
             Self::Conflicts => "stat_conflicts", Self::Activity => "activity_log", Self::Settings => "settings", Self::Bundles => "mod_bundles",
             Self::Groups | Self::Themes | Self::Archives | Self::Backups => return self.title(),
+            Self::About => return tr!("About"),
         };
         crate::i18n::text(key, self.title())
     }
@@ -51,7 +53,7 @@ impl Feature {
     pub fn index(self) -> usize {
         match self {
             Self::Dashboard => 0, Self::Mods => 1, Self::Groups => 2, Self::Profiles => 3, Self::Tweaks => 4, Self::Pipboy => 5, Self::Themes => 6,
-            Self::IniEditor => 7, Self::Archives => 8, Self::Conflicts => 9, Self::Backups => 10, Self::Activity => 11, Self::Settings => 12, Self::Bundles => 13,
+            Self::IniEditor => 7, Self::Archives => 8, Self::Conflicts => 9, Self::Backups => 10, Self::Activity => 11, Self::Settings => 12, Self::Bundles => 13, Self::About => 14,
         }
     }
     /// Whether a frontend offers this feature at all (see [`EXCEPTIONS`]).
@@ -74,6 +76,7 @@ pub const MEDIUM_SPECIFIC: &[(&str, Frontend, &str)] = &[
     ("Mods: a built-in INI/JSON editor with syntax colors for attached config files", Frontend::Gui, "the TUI opens them in $VISUAL/$EDITOR, which colors them itself, and checks them the same way before saving"),
     ("Archives: turning mesh and animation previews by dragging with the mouse", Frontend::Gui, "the TUI turns, tilts and zooms with H/L, J/K and +/-"),
     ("Archives: PgUp/PgDn/Home/End to jump through long entry lists", Frontend::Tui, "the GUI's list scrolls with the mouse wheel and scroll bar"),
+    ("A ? box with the keys of the open page", Frontend::Tui, "the GUI shows its actions as labelled buttons and explains them in hover text"),
 ];
 
 #[cfg(test)]

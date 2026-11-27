@@ -67,6 +67,9 @@ Open the Bundles page. A bundle packs several loose-file mods into one shared BA
 .B o
 Open the Settings page, grouped into the game install, Live, PTS, mods and deployment, interface and upkeep. Enter changes the selected setting: the active install (switches between Live and PTS), the Live or PTS game folder and Proton prefix (the inactive install's can be set without switching), or the 7-Zip program (type a path; blank 7-Zip uses PATH), detecting paths again, the deployment mode, the language (Enter goes from automatic through each language in turn; automatic follows LC_ALL, LC_MESSAGES or LANG), and, after y, emptying the Trash, removing all but the 10 newest deployment backups, clearing the activity log or resetting the settings (mods, groups and profiles are kept). Paths cannot change while files are deployed. The page lists where the manager keeps its files. Pages, prompts, key help and status messages are translated; tweak texts come from the original F76Manager. Only low-level file-format errors stay English.
 .TP
+.B V
+Open the About page: the app logo beside the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, bundles, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits. j/k scroll it.
+.TP
 .B A
 Open the Activity page: every deploy, undeploy, import, Trash move, BA2 build, file add, backup restore, tweak, Pip-Boy and INI save, profile action, mod list import, launch and branch switch, newest first, with failures marked and the first few specifics of each (files a deploy added, updated or removed, mods a profile turned on or off) indented under it. r refreshes it. The log is activity.jsonl next to the state file and keeps the newest 1000 entries.
 .TP
@@ -124,6 +127,9 @@ On the Backups page, mark a backup, mark all, and delete the marked ones (after 
 .B I, K
 On the Mods page, import the new archives waiting in the downloads folder chosen in Settings, or skip them (they are not offered again).
 .TP
+.B /
+On the BA2 and Bundles pages, search the list. Type words (in any order, case ignored); the list narrows as you type to the entries, or the bundles by name or member, that contain all of them. Enter keeps the search, Esc clears it. Keys then act on the rows shown.
+.TP
 .B PgUp, PgDn, Home, End
 On the BA2 page, move the selection by twenty entries or to the first or last entry. Archives are listed from their index alone, so even the game's largest list quickly.
 .TP
@@ -162,7 +168,10 @@ On the Mods page, press
 .B r
 and then
 .B y
-to move the selected disabled mod into f76-manager-trash. The manager safely updates any currently deployed BA2 aliases first.
+to delete the selected mod: it is disabled, taken out of the game, and moved together with its attached files into one folder in f76-manager-trash, from where it can be recovered until the Trash is emptied in Settings. The manager safely updates any currently deployed BA2 aliases first.
+.TP
+.B E
+On Mods, write the sharing export into a folder (~/f76-share by default): a copy of Fallout76Custom.ini whose sResourceIndexFileList and sResourceArchive2List name the enabled archives by their real file names in load order (other entries keep their places), and How to install.txt, which says where each enabled mod's files and attached files go in the game and where the INI goes. Send both with a zip of the mod library; the guide's paths are relative to it, and neither file names a path of this computer. Archive names with a comma or with spaces at either end are refused, and the folder holding the game's own Fallout76Custom.ini is never written to.
 .TP
 .B X, O
 On Mods, X exports the mod list (names, load order, enabled state, groups and INI lists) to a JSON file, and O applies one. Listed mods that are in the library get the list's order and settings, mods the list does not name are disabled, and missing ones are reported. No mod files are exported.
@@ -230,7 +239,7 @@ On the Profiles page, delete the selected profile after a confirmation (y or n).
 On the Profiles page, cycle the install the selected profile is for: either, Live or PTS. Loading or launching a profile for one install switches to it first.
 .TP
 .B ?
-Show the key summary.
+Open a box with the keys of the open page and the keys that work everywhere; j/k scroll it and Esc, ? or q close it. The status line at the bottom keeps "? help" in its border and grows to show a long message in full.
 .TP
 .B q
 Quit.

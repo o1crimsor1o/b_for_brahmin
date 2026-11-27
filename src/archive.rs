@@ -36,6 +36,7 @@ pub fn import_archive_with(archive_path: &Path, mods_dir: &Path, limits: &Limits
     anyhow::ensure!(matches!(extension.as_str(), "zip" | "7z" | "rar"), "supported archive types are .zip, .7z, and .rar");
     let name = archive_path.file_stem().context("archive has no filename")?.to_string_lossy().trim().to_string();
     anyhow::ensure!(!name.is_empty(), "archive name is empty");
+    anyhow::ensure!(!crate::library::is_reserved_name(&name), "{}", crate::tr!("a mod cannot be called {name}: the library keeps attached files in its Data folder and its own work in hidden folders", name));
     fs::create_dir_all(mods_dir)?;
     let target = mods_dir.join(&name);
     anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
@@ -180,7 +181,9 @@ pub fn parse_seven_zip_listing(listing: &str, limits: &Limits) -> Result<(Vec<St
         else if let Some(value) = line.strip_prefix("Folder = ") { current_folder = value.trim() == "+"; }
         else if line.starts_with("Symbolic Link = ") || line.starts_with("Hard Link = ") { current_link = true; }
         else if let Some(value) = line.strip_prefix("Attributes = ") {
-            if value.split_whitespace().any(|part| part.starts_with("lrwx") || part.starts_with("link")) { current_link = true; }
+            // a Unix mode string whose file type is `l` is a link whatever its permissions (`lrwxrwxrwx`, `lr-xr-xr-x`)
+            let is_link_mode = |part: &str| part.len() == 10 && part.starts_with('l') && part[1..].chars().all(|c| "rwxsStT-".contains(c));
+            if value.split_whitespace().any(|part| is_link_mode(part) || part.starts_with("link")) { current_link = true; }
         }
     }
     flush(&mut current_path, &mut current_size, &mut current_folder, &mut current_link, &mut entries, &mut seen, &mut total_size)?;
@@ -274,6 +277,7 @@ mod tests {
         assert!(list_err("Path = l\nSize = 1\nSymbolic Link = target\n").contains("link"));
         assert!(list_err("Path = l\nSize = 1\nHard Link = target\n").contains("link"));
         assert!(list_err("Path = l\nSize = 1\nAttributes = A lrwxrwxrwx\n").contains("link"));
+        assert!(list_err("Path = l\nSize = 1\nAttributes =  lr-xr-xr-x\n").contains("link"), "a link without write permission is still a link");
     }
 
     #[test]

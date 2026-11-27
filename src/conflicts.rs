@@ -102,6 +102,16 @@ impl ConflictBrowser {
         self.promote(state, &path, &winner)
     }
 
+    /// Make `winner` win the overlap at `path` (`None`: the selected overlap and candidate), save, and scan again. On a failed save
+    /// the load order is put back.
+    pub fn make_winner(&mut self, state: &mut State, state_file: &std::path::Path, choice: Option<(&str, &str)>) -> Result<Outcome> {
+        let before = state.mods.clone();
+        let outcome = match choice { Some((path, winner)) => self.promote(state, path, winner)?, None => self.promote_selected(state)? };
+        if let Err(error) = state.save_to(state_file) { state.mods = before; return Err(error); }
+        self.load(deploy::analyze_conflicts(&state.mods)?);
+        Ok(outcome)
+    }
+
     fn clamp(&mut self) {
         let count = self.visible().len();
         self.selected = self.selected.min(count.saturating_sub(1));

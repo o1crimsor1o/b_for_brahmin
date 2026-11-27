@@ -236,6 +236,15 @@ pub fn unique_id(dir: &Path, base: &str) -> String {
 
 const MAX_THEME_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
+/// Import a theme file (see [`import_theme`]) into the user themes in `dir`.
+pub fn import_into(dir: &Path, path: &Path) -> Result<Theme> { let imported = import_theme(path, dir)?; save_user_theme(dir, &imported)?; Ok(imported) }
+/// Save `source` as a new user theme named `name` (blank: "<name> copy") with an id of its own.
+pub fn copy_as(dir: &Path, source: &Theme, name: &str) -> Result<Theme> {
+    let name = if name.trim().is_empty() { tr!("{name} copy", name = source.name) } else { name.trim().to_string() };
+    let copy = Theme { id: unique_id(dir, &name), name, ..source.clone() };
+    save_user_theme(dir, &copy)?;
+    Ok(copy)
+}
 /// Read a theme from a `.f76theme` package (the original app's zip with a manifest.json) or from one of this app's `.json` theme files.
 /// The returned theme has a fresh id (derived from its name) so it never collides with an existing one.
 pub fn import_theme(path: &Path, dir: &Path) -> Result<Theme> {
