@@ -4,6 +4,7 @@ version = "0.36.2"
 edition = "2021"
 description = "Linux terminal and desktop mod manager for Fallout 76"
 license = "MIT"
+repository = "https://github.com/o1crimsor1o/F76manager"
 
 [dependencies]
 anyhow = "1"

@@ -67,6 +67,9 @@ Open the Bundles page. A bundle packs several loose-file mods into one shared BA
 .B o
 Open the Settings page, grouped into the game install, Live, PTS, mods and deployment, interface and upkeep. Enter changes the selected setting: the active install (switches between Live and PTS), the Live or PTS game folder and Proton prefix (the inactive install's can be set without switching), or the 7-Zip program (type a path; blank 7-Zip uses PATH), detecting paths again, the deployment mode, the language (Enter goes from automatic through each language in turn; automatic follows LC_ALL, LC_MESSAGES or LANG), and, after y, emptying the Trash, removing all but the 10 newest deployment backups, clearing the activity log or resetting the settings (mods, groups and profiles are kept). Paths cannot change while files are deployed. The page lists where the manager keeps its files. Pages, prompts, key help and status messages are translated; tweak texts come from the original F76Manager. Only low-level file-format errors stay English.
 .TP
+.B V
+Open the About page: the app logo beside the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, bundles, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits. j/k scroll it.
+.TP
 .B A
 Open the Activity page: every deploy, undeploy, import, Trash move, BA2 build, file add, backup restore, tweak, Pip-Boy and INI save, profile action, mod list import, launch and branch switch, newest first, with failures marked and the first few specifics of each (files a deploy added, updated or removed, mods a profile turned on or off) indented under it. r refreshes it. The log is activity.jsonl next to the state file and keeps the newest 1000 entries.
 .TP
@@ -233,7 +236,7 @@ On the Profiles page, delete the selected profile after a confirmation (y or n).
 On the Profiles page, cycle the install the selected profile is for: either, Live or PTS. Loading or launching a profile for one install switches to it first.
 .TP
 .B ?
-Show the key summary.
+Open a box with the keys of the open page and the keys that work everywhere; j/k scroll it and Esc, ? or q close it. The status line at the bottom keeps "? help" in its border and grows to show a long message in full.
 .TP
 .B q
 Quit.

@@ -4,7 +4,7 @@ use fs2::FileExt;
 use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, search, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, search, settings::{self, Setting}, stats, about};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -429,7 +429,7 @@ impl GuiApp {
             Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.pending_setting = None; }
             Feature::Bundles => self.pending_dissolve = None,
             Feature::Mods => self.pending_remove = None,
-            Feature::Dashboard | Feature::Groups | Feature::Profiles | Feature::Archives => {}
+            Feature::Dashboard | Feature::Groups | Feature::Profiles | Feature::Archives | Feature::About => {}
         }
     }
     /// No wildcard arm: a feature added to the shared list does not compile until this frontend draws it.
@@ -441,6 +441,7 @@ impl GuiApp {
             Feature::Activity => self.activity_page(ui),
             Feature::Settings => self.settings_page(ui),
             Feature::Bundles => self.bundles_page(ui),
+            Feature::About => self.about_page(ui),
         }
     }
     fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); self.downloads = downloads::pending(&self.state); }
@@ -1048,12 +1049,36 @@ impl GuiApp {
         self.tweaks = None; self.tweak_prefix = None; self.pipboy = None; self.pipboy_prefix = None;
         self.refresh_health(health::Scan::Cheap);
     }
-    fn settings_page(&mut self, ui: &mut egui::Ui) {
+    /// The About page: the logo beside the name and version, then the shared sections (see [`about::sections`]).
+    fn about_page(&mut self, ui: &mut egui::Ui) {
+        let accent = color32(self.active_theme().primary);
         ui.horizontal(|ui| {
             let icon = self.logo.get_or_insert_with(|| { let data = window_icon(); ui.ctx().load_texture("app-logo", egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba), egui::TextureOptions::LINEAR) });
-            ui.add(egui::Image::new(&*icon).fit_to_exact_size(egui::vec2(56.0, 56.0)));
-            ui.vertical(|ui| { ui.heading(tr!("Settings")); ui.label(tr!("F76 Manager {version} for Linux", version = env!("CARGO_PKG_VERSION"))); });
+            ui.add(egui::Image::new(&*icon).fit_to_exact_size(egui::vec2(128.0, 128.0)));
+            ui.vertical(|ui| {
+                ui.heading(RichText::new("F76 Manager").size(28.0).color(accent));
+                ui.label(tr!("F76 Manager {version} for Linux", version = about::VERSION));
+                ui.hyperlink_to(about::REPOSITORY, about::REPOSITORY);
+            });
         });
+        ui.separator();
+        let sections = about::sections(&self.state, &self.state_file, vec![(tr!("Interface"), tr!("Desktop (GUI)").into())]);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for section in sections {
+                ui.label(RichText::new(section.title).heading().color(accent));
+                egui::Grid::new(("about", section.title)).striped(true).num_columns(2).show(ui, |ui| {
+                    for (label, value) in section.rows {
+                        ui.label(RichText::new(label).strong());
+                        if value.starts_with("https://") { ui.hyperlink(value); } else { ui.label(value); }
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(8.0);
+            }
+        });
+    }
+    fn settings_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading(tr!("Settings"));
         if self.settings.is_empty() { self.settings = settings::values(&self.state, &self.state_file); }
         enum Do { Path(Setting, Option<PathBuf>), Run(Setting), Ask(Setting), Language(Option<i18n::Language>), Cancel }
         let mut todo = None;
@@ -1110,11 +1135,6 @@ impl GuiApp {
             Some(Do::Cancel) => { self.pending_setting = None; self.notice = tr!("Cancelled").into(); }
             None => {}
         }
-        ui.separator();
-        ui.label(RichText::new(tr!("Where the manager keeps its files")).strong());
-        egui::Grid::new("locations-grid").show(ui, |ui| {
-            for (label, path) in settings::locations(&self.state, &self.state_file) { ui.label(label); ui.label(RichText::new(path.display().to_string()).monospace()); ui.end_row(); }
-        });
     }
     fn activity_page(&mut self, ui: &mut egui::Ui) {
         ui.heading(tr!("Activity"));
@@ -1936,6 +1956,19 @@ mod gui_feature_tests {
     }
 
     #[test]
+    fn the_about_page_shows_the_logo_and_the_shared_sections() {
+        let sandbox = Sandbox::new("about");
+        let mut app = sandbox.app(&[]);
+        app.open(Feature::About);
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1400.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::About)); });
+        let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
+        for expected in ["This build", "Version", "Built", "Where the manager keeps its files", "Credits", "Desktop (GUI)", about::UPSTREAM] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
+        assert!(app.logo.is_some(), "the logo texture is loaded");
+        assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill_texture_id != egui::TextureId::default())), "the logo is drawn");
+    }
+
+    #[test]
     fn the_settings_page_lays_out_every_setting_and_confirms_before_upkeep() {
         let sandbox = Sandbox::new("settings");
         let mut app = sandbox.app(&[]);
@@ -1944,7 +1977,6 @@ mod gui_feature_tests {
         let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Settings)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         for setting in Setting::ALL { assert!(texts.iter().any(|text| text == setting.label()), "{} missing", setting.label()); }
-        assert!(texts.iter().any(|text| text == "Where the manager keeps its files"));
         fs::create_dir_all(sandbox.0.join("game/Data")).unwrap();
         let result = settings::set_path(&mut app.state, &app.state_file, Setting::GameDir, Some(sandbox.0.join("game")));
         app.apply_setting(result);
