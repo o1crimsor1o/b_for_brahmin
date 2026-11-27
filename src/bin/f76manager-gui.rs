@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
-use f76manager_tui::{atomic_write, backup_ini, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
+use f76manager_tui::{atomic_write, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
 use f76manager_tui::{activity, anim, ba2, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
@@ -11,7 +11,8 @@ struct GuiApp {
     state: State, state_file: PathBuf, _state_lock: fs::File, page: Feature, notice: String,
     group_name: String, profile_name: String, confirm_delete_profile: Option<String>, /// The profile being renamed on its row, and the name typed.
     renaming_profile: Option<(String, String)>, health: Vec<health::Finding>, drag_mod: Option<usize>, row_handles: Vec<egui::Pos2>, ini_text: String,
-    rename_text: String, editing_group: Option<String>, ini_is_custom: bool,
+    rename_text: String, editing_group: Option<String>, ini_is_custom: bool, /// The INI file the text box holds, once it was read.
+    ini_loaded: Option<PathBuf>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -92,7 +93,7 @@ impl GuiApp {
     /// loading the real state; tests use it with a temporary one.
     fn with_state(state: State, state_file: PathBuf, state_lock: fs::File) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
-        Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true,
+        Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
             themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
@@ -269,18 +270,18 @@ impl GuiApp {
         Some(if self.ini_is_custom { custom } else { custom.with_file_name("Fallout76Prefs.ini") })
     }
     fn load_ini(&mut self) {
-        if let Some(path) = self.ini_path() {
-            self.ini_text = fs::read_to_string(&path).unwrap_or_default();
-            self.notice = tr!("Editing {path}", path = path.display());
-        } else { self.notice = tr!("Set the Proton/Wine prefix first").into(); }
+        let Some(path) = self.ini_path() else { self.notice = tr!("Set the Proton/Wine prefix first").into(); return; };
+        match f76manager_tui::ini_docs::read_text(&path) {
+            Ok(text) => { self.ini_text = text; self.ini_loaded = Some(path.clone()); self.notice = tr!("Editing {path}", path = path.display()); }
+            // an unreadable file is not shown as empty, and cannot be saved over
+            Err(error) => { self.ini_text.clear(); self.ini_loaded = None; self.notice = format!("{error:#}"); }
+        }
     }
     fn save_ini(&mut self) {
         let Some(path) = self.ini_path() else { self.notice = tr!("Set the Proton/Wine prefix first").into(); return; };
         let result = (|| -> anyhow::Result<()> {
-            backup_ini(&path, &self.state_file.parent().unwrap_or(Path::new(".")).join("Backups"))?;
-            let normalized = self.ini_text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
-            atomic_write(&path, normalized.as_bytes())?;
-            Ok(())
+            anyhow::ensure!(self.ini_loaded.as_ref() == Some(&path), "{}", tr!("{path} was not opened successfully, so it is not saved", path = path.display()));
+            f76manager_tui::ini_docs::write_text(&path, &self.ini_text, &self.state_file.parent().unwrap_or(Path::new(".")).join("Backups")).map(|_| ())
         })();
         let result = activity::logged(&self.state_file, "Edit INI", result.map(|()| tr!("Saved {path} (backup created when replacing an existing file)", path = path.display())), |message| message.clone());
         self.notice = match result { Ok(message) => message, Err(error) => tr!("Could not save INI: {error}", error = format!("{error:#}")) };
@@ -1786,6 +1787,30 @@ mod gui_feature_tests {
         }
         for each in &app.themes { assert!(texts.iter().any(|(text, height)| text.starts_with(&each.name) && *height >= 17.0), "{} is listed in large text: {texts:?}", each.name); }
         assert!(widest_highlight >= 300.0, "the selected row spans the wide list, not a narrow corner: {widest_highlight}");
+    }
+
+    #[test]
+    fn an_ini_that_is_not_text_is_not_shown_empty_and_cannot_be_saved_over() {
+        let sandbox = Sandbox::new("ini-unreadable");
+        let mut app = sandbox.app(&[]);
+        let prefix = sandbox.0.join("prefix");
+        fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        app.state.prefix = Some(prefix.clone());
+        let path = custom_ini_path(&prefix);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"[Display]\r\nname=\xff\r\n").unwrap();
+        app.ini_is_custom = true;
+        app.load_ini();
+        assert!(app.notice.contains("not UTF-8") && app.ini_text.is_empty(), "{}", app.notice);
+        app.ini_text = "[Display]\nfGamma=1\n".into();
+        app.save_ini();
+        assert!(app.notice.contains("not opened successfully"), "{}", app.notice);
+        assert_eq!(fs::read(&path).unwrap(), b"[Display]\r\nname=\xff\r\n", "the file is untouched");
+        fs::write(&path, "[Display]\r\nfGamma=1.0\r\n").unwrap();
+        app.load_ini();
+        app.ini_text = app.ini_text.replace("1.0", "2.0");
+        app.save_ini();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[Display]\r\nfGamma=2.0\r\n", "a readable file saves as before");
     }
 
     #[test]

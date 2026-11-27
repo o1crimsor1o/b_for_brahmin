@@ -53,6 +53,25 @@ pub enum DiskSync {
     Conflict,
 }
 
+/// A whole INI file for the full-file editors of both interfaces: its text, or nothing when it does not exist yet. A file that cannot
+/// be read as UTF-8 text is an error, so an editor never shows it as empty and then saves over it.
+pub fn read_text(path: &Path) -> Result<String> {
+    match fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(anyhow::anyhow!("{}", crate::tr!("{path} cannot be read: {error}", path = path.display(), error))),
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{}", crate::tr!("{path} is not UTF-8 text; edit it with another program", path = path.display()))),
+    }
+}
+
+/// Save a whole INI file edited as text: CRLF line endings, written atomically after a backup of the old file. Returns the backup.
+pub fn write_text(path: &Path, text: &str, backups_dir: &Path) -> Result<Option<PathBuf>> {
+    anyhow::ensure!(!text.contains('\0'), "{}", crate::tr!("INI content cannot contain NUL bytes"));
+    let backup = backup_ini(path, backups_dir)?;
+    let normalized = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
+    atomic_write(path, normalized.as_bytes())?;
+    Ok(backup)
+}
+
 impl IniDocs {
     /// Read both INI files of a Wine/Proton prefix (a missing file is an empty document).
     pub fn load(prefix: &Path) -> Self {

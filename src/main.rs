@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
-use f76manager_tui::{atomic_write, load_state, typed_path, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
+use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
 use f76manager_tui::{activity, anim, i18n, ba2, updates, downloads, details, attached, configs, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
@@ -363,7 +363,7 @@ impl App {
     fn open_ini(&mut self, filename: &str) -> Result<()> {
         let dir = ini_dir(self).context(tr!("Proton Documents folder was not found; configure --prefix"))?;
         let path = dir.join(filename);
-        self.ini_content = if path.is_file() { fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))? } else { String::new() };
+        self.ini_content = ini_docs::read_text(&path)?;
         self.ini_path = Some(path.clone());
         self.backup_selected = 0;
         self.notice = if self.ini_content.is_empty() && !path.exists() { tr!("{path} does not exist yet; editing will create it", path = path.display()) } else { tr!("Opened {path}", path = path.display()) };
@@ -380,7 +380,7 @@ impl App {
         let value = fields.next().context(tr!("enter Section|Key|Value"))?;
         anyhow::ensure!(!section.is_empty() && !key.is_empty(), "{}", tr!("section and key cannot be empty"));
         anyhow::ensure!(!section.chars().any(|c| "[]\r\n".contains(c)) && !key.chars().any(|c| "=\r\n".contains(c)) && !value.chars().any(|c| "\r\n".contains(c)), "{}", tr!("section, key, and value must each be on one line"));
-        let original = if path.is_file() { fs::read_to_string(&path)? } else { String::new() };
+        let original = ini_docs::read_text(&path)?;
         let updated = set_ini_value(&original, section, key, value);
         self.save_ini_contents(&updated, &tr!("Updated [{section}] {key}", section, key))
     }
@@ -391,11 +391,8 @@ impl App {
     }
     fn save_ini_contents_unlogged(&mut self, contents: &str, description: &str) -> Result<()> {
         let path = self.ini_path.clone().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
-        anyhow::ensure!(!contents.contains('\0'), "{}", tr!("INI content cannot contain NUL bytes"));
         let backup_dir = self.state_file.parent().context(tr!("state directory missing"))?.join("Backups");
-        let backup = backup_ini(&path, &backup_dir)?;
-        let normalized = contents.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
-        atomic_write(&path, normalized.as_bytes())?;
+        let backup = ini_docs::write_text(&path, contents, &backup_dir)?;
         self.ini_content = contents.to_string();
         self.notice = match &backup { Some(backup) => tr!("{description}; backup: {backup}", description, backup = backup.display()), None => description.to_string() };
         Ok(())
