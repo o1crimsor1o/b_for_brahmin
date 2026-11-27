@@ -1,10 +1,10 @@
 use eframe::egui::{self, Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
-use f76manager_tui::{atomic_write, discover_game, normalize_game_dir, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_prefix, index_file_list_line_chars, archive_list_key, ArchiveList, State};
+use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -60,32 +60,9 @@ impl GuiApp {
     /// Start on the state loaded by `main` (`existed` is false on a first run).
     fn new(state_lock: fs::File, data: &directories::ProjectDirs, mut state: State, existed: bool) -> Self {
         let state_file = data.data_dir().join("state.json");
-        if !existed { state.library_dir = library::home_library(); }
-        let migration = migrate_legacy_library(&mut state, data.data_dir());
-        if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
-        if state.prefix.as_ref().is_none_or(|prefix| !(prefix.join("drive_c").is_dir() || prefix.join("Documents").is_dir() || prefix.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
-        if !state.virtual_mode_configured { state.virtual_mode = true; state.virtual_mode_configured = true; }
-        let bootstrap = bootstrap_ini_mods(&mut state, data.data_dir());
-        state.mods.sort_by_key(|entry| entry.load_order);
-        for entry in &state.mods {
-            if let Some(group) = &entry.group {
-                if !state.groups.iter().any(|known| known.eq_ignore_ascii_case(group)) { state.groups.push(group.clone()); }
-            }
-        }
+        let started = startup::prepare(&mut state, &state_file, existed, None, None);
         let mut app = Self::with_state(state, state_file, state_lock);
-        match bootstrap { Ok(result) if result.removed > 0 => { app.notice = tr!("Removed {removed} missing mod(s) from the library index; apply deployment changes to clean up", removed = result.removed); app.save(); }, Ok(result) if result.imported > 0 || result.discovered > 0 => { app.notice = tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = result.imported, discovered = result.discovered); app.save(); }, Ok(result) if !result.missing.is_empty() => { app.notice = tr!("Some INI-listed BA2s are missing from f76manager-mods: {missing}", missing = result.missing.join(", ")); }, Ok(_) if app.state.mods.is_empty() => { app.notice = tr!("No mods found. Expected library: {mods_dir}", mods_dir = app.mods_dir().display()); }, Err(error) => { app.notice = tr!("Could not read initial BA2 configuration: {error}", error = format!("{error:#}")); }, _ => {} }
-        if app.state.initial_ini_import_done { app.save(); }
-        match migration {
-            Ok(Some(old_library)) => {
-                app.save();
-                if !app.state.deployed_files.is_empty() { if let Err(error) = app.deploy() { app.notice = tr!("Migrated mod library; deployment refresh failed, old library retained: {error}", error = format!("{error:#}")); return app; } }
-                if let Err(error) = fs::remove_dir_all(old_library) { app.notice = tr!("Migrated mod library; could not remove old folder: {error}", error); }
-            }
-            Ok(None) => {}
-            Err(error) => app.notice = tr!("Could not migrate old Mods folder: {error}", error = format!("{error:#}")),
-        }
-        if updates::note(&mut app.state) { app.save(); }
-        if let Some(update) = updates::pending(&app.state) { app.notice = update.message(); }
+        if let Some(notice) = started.notice { app.notice = notice; }
         app.health = health::check(&app.state, &app.state_file, health::Scan::Full);
         app
     }
@@ -1579,32 +1556,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // the app id matches the .desktop file so Wayland compositors show its icon; X11 takes the icon from the window itself
         .with_app_id("f76manager-gui").with_icon(window_icon()), ..Default::default() };
     eframe::run_native("F76 Manager", options, Box::new(move |_cc| { let app = GuiApp::new(state_lock, &data_dir, state, existed); i18n::apply(&app.state); Ok(Box::new(app)) }))?;
-    Ok(())
-}
-fn migrate_legacy_library(state: &mut State, data_dir: &Path) -> anyhow::Result<Option<PathBuf>> {
-    let old = data_dir.join("Mods");
-    let new = data_dir.join("f76manager-mods");
-    let migrated = if old.is_dir() && !new.exists() {
-        copy_library_tree(&old, &new)?;
-        for entry in &mut state.mods { if let Ok(relative) = entry.source.strip_prefix(&old) { entry.source = new.join(relative); } }
-        Some(old.clone())
-    } else { None };
-    let old_trash = data_dir.join("Trash");
-    let new_trash = data_dir.join("f76-manager-trash");
-    if old_trash.is_dir() && !new_trash.exists() { fs::rename(old_trash, new_trash)?; }
-    Ok(migrated)
-}
-fn copy_library_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
-    fs::create_dir_all(to)?;
-    for item in walkdir::WalkDir::new(from).follow_links(false) {
-        let item = item?;
-        anyhow::ensure!(!item.file_type().is_symlink(), "legacy mod library contains a symbolic link: {}", item.path().display());
-        let relative = item.path().strip_prefix(from)?;
-        if relative.as_os_str().is_empty() { continue; }
-        let destination = to.join(relative);
-        if item.file_type().is_dir() { fs::create_dir_all(destination)?; }
-        else if item.file_type().is_file() { if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; } fs::copy(item.path(), destination)?; }
-    }
     Ok(())
 }
 #[cfg(test)]

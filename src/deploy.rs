@@ -923,7 +923,9 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         if entry.file_type().is_dir() { fs::create_dir_all(destination)?; }
         else if entry.file_type().is_file() {
             if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
-            fs::copy(entry.path(), destination)?;
+            fs::copy(entry.path(), &destination)?;
+            // keep the time: a deploy compares it to tell whether a mod's file changed, so a copied library is not "all new"
+            if let Ok(modified) = entry.metadata()?.modified() { fs::File::options().write(true).open(&destination)?.set_modified(modified)?; }
         }
     }
     Ok(())
@@ -1806,6 +1808,8 @@ mod tests {
         assert_eq!(files_under(&dir.path().join("dest")), vec!["Meshes/deep/a.nif", "top.txt"]);
         assert!(dir.path().join("dest/empty").is_dir());
         assert_eq!(fs::read(dir.path().join("dest/Meshes/deep/a.nif")).unwrap(), b"a");
+        let time = |path: &str| fs::metadata(dir.path().join(path)).unwrap().modified().unwrap();
+        assert_eq!(time("dest/Meshes/deep/a.nif"), time("src/Meshes/deep/a.nif"), "the copy keeps the file's time");
     }
 
     #[cfg(unix)]

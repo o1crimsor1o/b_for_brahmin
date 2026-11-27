@@ -514,10 +514,12 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
     if fs::rename(&source, &trash).is_err() {
         if source.is_dir() { deploy::copy_tree(&source, &trash)?; fs::remove_dir_all(&source)?; } else { fs::copy(&source, &trash).context(tr!("moving the mod into the Trash"))?; fs::remove_file(&source)?; }
     }
-    let before = (state.mods.clone(), state.bundles.clone(), state.attached_files.clone());
+    let before = (state.mods.clone(), state.bundles.clone(), state.attached_files.clone(), state.replace_game_files.clone());
     state.mods.remove(index);
-    // its attached files stay in the library's Data folder, free for another mod
+    // its attached files stay in the library's Data folder, free for another mod; its permission to replace game files goes, so a
+    // later mod of the same name does not inherit it
     state.attached_files.remove(&entry.name);
+    state.replace_game_files.retain(|name| !name.eq_ignore_ascii_case(&entry.name));
     modorder::renumber(&mut state.mods);
     // A trashed member leaves its bundle (which then needs a rebuild); a trashed bundle archive is no longer the bundle's.
     for bundle in &mut state.bundles {
@@ -527,7 +529,7 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
         bundle.archives.retain(|archive| !archive.eq_ignore_ascii_case(&entry.name));
     }
     if let Err(error) = state.save_to(state_file) {
-        (state.mods, state.bundles, state.attached_files) = before;
+        (state.mods, state.bundles, state.attached_files, state.replace_game_files) = before;
         let _ = fs::rename(&trash, &source);
         return Err(error);
     }
@@ -776,8 +778,10 @@ mod tests {
         for name in ["A", "B", "C"] { dir.write(&format!("in/{name}/{name}.txt"), b"x"); import_folder(&mut state, &state_file, &dir.path().join(format!("in/{name}"))).unwrap(); }
         assert!(remove_mod(&mut state, &state_file, 1).unwrap_err().to_string().contains("disable B"));
         state.mods[1].enabled = false;
+        set_replace_game_files(&mut state, &state_file, 1, true).unwrap();
         let message = remove_mod(&mut state, &state_file, 1).unwrap();
         assert!(message.starts_with("Moved B into "), "{message}");
+        assert!(!state.may_replace_game_files("B"), "a later mod named B does not inherit the permission");
         assert_eq!(saved(&state_file).mods.iter().map(|entry| (entry.name.as_str(), entry.load_order)).collect::<Vec<_>>(), [("A", 1), ("C", 2)]);
         assert!(!legacy_mods_dir(&state_file).join("B").exists());
         let trashed: Vec<_> = fs::read_dir(trash_dir(&state_file)).unwrap().flatten().map(|entry| entry.path()).collect();

@@ -4,8 +4,8 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
-use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
-use f76manager_tui::{activity, anim, i18n, ba2, updates, downloads, details, attached, configs, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
+use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
+use f76manager_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -78,46 +78,11 @@ fn main() -> Result<()> {
     let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
     lock_file.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
     let (mut state, existed) = load_state(&state_file)?;
-    if !existed { state.library_dir = library::home_library(); }
-    let migrated_library = migrate_legacy_library(&mut state, dirs.data_dir())?;
-    if !state.virtual_mode_configured { state.virtual_mode = true; state.virtual_mode_configured = true; }
-    normalize_load_order(&mut state.mods);
-    for entry in &state.mods { if let Some(group) = &entry.group { if !state.groups.iter().any(|known| known.eq_ignore_ascii_case(group)) { state.groups.push(group.clone()); } } }
-    if let Some(game_dir) = args.game_dir { state.game_dir = Some(game_dir); }
-    else if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
-    if let Some(prefix) = args.prefix { state.prefix = Some(prefix); }
-    else if state.prefix.as_ref().is_none_or(|path| !(path.join("drive_c").is_dir() || path.join("Documents").is_dir() || path.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
-    let bootstrap = bootstrap_ini_mods(&mut state, dirs.data_dir())?;
-    i18n::apply(&state);
+    let started = startup::prepare(&mut state, &state_file, existed, args.game_dir, args.prefix);
     let mut app = App::new(state, state_file);
     app.refresh_health();
-    if bootstrap.removed > 0 { app.notice = tr!("Removed {removed} missing mod(s) from the library index; press d to clean up deployment", removed = bootstrap.removed); }
-    else if bootstrap.imported > 0 || bootstrap.discovered > 0 { app.notice = tr!("Loaded {imported} INI-listed BA2(s) and discovered {discovered} additional library mod(s)", imported = bootstrap.imported, discovered = bootstrap.discovered); }
-    else if !bootstrap.missing.is_empty() { app.notice = tr!("Some INI-listed BA2s are missing from f76manager-mods: {missing}", missing = bootstrap.missing.join(", ")); }
-    else if app.state.mods.is_empty() { app.notice = tr!("No mods registered. Expected library: {new}", new = library::mods_dir(&app.state, &app.state_file).display()); }
-    updates::note(&mut app.state);
-    if let Some(update) = updates::pending(&app.state) { app.notice = tr!("{update} Press d on the Mods page to deploy.", update = update.message()); }
-    app.save()?;
-    if let Some(old_library) = migrated_library {
-        if !app.state.deployed_files.is_empty() { app.deploy()?; }
-        fs::remove_dir_all(old_library)?;
-    }
+    if let Some(notice) = started.notice { app.notice = notice; }
     run(&mut app)
-}
-fn migrate_legacy_library(state: &mut State, data_dir: &Path) -> Result<Option<PathBuf>> {
-    let old = data_dir.join("Mods");
-    let new = data_dir.join("f76manager-mods");
-    let migrated = if old.is_dir() && !new.exists() {
-        copy_tree(&old, &new)?;
-        for entry in &mut state.mods {
-            if let Ok(relative) = entry.source.strip_prefix(&old) { entry.source = new.join(relative); }
-        }
-        Some(old.clone())
-    } else { None };
-    let old_trash = data_dir.join("Trash");
-    let new_trash = data_dir.join("f76-manager-trash");
-    if old_trash.is_dir() && !new_trash.exists() { fs::rename(old_trash, new_trash)?; }
-    Ok(migrated)
 }
 impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
@@ -776,15 +741,6 @@ impl App {
         self.notice = result?;
         Ok(())
     }
-}
-fn normalize_load_order(mods: &mut [ModEntry]) {
-    mods.sort_by(|a, b| match (a.load_order, b.load_order) {
-        (0, 0) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        (0, _) => std::cmp::Ordering::Greater,
-        (_, 0) => std::cmp::Ordering::Less,
-        (a_order, b_order) => a_order.cmp(&b_order),
-    });
-    for (index, m) in mods.iter_mut().enumerate() { m.load_order = index + 1; }
 }
 fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
     if let Some(cached) = app.mod_sizes.borrow().get(source).copied() { return cached; }
@@ -1620,6 +1576,7 @@ mod virtual_deployment_tests {
 #[cfg(test)]
 mod tui_feature_tests {
     use super::*;
+    use f76manager_tui::ModEntry;
     use ratatui::{backend::TestBackend, Terminal};
     use std::sync::atomic::{AtomicU64, Ordering};
 

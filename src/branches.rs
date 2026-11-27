@@ -163,7 +163,7 @@ mod tests {
         state.ini_merges = vec![live_record.clone()];
         switch(&mut state, &state_file, Branch::Pts, &find).unwrap();
         assert!(state.ini_merges.is_empty(), "the PTS prefix has none of Live's mod settings");
-        assert_eq!(state.parked_branches[0].ini_merges, [live_record.clone()]);
+        assert_eq!(state.parked_branches[0].ini_merges, std::slice::from_ref(&live_record));
         switch(&mut state, &state_file, Branch::Live, &find).unwrap();
         assert_eq!(state.ini_merges, [live_record], "back on Live, its records can undo its keys again");
     }
