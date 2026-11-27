@@ -931,10 +931,8 @@ impl GuiApp {
     }
     /// Make `winner` load after the other mods of the overlap at `path`, save, and scan again.
     fn conflict_make_winner(&mut self, path: &str, winner: &str) {
-        match self.conflicts.promote(&mut self.state, path, winner) {
+        match self.conflicts.make_winner(&mut self.state, &self.state_file, Some((path, winner))) {
             Ok(outcome) => {
-                self.save();
-                match deploy::analyze_conflicts(&self.state.mods) { Ok(found) => self.conflicts.load(found), Err(error) => { self.notice = tr!("Conflict analysis failed: {error}", error = format!("{error:#}")); return; } }
                 self.notice = if outcome.changed { tr!("{message}. Deploy on the Mods page to apply it.", message = outcome.message) } else { outcome.message };
             }
             Err(error) => self.notice = tr!("Make winner: {error}", error = format!("{error:#}")),
@@ -1525,16 +1523,14 @@ impl GuiApp {
         if changed { working.name = if self.edit_theme.is_some() { working.name.clone() } else { selected.name.clone() }; self.edit_theme = Some(working.clone()); }
         let result = if let Some(id) = pick { self.select_theme(&id); None }
         else if save_new {
-            let name = if self.theme_name.trim().is_empty() { tr!("{name} copy", name = working.name) } else { self.theme_name.trim().to_string() };
-            working.id = theme::unique_id(&dir, &name); working.name = name;
-            Some(theme::save_user_theme(&dir, &working).map(|_| working.id.clone()).map(|id| (id, tr!("Saved new theme"))))
+            Some(theme::copy_as(&dir, &working, &self.theme_name).map(|copy| (copy.id, tr!("Saved new theme"))))
         } else if save_over {
             Some(theme::save_user_theme(&dir, &working).map(|_| (working.id.clone(), tr!("Saved theme"))))
         } else if delete {
             Some(theme::delete_user_theme(&dir, &selected.id).map(|_| (theme::DEFAULT_THEME_ID.to_string(), tr!("Deleted theme"))))
         } else if import {
             rfd::FileDialog::new().add_filter(tr!("Theme files"), &["f76theme", "json"]).pick_file()
-                .map(|path| theme::import_theme(&path, &dir).and_then(|imported| theme::save_user_theme(&dir, &imported).map(|_| (imported.id, tr!("Imported theme")))))
+                .map(|path| theme::import_into(&dir, &path).map(|imported| (imported.id, tr!("Imported theme"))))
         } else { None };
         match result {
             Some(Ok((id, message))) => { self.reload_themes(); self.theme_name.clear(); self.select_theme(&id); self.notice = format!("{message}: {}", theme::find_or_default(&self.themes, &id).name); }

@@ -248,9 +248,7 @@ impl App {
     }
     /// Make the chosen mod win the selected overlap: move it below the others, save, and scan again.
     fn conflict_make_winner(&mut self) -> Result<()> {
-        let outcome = self.conflicts.promote_selected(&mut self.state)?;
-        self.save()?;
-        self.conflicts.load(deploy::analyze_conflicts(&self.state.mods)?);
+        let outcome = self.conflicts.make_winner(&mut self.state, &self.state_file, None)?;
         self.notice = if outcome.changed { tr!("{message}. Press d on the Mods page to deploy.", message = outcome.message) } else { outcome.message };
         Ok(())
     }
@@ -461,6 +459,8 @@ impl App {
         let paths: Vec<PathBuf> = self.backup_marked.iter().filter_map(|index| self.backups.get(*index)).map(|backup| backup.path.clone()).collect();
         let message = deploy::delete_backups(&self.state_file, &paths)?;
         self.load_backups()?;
+        // the health check reports how much space backups take
+        self.refresh_health_quietly();
         self.notice = message;
         Ok(())
     }
@@ -648,8 +648,7 @@ impl App {
     }
     fn theme_import(&mut self, path: &Path) -> Result<()> {
         let dir = theme::themes_dir(&self.state_file);
-        let imported = theme::import_theme(path, &dir)?;
-        theme::save_user_theme(&dir, &imported)?;
+        let imported = theme::import_into(&dir, path)?;
         self.reload_themes();
         self.selected = self.themes.iter().position(|each| each.id == imported.id).unwrap_or(0);
         self.notice = tr!("Imported theme {name}. Press Enter to use it.", name = imported.name);
@@ -658,9 +657,7 @@ impl App {
     fn theme_copy(&mut self, name: &str) -> Result<()> {
         let dir = theme::themes_dir(&self.state_file);
         let source = self.selected_theme().context(tr!("no theme selected"))?.clone();
-        let name = if name.trim().is_empty() { tr!("{name} copy", name = source.name) } else { name.trim().to_string() };
-        let copy = Theme { id: theme::unique_id(&dir, &name), name, ..source };
-        theme::save_user_theme(&dir, &copy)?;
+        let copy = theme::copy_as(&dir, &source, name)?;
         self.reload_themes();
         self.selected = self.themes.iter().position(|each| each.id == copy.id).unwrap_or(0);
         self.notice = tr!("Created {name}. Press e to change its colors, Enter to use it.", name = copy.name);
