@@ -5,7 +5,7 @@ use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
 use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars_for_prefix, is_ba2_file, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
-use f76manager_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, search, settings::{self, Setting}, share, stats, about};
+use f76manager_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, groups, bundles, ba2edit, health, launch, library, mesh, modlist, preview, search, settings::{self, Setting}, share, stats, about};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, collections::HashMap, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
@@ -692,70 +692,30 @@ impl App {
 
     fn set_selected_mod_group(&mut self, value: &str) -> Result<()> {
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
-        let group = value.trim();
-        anyhow::ensure!(group.len() <= 64 && !group.chars().any(char::is_control), tr!("group names must be at most 64 characters and contain no control characters"));
-        if group.is_empty() { self.state.mods[index].group = None; }
-        else {
-            if let Some(existing) = self.state.groups.iter().find(|known| known.eq_ignore_ascii_case(group)).cloned() {
-                self.state.mods[index].group = Some(existing);
-            } else {
-                self.state.groups.push(group.to_string());
-                self.state.mods[index].group = Some(group.to_string());
-            }
-        }
-        self.save()?;
-        self.notice = if group.is_empty() { tr!("Removed {name} from its group", name = self.state.mods[index].name) } else { tr!("Assigned {name} to group {group}", group, name = self.state.mods[index].name) };
+        self.notice = groups::assign(&mut self.state, &self.state_file, index, value)?;
         Ok(())
     }
-
+    fn selected_group(&self) -> Option<String> { self.state.groups.get(self.selected.min(self.state.groups.len().saturating_sub(1))).cloned() }
     fn create_group(&mut self, value: &str) -> Result<()> {
-        let name = value.trim();
-        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), tr!("group name must be 1–64 characters without control characters"));
-        anyhow::ensure!(!self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "{}", tr!("a group with that name already exists"));
-        self.state.groups.push(name.to_string());
-        self.state.groups.sort_by_key(|group| group.to_lowercase());
-        self.selected = self.state.groups.iter().position(|group| group == name).unwrap_or(0);
-        self.save()?;
-        self.notice = tr!("Created group {name}; use g on the Mods page to assign mods", name);
+        self.notice = groups::create(&mut self.state, &self.state_file, value)?;
+        self.selected = self.state.groups.iter().position(|group| group.eq_ignore_ascii_case(value.trim())).unwrap_or(0);
         Ok(())
     }
-
     fn rename_selected_group(&mut self, value: &str) -> Result<()> {
-        let index = self.selected.min(self.state.groups.len().saturating_sub(1));
-        let old = self.state.groups[index].clone();
-        let name = value.trim();
-        anyhow::ensure!(!name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control), tr!("group name must be 1–64 characters without control characters"));
-        anyhow::ensure!(old.eq_ignore_ascii_case(name) || !self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(name)), "{}", tr!("a group with that name already exists"));
-        self.state.groups[index] = name.to_string();
-        for entry in &mut self.state.mods { if entry.group.as_deref().is_some_and(|group| group.eq_ignore_ascii_case(&old)) { entry.group = Some(name.to_string()); } }
-        self.save()?;
-        self.notice = tr!("Renamed group {old} to {name}", old, name);
+        let old = self.selected_group().context(tr!("that group no longer exists"))?;
+        self.notice = groups::rename(&mut self.state, &self.state_file, &old, value)?;
+        self.selected = self.state.groups.iter().position(|group| group.eq_ignore_ascii_case(value.trim())).unwrap_or(0);
         Ok(())
     }
-
     fn toggle_selected_group(&mut self) -> Result<()> {
-        let Some(group) = self.state.groups.get(self.selected.min(self.state.groups.len().saturating_sub(1))).cloned() else { return Ok(()); };
-        let members = self.state.mods.iter_mut().filter(|entry| entry.group.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&group))).collect::<Vec<_>>();
-        anyhow::ensure!(!members.is_empty(), "{}", tr!("this group has no assigned mods yet"));
-        let enable = members.iter().any(|entry| !entry.enabled);
-        let changed = members.len();
-        for entry in members { entry.enabled = enable; }
-        self.save()?;
-        if self.state.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) { self.deploy()?; }
-        self.notice = if enable { tr!("Enabled {changed} mod(s) in {group}", changed, group) } else { tr!("Disabled {changed} mod(s) in {group}", changed, group) };
+        let Some(group) = self.selected_group() else { return Ok(()) };
+        self.notice = groups::toggle(&mut self.state, &self.state_file, &group)?;
         Ok(())
     }
-
     fn delete_selected_group(&mut self) -> Result<()> {
-        if self.state.groups.is_empty() { return Ok(()); }
-        let group = self.state.groups.remove(self.selected.min(self.state.groups.len() - 1));
-        let mut unassigned = 0usize;
-        for entry in &mut self.state.mods {
-            if entry.group.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&group)) { entry.group = None; unassigned += 1; }
-        }
+        let Some(group) = self.selected_group() else { return Ok(()) };
+        self.notice = groups::delete(&mut self.state, &self.state_file, &group)?;
         self.selected = self.selected.min(self.state.groups.len().saturating_sub(1));
-        self.save()?;
-        self.notice = tr!("Deleted group {group}; unassigned {unassigned} mod(s)", group, unassigned);
         Ok(())
     }
 
@@ -855,6 +815,8 @@ fn run(app: &mut App) -> Result<()> {
     let result = loop {
         app.watch_ini();
         app.playing = app.audio.now_playing().map(str::to_string);
+        // bundle actions (build, dissolve, n on Mods) change the list the Bundles search was worked out from
+        if app.page == Feature::Bundles && app.bundle_filter.is_active() { let rows = app.bundle_search_rows(); app.bundle_filter.refresh(&rows); }
         terminal.draw(|f| draw(f, app))?;
         // an animation playing needs frequent redraws; otherwise wake up a few times a second
         let playing = app.page == Feature::Archives && app.ba2_anim.as_ref().is_some_and(|(_, _, _, paused)| paused.is_none());

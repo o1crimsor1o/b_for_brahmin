@@ -259,6 +259,15 @@ fn plan(mods: &[ModEntry], attached: &BTreeMap<String, Vec<crate::attached::Atta
     Ok(Plan { wanted, conflicts, snippets })
 }
 
+/// [`plan`] for `state`, without the game files of mods that may no longer replace them: those drop out of the plan, so the deploy
+/// removes the mod's copy and puts the backed-up game file back, as when the mod is disabled.
+fn planned(state: &State) -> Result<Plan> {
+    let mut plan = plan(&state.mods, &state.attached_files)?;
+    let replaced: HashSet<String> = state.deployed_files.iter().filter(|owned| owned.original_build.is_some()).map(|owned| fold_path(&owned.path)).collect();
+    plan.wanted.retain(|key, item| !replaced.contains(key) || state.may_replace_game_files(&item.owner));
+    Ok(plan)
+}
+
 /// Set the game INI keys from the enabled mods' snippets in the prefix's INI files, after undoing the previous deploy's (see
 /// [`merge::apply_game_ini`]). Notes about keys left alone are added to `notes`.
 fn sync_game_ini(state: &mut State, state_file: &Path, snippets: &[(String, IniTarget, PathBuf)], notes: &mut Vec<String>) -> Result<()> {
@@ -340,7 +349,7 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
     let data = state.data_dir()?;
     anyhow::ensure!(data.is_dir(), "game Data directory does not exist: {}", data.display());
     let reclaimed = reclaim_saved_configs(state, state_file, &data, true)?;
-    let Plan { wanted, conflicts, snippets } = plan(&state.mods, &state.attached_files)?;
+    let Plan { wanted, conflicts, snippets } = planned(state)?;
     let previous: HashMap<String, DeployedFile> = state.deployed_files.iter().map(|file| (fold_path(&file.path), file.clone())).collect();
     // Never overwrite files this manager did not deploy, or files that changed since the last deployment. The one exception is a
     // config file, which is merged onto instead (after a backup that is put back when the manager's file goes).
@@ -546,7 +555,7 @@ pub(crate) fn source_changed(source: &Path, owned: &DeployedFile) -> bool {
 /// source changed, its spelling changed, or it was deployed in the other mode (symlink versus copy). Fails the way a deploy would when a
 /// mod cannot be planned (a missing source, a symlink inside a mod).
 pub fn preview(state: &State) -> Result<Preview> {
-    let Plan { wanted, snippets, .. } = plan(&state.mods, &state.attached_files)?;
+    let Plan { wanted, snippets, .. } = planned(state)?;
     let previous: HashMap<String, &DeployedFile> = state.deployed_files.iter().map(|file| (fold_path(&file.path), file)).collect();
     let mut result = Preview::default();
     for (key, item) in &wanted {
@@ -1107,6 +1116,12 @@ mod tests {
         f.deploy().unwrap();
         undeploy(&mut f.state, &f.state_file).unwrap();
         assert_eq!(fs::read_to_string(game_file(&f)).unwrap(), "vanilla", "so does undeploying");
+        f.deploy().unwrap();
+        crate::library::set_replace_game_files(&mut f.state, &f.state_file, 0, false).unwrap();
+        assert_eq!(preview(&f.state).unwrap().remove, [PathBuf::from("Meshes/vanilla.nif")], "taking the permission back queues the file's return");
+        f.deploy().unwrap();
+        assert_eq!(fs::read_to_string(game_file(&f)).unwrap(), "vanilla", "and the next deploy puts the game's file back while the mod stays enabled");
+        assert!(f.state.deployed_files.is_empty() && f.state.mods[0].enabled);
     }
 
     #[test]

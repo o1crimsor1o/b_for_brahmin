@@ -123,6 +123,8 @@ pub fn values(state: &State, state_file: &Path) -> Vec<(Setting, String)> {
 
 fn ensure_nothing_deployed(state: &State, what: &str) -> Result<()> {
     anyhow::ensure!(state.deployed_files.is_empty(), "{} file(s) are deployed into the current game folder; undeploy them before changing the {what}", state.deployed_files.len());
+    // INI settings from mods live in the prefix; with another prefix the next deploy could not take them back out
+    anyhow::ensure!(state.ini_merges.is_empty(), "{}", tr!("{count} game INI setting(s) from mods are in the current prefix; undeploy before changing the {what}", count = state.ini_merges.len(), what));
     Ok(())
 }
 fn is_prefix(path: &Path) -> bool { ["drive_c", "Documents", "My Documents"].iter().any(|name| path.join(name).is_dir()) }
@@ -340,6 +342,10 @@ mod tests {
         assert!(set_path(&mut state, &state_file, Setting::GameDir, Some(first)).unwrap().starts_with("The game folder is already"), "choosing the same folder is fine");
         let saved: State = serde_json::from_slice(&fs::read(&state_file).unwrap()).unwrap();
         assert_eq!(saved.prefix, Some(dir.path().join("pfx")));
+        state.deployed_files.clear();
+        state.ini_merges.push(crate::merge::IniMerge { file: "Fallout76Custom.ini".into(), section: "Display".into(), key: "fGamma".into(), value: "1.4".into(), previous: None, owner: "Bright".into() });
+        fs::create_dir_all(dir.path().join("pfx2/drive_c")).unwrap();
+        assert!(set_path(&mut state, &state_file, Setting::Prefix, Some(dir.path().join("pfx2"))).unwrap_err().to_string().contains("1 game INI setting(s) from mods"), "a mod's INI settings in the prefix hold the prefix too");
     }
 
     #[test]

@@ -493,9 +493,17 @@ pub fn remove_mod(state: &mut State, state_file: &Path, index: usize) -> Result<
     crate::activity::logged(state_file, "Move to Trash", result, |value| value.clone())
 }
 /// Rename `from` to `to`, or copy and remove when they are on different drives.
+/// Rename `from` to `to`, or copy and remove when they are on different drives. A removal that fails part way puts the copy back,
+/// so `from` is whole again and `to` gone.
 fn move_path(from: &Path, to: &Path) -> Result<()> {
     if fs::rename(from, to).is_ok() { return Ok(()); }
-    if from.is_dir() { deploy::copy_tree(from, to)?; fs::remove_dir_all(from)?; } else { fs::copy(from, to)?; fs::remove_file(from)?; }
+    if from.is_dir() {
+        deploy::copy_tree(from, to)?;
+        if let Err(error) = fs::remove_dir_all(from) { deploy::copy_tree(to, from)?; let _ = fs::remove_dir_all(to); return Err(error.into()); }
+    } else {
+        fs::copy(from, to)?;
+        if let Err(error) = fs::remove_file(from) { let _ = fs::remove_file(to); return Err(error.into()); }
+    }
     Ok(())
 }
 fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Result<String> {
@@ -513,32 +521,61 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
         anyhow::ensure!(metadata.is_file() && inside && crate::validate_relative(&file.path).is_ok(), "{}", tr!("refusing to move the attached file {path} to the Trash: it is not a file in the library's Data folder", path = file.path.display()));
         attached.push(file.clone());
     }
+    let trash_root = trash_dir(state_file);
+    fs::create_dir_all(&trash_root)?;
+    let deployed_before = !state.deployed_files.is_empty();
     if entry.enabled {
         state.mods[index].enabled = false;
-        let applied = if state.deployed_files.is_empty() { state.save_to(state_file) } else { deploy::deploy(state, state_file).map(|_| ()) };
+        let applied = if deployed_before { deploy::deploy(state, state_file).map(|_| ()) } else { state.save_to(state_file) };
         if let Err(error) = applied {
             state.mods[index].enabled = true;
             let _ = state.save_to(state_file);
             return Err(error.context(tr!("could not take {name} out of the game", name = entry.name)));
         }
-    } else if !state.deployed_files.is_empty() { deploy::deploy(state, state_file)?; }
-    if source.is_dir() {
-        let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
+    } else if deployed_before { deploy::deploy(state, state_file)?; }
+    let result = trash_mod(state, state_file, index, &entry, &source, &source_name, &attached, &trash_root);
+    // a removal that did not happen must not leave the mod switched off and out of the game
+    if let (Err(error), true) = (&result, entry.enabled) {
+        if let Some(at) = state.mods.iter().position(|each| each.name == entry.name) { state.mods[at].enabled = true; }
+        let back = if deployed_before { deploy::deploy(state, state_file).map(|_| ()) } else { state.save_to(state_file) };
+        let note = match back { Ok(()) => tr!("nothing was moved; {name} is enabled again", name = entry.name), Err(again) => tr!("nothing was moved, and turning {name} back on failed too ({again}); enable it and deploy", name = entry.name, again = format!("{again:#}")) };
+        return Err(anyhow::anyhow!("{error:#}").context(note));
+    }
+    result
+}
+
+/// The part of [`remove_mod`] after the mod is out of the game: check nothing deployed still comes from it, move it and its attached
+/// files into one Trash folder, and take it out of the state.
+#[allow(clippy::too_many_arguments)]
+fn trash_mod(state: &mut State, state_file: &Path, index: usize, entry: &ModEntry, source: &Path, source_name: &std::ffi::OsStr, attached: &[crate::attached::Attached], trash_root: &Path) -> Result<String> {
+    // a deployed file still comes from this mod when it was copied or linked from it; records from before sources were kept are
+    // matched by path instead
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let attached_sources: Vec<PathBuf> = attached.iter().map(|file| canonical(&file.source)).collect();
+    let mut by_path = Vec::new();
+    for owned in &state.deployed_files {
+        match owned.source_path.as_ref().or(owned.symlink_target.as_ref()).map(|from| canonical(from)) {
+            Some(from) => anyhow::ensure!(!from.starts_with(source) && !attached_sources.contains(&from), "{}", tr!("{name} may still own deployed files; undeploy first", name = entry.name)),
+            None => by_path.push(fold_path(&owned.path)),
+        }
+    }
+    if source.is_dir() && !by_path.is_empty() {
+        let root = if source.join("Data").is_dir() { source.join("Data") } else { source.to_path_buf() };
         for item in walkdir::WalkDir::new(&root).follow_links(false) {
             let item = item?;
             if !item.file_type().is_file() { continue; }
             let key = fold_path(item.path().strip_prefix(&root)?);
-            anyhow::ensure!(!state.deployed_files.iter().any(|owned| fold_path(&owned.path) == key), "{}", tr!("{name} may still own deployed files; undeploy first", name = entry.name));
+            anyhow::ensure!(!by_path.contains(&key), "{}", tr!("{name} may still own deployed files; undeploy first", name = entry.name));
         }
     }
-    let trash = trash_dir(state_file).join(format!("{}-{}", entry.name, nanos()));
+    let trash = trash_root.join(format!("{}-{}", entry.name, nanos()));
     fs::create_dir_all(&trash)?;
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     let put_back = |moved: &[(PathBuf, PathBuf)]| {
         let all_back = moved.iter().rev().fold(true, |ok, (from, to)| move_path(to, from).is_ok() && ok);
         if all_back { let _ = fs::remove_dir_all(&trash); }
     };
-    let pieces = std::iter::once((source.clone(), trash.join(&source_name))).chain(attached.iter().map(|file| (file.source.clone(), trash.join("Data").join(&file.path))));
+    let pieces = std::iter::once((source.to_path_buf(), trash.join(source_name))).chain(attached.iter().map(|file| (file.source.clone(), trash.join("Data").join(&file.path))));
     for (from, to) in pieces {
         let result = to.parent().map_or(Ok(()), fs::create_dir_all).map_err(anyhow::Error::from).and_then(|()| move_path(&from, &to));
         if let Err(error) = result { put_back(&moved); return Err(error.context(tr!("moving {path} into the Trash", path = from.display()))); }
@@ -557,6 +594,8 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
         if bundle.members.len() != before_members { bundle.stale = true; }
         bundle.archives.retain(|archive| !archive.eq_ignore_ascii_case(&entry.name));
     }
+    // a bundle left with no members goes too; its archives stay, as ordinary mods
+    state.bundles.retain(|bundle| !bundle.members.is_empty());
     if let Err(error) = state.save_to(state_file) {
         (state.mods, state.bundles, state.attached_files, state.replace_game_files) = before;
         put_back(&moved);
@@ -815,6 +854,47 @@ mod tests {
         assert!(!legacy_mods_dir(&state_file).join("B").exists());
         let trashed: Vec<_> = fs::read_dir(trash_dir(&state_file)).unwrap().flatten().map(|entry| entry.path()).collect();
         assert!(trashed.len() == 1 && trashed[0].join("B/B.txt").is_file());
+    }
+
+    #[test]
+    fn removing_one_of_two_mods_that_ship_the_same_file_works_while_the_other_stays_deployed() {
+        let (dir, mut state, state_file) = setup("lib-remove-shared");
+        fs::create_dir_all(dir.path().join("game/Data")).unwrap();
+        state.game_dir = Some(dir.path().join("game"));
+        for name in ["A", "B"] { dir.write(&format!("in/{name}/Interface/shared.swf"), name.as_bytes()); import_folder(&mut state, &state_file, &dir.path().join(format!("in/{name}"))).unwrap(); }
+        deploy::deploy(&mut state, &state_file).unwrap();
+        remove_mod(&mut state, &state_file, 0).unwrap();
+        assert_eq!(state.mods.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(), ["B"]);
+        assert_eq!(fs::read(dir.path().join("game/Data/Interface/shared.swf")).unwrap(), b"B", "the other mod's copy stays in the game");
+    }
+
+    #[test]
+    fn a_removal_that_cannot_finish_turns_the_mod_back_on() {
+        let (dir, mut state, state_file) = setup("lib-remove-restore");
+        dir.write("in/A/Interface/a.swf", b"a");
+        import_folder(&mut state, &state_file, &dir.path().join("in/A")).unwrap();
+        fs::create_dir_all(dir.path().join("game/Data")).unwrap();
+        state.game_dir = Some(dir.path().join("game"));
+        deploy::deploy(&mut state, &state_file).unwrap();
+        // the Trash cannot take anything, so the move fails after the mod was taken out of the game
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(trash_dir(&state_file)).unwrap();
+        fs::set_permissions(trash_dir(&state_file), fs::Permissions::from_mode(0o500)).unwrap();
+        let error = remove_mod(&mut state, &state_file, 0).unwrap_err();
+        assert!(format!("{error:#}").contains("A is enabled again"), "{error:#}");
+        fs::set_permissions(trash_dir(&state_file), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(state.mods[0].enabled && saved(&state_file).mods[0].enabled && legacy_mods_dir(&state_file).join("A/Interface/a.swf").is_file());
+        assert!(dir.path().join("game/Data/Interface/a.swf").exists(), "it is deployed again");
+    }
+
+    #[test]
+    fn trashing_the_last_member_of_a_bundle_removes_the_bundle() {
+        let (dir, mut state, state_file) = setup("lib-remove-bundle");
+        dir.write("in/A/Meshes/a.nif", b"x");
+        import_folder(&mut state, &state_file, &dir.path().join("in/A")).unwrap();
+        crate::bundles::add_member(&mut state, &state_file, "Pack", 0).unwrap();
+        remove_mod(&mut state, &state_file, 0).unwrap();
+        assert!(state.bundles.is_empty() && saved(&state_file).bundles.is_empty());
     }
 
     #[test]

@@ -19,7 +19,7 @@ impl Filter {
     /// How many rows of a list of `len` are shown.
     pub fn count(&self, len: usize) -> usize { self.shown.as_ref().map_or(len, Vec::len) }
     /// The list position of the `row`-th shown row.
-    pub fn position(&self, row: usize, len: usize) -> Option<usize> { match &self.shown { Some(shown) => shown.get(row).copied(), None => (row < len).then_some(row) } }
+    pub fn position(&self, row: usize, len: usize) -> Option<usize> { match &self.shown { Some(shown) => shown.get(row).copied().filter(|at| *at < len), None => (row < len).then_some(row) } }
     /// Where the list position `position` is among the shown rows, if it is shown.
     pub fn row_of(&self, position: usize, len: usize) -> Option<usize> { match &self.shown { Some(shown) => shown.binary_search(&position).ok(), None => (position < len).then_some(position) } }
     /// The shown row nearest to list position `position`: itself, else the next shown one, else the last one.
@@ -74,6 +74,8 @@ mod tests {
         filter.set("a", &rows);
         filter.refresh(&["x", "ya"]);
         assert_eq!((filter.query(), filter.position(0, 2), filter.count(2)), ("a", Some(1), 1), "a new list keeps the query");
+        filter.set("s", &rows);
+        assert_eq!(filter.position(3, 2), None, "a list that shrank since the search never yields a position past its end");
         filter.set("  ", &rows);
         assert!(!filter.is_active(), "blank text shows everything");
     }

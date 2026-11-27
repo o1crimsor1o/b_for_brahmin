@@ -4,7 +4,7 @@ use fs2::FileExt;
 use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
+use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, groups, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -707,7 +707,7 @@ impl GuiApp {
                     });
                     let new_group = if group.is_empty() { None } else { Some(group.clone()) };
                     if new_group != self.state.mods[index].group { self.state.mods[index].group = new_group; changed = true; }
-                    if self.state.mods[index].source.is_file() && self.state.mods[index].source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")) {
+                    if is_ba2_file(&self.state.mods[index].source) {
                         let mut list = self.state.mods[index].archive_list;
                         egui::ComboBox::from_id_salt(("ba2-list", index)).selected_text(archive_list_key(list)).show_ui(ui, |ui| {
                             ui.selectable_value(&mut list, ArchiveList::Index, "sResourceIndexFileList");
@@ -1208,58 +1208,41 @@ impl GuiApp {
         if self.backup_entries.is_empty() { ui.label(tr!("No INI or deployment backups found.")); }
     }
     fn groups(&mut self, ui: &mut egui::Ui) {
+        enum Do { Create(String), Toggle(String), Rename(String, String), Delete(String) }
+        let mut todo = None;
         ui.heading(tr!("Mod groups"));
         ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut self.group_name);
-            if ui.button(tr!("Create")).clicked() {
-                let name = self.group_name.trim().to_string();
-                if !name.is_empty() && !self.state.groups.iter().any(|group| group.eq_ignore_ascii_case(&name)) { self.state.groups.push(name); self.group_name.clear(); self.save(); }
-            }
+            if ui.button(tr!("Create")).clicked() { todo = Some(Do::Create(self.group_name.clone())); }
         });
         ui.separator();
-        let mut changed = false;
-        for group_index in 0..self.state.groups.len() {
-            let name = self.state.groups[group_index].clone();
-            let members = self.state.mods.iter().enumerate().filter(|(_, entry)| entry.group.as_deref().is_some_and(|group| group.eq_ignore_ascii_case(&name))).map(|(index, _)| index).collect::<Vec<_>>();
+        for name in self.state.groups.clone() {
+            let members: Vec<_> = self.state.mods.iter().filter(|entry| entry.group.as_deref().is_some_and(|group| group.eq_ignore_ascii_case(&name))).collect();
+            let enabled = members.iter().filter(|entry| entry.enabled).count();
             ui.horizontal(|ui| {
-                let enabled = members.iter().filter(|index| self.state.mods[**index].enabled).count();
                 ui.strong(&name); ui.label(tr!("{enabled}/{members} enabled", enabled, members = members.len()));
-                if ui.button(tr!("Toggle group")).clicked() {
-                    let turn_on = members.iter().any(|index| !self.state.mods[*index].enabled);
-                    for index in &members { self.state.mods[*index].enabled = turn_on; }
-                    changed = true;
-                }
+                if ui.button(tr!("Toggle group")).clicked() { todo = Some(Do::Toggle(name.clone())); }
                 if ui.button(tr!("Rename")).clicked() { self.editing_group = Some(name.clone()); self.rename_text = name.clone(); }
-                if ui.button(tr!("Remove")).clicked() { self.editing_group = Some(format!("__remove__{group_index}")); }
+                if ui.button(tr!("Remove")).clicked() { todo = Some(Do::Delete(name.clone())); }
             });
         }
-        if let Some(group_id) = self.editing_group.clone() {
-            if let Some(index_text) = group_id.strip_prefix("__remove__") {
-                if let Ok(index) = index_text.parse::<usize>() {
-                    if index < self.state.groups.len() {
-                        let old = self.state.groups.remove(index);
-                        for entry in &mut self.state.mods { if entry.group.as_deref().is_some_and(|group| group.eq_ignore_ascii_case(&old)) { entry.group = None; } }
-                        changed = true;
-                    }
-                }
-                self.editing_group = None;
-            } else {
-                ui.horizontal(|ui| {
-                    ui.label(tr!("Rename {group_id} to", group_id)); ui.text_edit_singleline(&mut self.rename_text);
-                    if ui.button(tr!("Apply rename")).clicked() {
-                        let new = self.rename_text.trim().to_string();
-                        if !new.is_empty() && !self.state.groups.iter().any(|group| !group.eq_ignore_ascii_case(&group_id) && group.eq_ignore_ascii_case(&new)) {
-                            for entry in &mut self.state.mods { if entry.group.as_deref().is_some_and(|group| group.eq_ignore_ascii_case(&group_id)) { entry.group = Some(new.clone()); } }
-                            if let Some(group) = self.state.groups.iter_mut().find(|group| group.eq_ignore_ascii_case(&group_id)) { *group = new; }
-                            changed = true; self.editing_group = None;
-                        }
-                    }
-                    if ui.button(tr!("Cancel")).clicked() { self.editing_group = None; }
-                });
-            }
+        if let Some(group) = self.editing_group.clone() {
+            ui.horizontal(|ui| {
+                ui.label(tr!("Rename {group_id} to", group_id = group)); ui.text_edit_singleline(&mut self.rename_text);
+                if ui.button(tr!("Apply rename")).clicked() { todo = Some(Do::Rename(group.clone(), self.rename_text.clone())); }
+                if ui.button(tr!("Cancel")).clicked() { self.editing_group = None; }
+            });
         }
-        if changed { self.save(); }
         if self.state.groups.is_empty() { ui.label(tr!("Create a group, then assign mods from the Mods page.")); }
+        let result = match todo {
+            None => return,
+            Some(Do::Create(name)) => groups::create(&mut self.state, &self.state_file, &name).inspect(|_| self.group_name.clear()),
+            Some(Do::Toggle(name)) => groups::toggle(&mut self.state, &self.state_file, &name),
+            Some(Do::Rename(old, new)) => groups::rename(&mut self.state, &self.state_file, &old, &new).inspect(|_| self.editing_group = None),
+            Some(Do::Delete(name)) => groups::delete(&mut self.state, &self.state_file, &name),
+        };
+        self.notice = result.unwrap_or_else(|error| format!("{error:#}"));
+        self.refresh_health(health::Scan::Cheap);
     }
     /// Run a profile action, then do what it asks of the frontend: save, refresh the editors, redeploy.
     fn profile_do(&mut self, action: Action) -> bool {

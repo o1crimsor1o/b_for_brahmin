@@ -99,6 +99,7 @@ fn remove_member_unlogged(state: &mut State, state_file: &Path, mod_name: &str) 
     target.members.retain(|member| !member.eq_ignore_ascii_case(mod_name));
     target.stale = true;
     if built { if let Some(index) = mod_index(state, mod_name) { state.mods[index].enabled = true; state.deployment_pending = true; } }
+    state.bundles.retain(|each| !each.members.is_empty());
     let message = tr!("Took {mod_name} out of the bundle {name}{built}", mod_name, name = bundle.name, built = if built { "; it is enabled again and the bundle needs a rebuild" } else { "" });
     save(state, state_file, before, message)
 }
@@ -245,7 +246,6 @@ fn dissolve_unlogged(state: &mut State, state_file: &Path, name: &str) -> Result
     let bundle = find(state, name)?.clone();
     for archive in &bundle.archives {
         if let Some(index) = mod_index(state, archive) {
-            state.mods[index].enabled = false;
             library::remove_mod(state, state_file, index).with_context(|| format!("moving {archive} to the Trash"))?;
         }
     }

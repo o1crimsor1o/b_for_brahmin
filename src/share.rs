@@ -57,7 +57,10 @@ fn export_unlogged(state: &State, state_file: &Path, folder: &Path) -> Result<Ex
 
 /// A path for the guide: relative to the mod library, with `/` between folders.
 fn shown(path: &Path, library: &Path) -> String {
-    path.strip_prefix(library).unwrap_or_else(|_| Path::new(path.file_name().unwrap_or_default())).to_string_lossy().replace('\\', "/")
+    // either side may reach the library through a symlink, so compare resolved paths when the plain ones do not match
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let relative = path.strip_prefix(library).map(Path::to_path_buf).or_else(|_| resolved(path).strip_prefix(resolved(library)).map(Path::to_path_buf));
+    relative.unwrap_or_else(|_| PathBuf::from(path.file_name().unwrap_or_default())).to_string_lossy().replace('\\', "/")
 }
 /// Where a deployed path goes, for the guide: `Data/…`, or the game folder for `@game/…`.
 fn destination(relative: &Path) -> String {

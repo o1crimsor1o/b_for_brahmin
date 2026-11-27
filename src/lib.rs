@@ -19,6 +19,7 @@ pub mod deploy;
 pub mod details;
 pub mod downloads;
 pub mod features;
+pub mod groups;
 pub mod health;
 pub mod i18n;
 pub mod ini_docs;
