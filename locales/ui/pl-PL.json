@@ -114,7 +114,7 @@
  "BA2 source names stay intact in f76manager-mods. Choose the INI list per archive; enabled archives deploy as short ordered symlinks and retain their order within each list.": "Nazwy źródłowych BA2 pozostają bez zmian w f76manager-mods. Wybierz listę INI dla każdego archiwum; włączone archiwa są wdrażane jako krótkie, numerowane dowiązania i zachowują kolejność w każdej liście.",
  "Background": "Tło",
  "Backups": "Kopie zapasowe",
- "Backups • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh": "Kopie zapasowe • zaznaczone: {marked} • j/k wybór • r przywróć • Spacja zaznacz • M zaznacz wszystkie • D usuń zaznaczone (y potwierdza) • 7 odśwież",
+ "Backups • {size} in all • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh": "Kopie zapasowe • {size} łącznie • zaznaczone: {marked} • j/k wybór • r przywróć • Spacja zaznacz • M zaznacz wszystkie • D usuń zaznaczone (y potwierdza) • 7 odśwież",
  "Borders": "Obramowania",
  "Branch": "Gałąź",
  "Build": "Zbuduj",

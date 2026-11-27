@@ -114,7 +114,7 @@
  "BA2 source names stay intact in f76manager-mods. Choose the INI list per archive; enabled archives deploy as short ordered symlinks and retain their order within each list.": "原始 BA2 名稱在 f76manager-mods 中保持不變。為每個封存檔選擇 INI 清單；啟用的封存檔會以簡短的編號符號連結部署，並在各自清單中保持順序。",
  "Background": "背景",
  "Backups": "備份",
- "Backups • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh": "備份 • 已標記 {marked} 個 • j/k 選擇 • r 還原 • 空白鍵標記 • M 全部標記 • D 刪除已標記（y 確認）• 7 重新整理",
+ "Backups • {size} in all • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh": "備份 • 共計 {size} • 已標記 {marked} 個 • j/k 選擇 • r 還原 • 空白鍵標記 • M 全部標記 • D 刪除已標記（y 確認）• 7 重新整理",
  "Borders": "邊框",
  "Branch": "分支",
  "Build": "建置",

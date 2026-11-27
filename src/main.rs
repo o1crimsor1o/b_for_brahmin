@@ -54,7 +54,8 @@ struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, 
     /// of them that could not be saved yet (its path and text), kept so the next edit starts from it.
     picker: Option<Picker>, unsaved_edit: Option<(PathBuf, String)>,
     /// Backups marked for deletion (Space on Backups), and whether `D` is waiting for y.
-    backup_marked: std::collections::BTreeSet<usize>, pending_delete_backups: bool,
+    backup_marked: std::collections::BTreeSet<usize>, pending_delete_backups: bool, /// The Backups folder's size, read with the list.
+    backup_total: u64,
     /// `G` with saved profiles: the launch setup chooser (0 is the current setup, then each profile).
     launch_pick: Option<usize>, pending_delete_theme: Option<String>, pending_delete_profile: Option<String>, truecolor: bool,
     /// The decoded texture shown beside the BA2 entries, how it is shown, the sound playing and its entry name.
@@ -91,7 +92,7 @@ impl App {
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(HashMap::new()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
-            themes, theme_warnings, downloads: 0, mod_details: None, picker: None, unsaved_edit: None, backup_marked: Default::default(), pending_delete_backups: false, launch_pick: None, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
+            themes, theme_warnings, downloads: 0, mod_details: None, picker: None, unsaved_edit: None, backup_marked: Default::default(), pending_delete_backups: false, backup_total: 0, launch_pick: None, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
     }
     fn save(&self) -> Result<()> {
         atomic_write(&self.state_file, &serde_json::to_vec_pretty(&self.state)?)
@@ -326,7 +327,8 @@ impl App {
     }
     fn pack_selected_mod(&mut self) -> Result<()> { let added = library::pack_mod(&mut self.state, &self.state_file, self.selected)?; self.after_add(added); Ok(()) }
     fn open_ini(&mut self, filename: &str) -> Result<()> {
-        let dir = ini_dir(self).context(tr!("Proton Documents folder was not found; configure --prefix"))?;
+        // the folder the library uses for the archive lists and tweaks, so this edits the same files
+        let dir = self.state.prefix.as_deref().map(custom_ini_path).and_then(|path| path.parent().map(Path::to_path_buf)).context(tr!("Proton Documents folder was not found; configure --prefix"))?;
         let path = dir.join(filename);
         self.ini_content = ini_docs::read_text(&path)?;
         self.ini_path = Some(path.clone());
@@ -427,6 +429,7 @@ impl App {
         self.backups = deploy::list_backups(&self.state_file, self.state.prefix.as_deref())?;
         self.backup_selected = 0;
         self.backup_marked.clear();
+        self.backup_total = deploy::backup_usage(&self.state_file).total;
         self.page = Feature::Backups;
         self.notice = tr!("Found {backups} INI and deployment backup(s)", backups = self.backups.len());
         Ok(())
@@ -751,26 +754,6 @@ fn cached_mod_size(app: &App, source: &Path) -> Option<u64> {
 fn index_file_list_line_chars_for_prefix(prefix: Option<&Path>) -> usize {
     let Some(prefix) = prefix else { return 0; };
     fs::read_to_string(custom_ini_path(prefix)).map(|contents| index_file_list_line_chars(&contents)).unwrap_or(0)
-}
-fn ini_dir(app: &App) -> Option<PathBuf> {
-    let prefix = app.state.prefix.as_ref()?;
-    let direct = [
-        prefix.join("Documents/My Games/Fallout 76"),
-        prefix.join("My Documents/My Games/Fallout 76"),
-        prefix.join("drive_c/users/steamuser/Documents/My Games/Fallout 76"),
-        prefix.join("drive_c/users/steamuser/My Documents/My Games/Fallout 76"),
-    ];
-    if let Some(found) = direct.iter().find(|path| path.is_dir()) { return Some(found.clone()); }
-    let users = prefix.join("drive_c/users");
-    if let Ok(entries) = fs::read_dir(users) {
-        for entry in entries.flatten() {
-            for suffix in ["Documents/My Games/Fallout 76", "My Documents/My Games/Fallout 76"] {
-                let candidate = entry.path().join(suffix);
-                if candidate.is_dir() { return Some(candidate); }
-            }
-        }
-    }
-    direct.first().cloned()
 }
 /// Hand `text` to `$VISUAL`/`$EDITOR` (vi when neither is set) in a temporary file named with `extension`, and return what the editor
 /// saved. The terminal leaves the alternate screen while the editor runs.
@@ -1199,7 +1182,7 @@ fn draw(f: &mut Frame, app: &App) {
         Feature::Backups => {
             let items = if app.backups.is_empty() { vec![ListItem::new(tr!("No backups found."))] }
                 else { app.backups.iter().enumerate().map(|(at, backup)| ListItem::new(format!("{} {}  {}", if app.backup_marked.contains(&at) { "[*]" } else { "[ ]" }, match backup.kind { BackupKind::Ini => "INI", BackupKind::Deployment => "DEPLOY" }, backup.label))).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Backups • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh", marked = app.backup_marked.len()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Backups • {size} in all • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh", size = library::format_size(app.backup_total), marked = app.backup_marked.len()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let mut list_state = ListState::default(); if !app.backups.is_empty() { list_state.select(Some(app.backup_selected.min(app.backups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
         Feature::Tweaks => draw_tweaks(f, app, theme, chunks[1]),

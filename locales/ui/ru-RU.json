@@ -114,7 +114,7 @@
  "BA2 source names stay intact in f76manager-mods. Choose the INI list per archive; enabled archives deploy as short ordered symlinks and retain their order within each list.": "Имена исходных BA2 в f76manager-mods не меняются. Выберите список INI для каждого архива; включённые архивы развёртываются короткими нумерованными символьными ссылками и сохраняют порядок в каждом списке.",
  "Background": "Фон",
  "Backups": "Резервные копии",
- "Backups • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh": "Резервные копии • отмечено: {marked} • j/k выбор • r восстановить • Пробел отметить • M отметить все • D удалить отмеченные (y подтверждает) • 7 обновить",
+ "Backups • {size} in all • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh": "Резервные копии • {size} всего • отмечено: {marked} • j/k выбор • r восстановить • Пробел отметить • M отметить все • D удалить отмеченные (y подтверждает) • 7 обновить",
  "Borders": "Рамки",
  "Branch": "Ветка",
  "Build": "Собрать",
