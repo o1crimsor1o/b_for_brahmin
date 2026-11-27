@@ -484,20 +484,44 @@ fn add_files_unlogged(state: &mut State, state_file: &Path, index: usize, source
     Ok(FilesAdded { added, replaced, message })
 }
 
-/// Move the disabled mod at `index` into the Trash (`<name>-<timestamp>` under [`trash_dir`]) and take it out of the load order.
-/// When anything is deployed, a deploy runs first so the mod's files leave the game folder, and again afterwards when BA2s are
-/// deployed, because their numbered aliases follow the load order.
+/// Move the mod at `index` and the files attached to it into the Trash as one folder, `<name>-<timestamp>` under [`trash_dir`]: the
+/// mod keeps its file or folder name inside it and attached files go under `Data/`. The mod leaves the load order. An enabled mod is
+/// disabled first. When anything is deployed, a deploy runs first so the mod's files leave the game folder, and again afterwards when
+/// BA2s are deployed, because their numbered aliases follow the load order. Nothing is deleted here; emptying the Trash does that.
 pub fn remove_mod(state: &mut State, state_file: &Path, index: usize) -> Result<String> {
     let result = remove_mod_unlogged(state, state_file, index);
     crate::activity::logged(state_file, "Move to Trash", result, |value| value.clone())
 }
+/// Rename `from` to `to`, or copy and remove when they are on different drives.
+fn move_path(from: &Path, to: &Path) -> Result<()> {
+    if fs::rename(from, to).is_ok() { return Ok(()); }
+    if from.is_dir() { deploy::copy_tree(from, to)?; fs::remove_dir_all(from)?; } else { fs::copy(from, to)?; fs::remove_file(from)?; }
+    Ok(())
+}
 fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Result<String> {
     let entry = state.mods.get(index).context(tr!("no mod is selected"))?.clone();
-    anyhow::ensure!(!entry.enabled, "disable {} before moving it to the Trash", entry.name);
-    if !state.deployed_files.is_empty() { deploy::deploy(state, state_file)?; }
     let source = entry.source.canonicalize().context(tr!("the mod's files are missing from the library"))?;
     let library = mods_dir(state, state_file).canonicalize().context(tr!("the mod library is missing"))?;
     anyhow::ensure!(source.starts_with(&library) && source != library, "{}", tr!("refusing to move a file outside the manager library to the Trash"));
+    let source_name = source.file_name().context(tr!("the mod's files are missing from the library"))?.to_owned();
+    // attached files that are gone are only forgotten; one that is a link or lies outside the library's Data folder stops the removal
+    let attached_root = attached_root(state, state_file).canonicalize().ok();
+    let mut attached = Vec::new();
+    for file in crate::attached::of(state, &entry.name) {
+        let Ok(metadata) = fs::symlink_metadata(&file.source) else { continue };
+        let inside = attached_root.as_ref().is_some_and(|root| file.source.canonicalize().is_ok_and(|path| path.starts_with(root)));
+        anyhow::ensure!(metadata.is_file() && inside && crate::validate_relative(&file.path).is_ok(), "{}", tr!("refusing to move the attached file {path} to the Trash: it is not a file in the library's Data folder", path = file.path.display()));
+        attached.push(file.clone());
+    }
+    if entry.enabled {
+        state.mods[index].enabled = false;
+        let applied = if state.deployed_files.is_empty() { state.save_to(state_file) } else { deploy::deploy(state, state_file).map(|_| ()) };
+        if let Err(error) = applied {
+            state.mods[index].enabled = true;
+            let _ = state.save_to(state_file);
+            return Err(error.context(tr!("could not take {name} out of the game", name = entry.name)));
+        }
+    } else if !state.deployed_files.is_empty() { deploy::deploy(state, state_file)?; }
     if source.is_dir() {
         let root = if source.join("Data").is_dir() { source.join("Data") } else { source.clone() };
         for item in walkdir::WalkDir::new(&root).follow_links(false) {
@@ -507,17 +531,22 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
             anyhow::ensure!(!state.deployed_files.iter().any(|owned| fold_path(&owned.path) == key), "{}", tr!("{name} may still own deployed files; undeploy first", name = entry.name));
         }
     }
-    let trash_root = trash_dir(state_file);
-    fs::create_dir_all(&trash_root)?;
-    let trash = trash_root.join(format!("{}-{}", entry.name, nanos()));
-    // a rename, or a copy when the library is on another drive than the Trash
-    if fs::rename(&source, &trash).is_err() {
-        if source.is_dir() { deploy::copy_tree(&source, &trash)?; fs::remove_dir_all(&source)?; } else { fs::copy(&source, &trash).context(tr!("moving the mod into the Trash"))?; fs::remove_file(&source)?; }
+    let trash = trash_dir(state_file).join(format!("{}-{}", entry.name, nanos()));
+    fs::create_dir_all(&trash)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let put_back = |moved: &[(PathBuf, PathBuf)]| {
+        let all_back = moved.iter().rev().fold(true, |ok, (from, to)| move_path(to, from).is_ok() && ok);
+        if all_back { let _ = fs::remove_dir_all(&trash); }
+    };
+    let pieces = std::iter::once((source.clone(), trash.join(&source_name))).chain(attached.iter().map(|file| (file.source.clone(), trash.join("Data").join(&file.path))));
+    for (from, to) in pieces {
+        let result = to.parent().map_or(Ok(()), fs::create_dir_all).map_err(anyhow::Error::from).and_then(|()| move_path(&from, &to));
+        if let Err(error) = result { put_back(&moved); return Err(error.context(tr!("moving {path} into the Trash", path = from.display()))); }
+        moved.push((from, to));
     }
     let before = (state.mods.clone(), state.bundles.clone(), state.attached_files.clone(), state.replace_game_files.clone());
     state.mods.remove(index);
-    // its attached files stay in the library's Data folder, free for another mod; its permission to replace game files goes, so a
-    // later mod of the same name does not inherit it
+    // its permission to replace game files goes too, so a later mod of the same name does not inherit it
     state.attached_files.remove(&entry.name);
     state.replace_game_files.retain(|name| !name.eq_ignore_ascii_case(&entry.name));
     modorder::renumber(&mut state.mods);
@@ -530,10 +559,11 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
     }
     if let Err(error) = state.save_to(state_file) {
         (state.mods, state.bundles, state.attached_files, state.replace_game_files) = before;
-        let _ = fs::rename(&trash, &source);
+        put_back(&moved);
         return Err(error);
     }
-    let message = tr!("Moved {name} into {trash}", name = entry.name, trash = trash.display());
+    let message = if attached.is_empty() { tr!("Moved {name} into {trash}", name = entry.name, trash = trash.display()) }
+        else { tr!("Moved {name} and {count} attached file(s) into {trash}", name = entry.name, count = attached.len(), trash = trash.display()) };
     if state.has_deployed_ba2() { deploy::deploy(state, state_file).context(tr!("the mod is in the Trash, but re-numbering the deployed BA2s failed; deploy again"))?; }
     Ok(message)
 }
@@ -776,16 +806,45 @@ mod tests {
     fn removing_moves_a_disabled_mod_to_the_trash_and_closes_the_gap_in_the_load_order() {
         let (dir, mut state, state_file) = setup("lib-remove");
         for name in ["A", "B", "C"] { dir.write(&format!("in/{name}/{name}.txt"), b"x"); import_folder(&mut state, &state_file, &dir.path().join(format!("in/{name}"))).unwrap(); }
-        assert!(remove_mod(&mut state, &state_file, 1).unwrap_err().to_string().contains("disable B"));
-        state.mods[1].enabled = false;
         set_replace_game_files(&mut state, &state_file, 1, true).unwrap();
+        assert!(state.mods[1].enabled, "an enabled mod can be removed; it is disabled on the way");
         let message = remove_mod(&mut state, &state_file, 1).unwrap();
         assert!(message.starts_with("Moved B into "), "{message}");
         assert!(!state.may_replace_game_files("B"), "a later mod named B does not inherit the permission");
         assert_eq!(saved(&state_file).mods.iter().map(|entry| (entry.name.as_str(), entry.load_order)).collect::<Vec<_>>(), [("A", 1), ("C", 2)]);
         assert!(!legacy_mods_dir(&state_file).join("B").exists());
         let trashed: Vec<_> = fs::read_dir(trash_dir(&state_file)).unwrap().flatten().map(|entry| entry.path()).collect();
-        assert!(trashed.len() == 1 && trashed[0].join("B.txt").is_file());
+        assert!(trashed.len() == 1 && trashed[0].join("B/B.txt").is_file());
+    }
+
+    #[test]
+    fn removing_a_mod_takes_its_attached_files_into_the_same_trash_folder() {
+        let (dir, mut state, state_file) = setup("lib-remove-attached");
+        dir.write("in/A/a.txt", b"x");
+        import_folder(&mut state, &state_file, &dir.path().join("in/A")).unwrap();
+        let root = attached_root(&state, &state_file);
+        for path in ["MCM/Settings/a.ini", "keep.ini"] { fs::create_dir_all(root.join(path).parent().unwrap()).unwrap(); fs::write(root.join(path), "x").unwrap(); }
+        crate::attached::set(&mut state, &state_file, 0, &[PathBuf::from("MCM/Settings/a.ini")]).unwrap();
+        let message = remove_mod(&mut state, &state_file, 0).unwrap();
+        assert!(message.contains("1 attached file(s)"), "{message}");
+        let trashed: Vec<_> = fs::read_dir(trash_dir(&state_file)).unwrap().flatten().map(|entry| entry.path()).collect();
+        assert!(trashed.len() == 1 && trashed[0].join("A/a.txt").is_file() && trashed[0].join("Data/MCM/Settings/a.ini").is_file(), "{trashed:?}");
+        assert!(!root.join("MCM/Settings/a.ini").exists() && root.join("keep.ini").is_file(), "only the mod's own attached files go");
+        assert!(saved(&state_file).mods.is_empty() && saved(&state_file).attached_files.is_empty());
+    }
+
+    #[test]
+    fn an_attached_link_stops_the_removal_and_nothing_moves() {
+        let (dir, mut state, state_file) = setup("lib-remove-attached-link");
+        dir.write("in/A/a.txt", b"x");
+        import_folder(&mut state, &state_file, &dir.path().join("in/A")).unwrap();
+        let root = attached_root(&state, &state_file);
+        fs::create_dir_all(&root).unwrap();
+        let outside = dir.write("secret.ini", b"x");
+        std::os::unix::fs::symlink(&outside, root.join("link.ini")).unwrap();
+        state.attached_files.insert("A".into(), vec![crate::attached::Attached { source: root.join("link.ini"), path: PathBuf::from("link.ini") }]);
+        assert!(remove_mod(&mut state, &state_file, 0).unwrap_err().to_string().contains("not a file in the library's Data folder"));
+        assert!(outside.is_file() && root.join("link.ini").exists() && legacy_mods_dir(&state_file).join("A/a.txt").is_file() && state.mods.len() == 1);
     }
 
     #[test]

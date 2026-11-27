@@ -124,6 +124,9 @@ On the Backups page, mark a backup, mark all, and delete the marked ones (after 
 .B I, K
 On the Mods page, import the new archives waiting in the downloads folder chosen in Settings, or skip them (they are not offered again).
 .TP
+.B /
+On the BA2 and Bundles pages, search the list. Type words (in any order, case ignored); the list narrows as you type to the entries, or the bundles by name or member, that contain all of them. Enter keeps the search, Esc clears it. Keys then act on the rows shown.
+.TP
 .B PgUp, PgDn, Home, End
 On the BA2 page, move the selection by twenty entries or to the first or last entry. Archives are listed from their index alone, so even the game's largest list quickly.
 .TP
@@ -162,7 +165,7 @@ On the Mods page, press
 .B r
 and then
 .B y
-to move the selected disabled mod into f76-manager-trash. The manager safely updates any currently deployed BA2 aliases first.
+to delete the selected mod: it is disabled, taken out of the game, and moved together with its attached files into one folder in f76-manager-trash, from where it can be recovered until the Trash is emptied in Settings. The manager safely updates any currently deployed BA2 aliases first.
 .TP
 .B X, O
 On Mods, X exports the mod list (names, load order, enabled state, groups and INI lists) to a JSON file, and O applies one. Listed mods that are in the library get the list's order and settings, mods the list does not name are disabled, and missing ones are reported. No mod files are exported.

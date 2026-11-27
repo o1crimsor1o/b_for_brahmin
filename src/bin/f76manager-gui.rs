@@ -4,7 +4,7 @@ use fs2::FileExt;
 use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars, archive_list_key, ArchiveList, State};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, settings::{self, Setting}, stats};
+use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, health, launch, library, modlist, search, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
@@ -19,6 +19,8 @@ struct GuiApp {
     pipboy: Option<PipboySession>, pipboy_prefix: Option<PathBuf>, pipboy_target: Target, pipboy_hex: String,
     themes: Vec<Theme>, theme_warnings: Vec<String>, edit_theme: Option<Theme>, theme_name: String, applied_theme: Option<Theme>,
     ba2_mod: Option<String>, ba2_entries: Vec<String>, pack_mod_index: usize,
+    /// The search over the listed archive's entries, the text of the open search picker, and the search over bundles.
+    ba2_filter: search::Filter, pick_query: String, bundle_query: String,
     /// The mod whose entries `ba2_entries` lists, and the text entry open in the editor (its name and the text being edited).
     ba2_listed: Option<String>, ba2_edit: Option<(String, String)>,
     /// The previewed texture, its uploaded copy for the current view, how it is shown, and the sound player.
@@ -54,6 +56,8 @@ struct GuiApp {
     pending_setting: Option<Setting>,
     /// Typed name for a new bundle, the loose mod chosen to add, and a bundle waiting for Confirm dissolve.
     bundle_name: String, bundle_pick: Option<usize>, pending_dissolve: Option<String>,
+    /// The mod waiting for a second click before it goes to the Trash, by name so a reorder cannot change which one.
+    pending_remove: Option<String>,
 }
 
 impl GuiApp {
@@ -73,7 +77,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: HashMap::new(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -162,6 +166,8 @@ impl GuiApp {
         let entry = self.state.mods.get(mod_index).context(tr!("select a mod first"))?;
         anyhow::ensure!(entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2")), "{}", tr!("selected mod is not a BA2"));
         let (kind, entries) = ba2::list(&entry.source)?;
+        if self.ba2_listed.as_ref() != Some(&entry.name) { self.ba2_filter = search::Filter::default(); }
+        self.ba2_filter.refresh(&entries);
         self.ba2_mod = Some(entry.name.clone()); self.ba2_listed = Some(entry.name.clone()); self.ba2_entries = entries; self.ba2_edit = None; self.ba2_preview = None; self.preview_texture = None; self.ba2_mesh = None; self.mesh_texture = None; self.ba2_anim = None; self.anim_texture = None;
         self.notice = tr!("Opened {kind} BA2 with {ba2_entries} entries", kind, ba2_entries = self.ba2_entries.len());
         Ok(())
@@ -324,6 +330,23 @@ fn row_button_text(action: OrderAction) -> &'static str {
 }
 
 /// The pages shown in the navigation bar, from the list both frontends share.
+/// A button that opens a list with a search field on top, for choosing from a long list; returns the key of the row clicked.
+fn search_picker<K: Clone>(ui: &mut egui::Ui, id: impl std::hash::Hash, shown: &str, query: &mut String, rows: &[(K, String)]) -> Option<K> {
+    let popup = ui.make_persistent_id(id);
+    let button = ui.button(format!("{shown}  ⏷"));
+    if button.clicked() { query.clear(); ui.memory_mut(|memory| memory.toggle_popup(popup)); }
+    let mut picked = None;
+    egui::popup_below_widget(ui, popup, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_min_width(button.rect.width().max(320.0));
+        let field = ui.add(egui::TextEdit::singleline(query).hint_text(tr!("Type to search")).desired_width(f32::INFINITY));
+        if button.clicked() { field.request_focus(); }
+        let matching: Vec<&(K, String)> = rows.iter().filter(|(_, name)| search::matches(query, name)).collect();
+        ui.label(RichText::new(tr!("{shown} of {total}", shown = matching.len(), total = rows.len())).weak());
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| { for (key, name) in matching { if ui.selectable_label(false, name).clicked() { picked = Some(key.clone()); } } });
+    });
+    if picked.is_some() { ui.memory_mut(|memory| memory.close_popup()); }
+    picked
+}
 fn nav_features() -> Vec<Feature> { Feature::for_frontend(Frontend::Gui) }
 
 impl GuiApp {
@@ -405,7 +428,8 @@ impl GuiApp {
             Feature::Activity => self.activity = activity::recent(&self.state_file, 500),
             Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.pending_setting = None; }
             Feature::Bundles => self.pending_dissolve = None,
-            Feature::Dashboard | Feature::Mods | Feature::Groups | Feature::Profiles | Feature::Archives => {}
+            Feature::Mods => self.pending_remove = None,
+            Feature::Dashboard | Feature::Groups | Feature::Profiles | Feature::Archives => {}
         }
     }
     /// No wildcard arm: a feature added to the shared list does not compile until this frontend draws it.
@@ -701,8 +725,14 @@ impl GuiApp {
                         if ui.small_button(label).on_hover_text(tr!("Choose config and other loose files from the library's Data folder that this mod needs")).clicked() { attach_request = Some(index); }
                         if ui.checkbox(&mut may_replace, tr!("may replace")).on_hover_text(tr!("Let this mod replace files the game shipped. The game's file is backed up first (with the Steam build id) and put back when you undeploy or disable the mod")).changed() { replace_request = Some((index, may_replace)); }
                     });
-                    if !self.state.mods[index].enabled && ui.small_button(tr!("Move to trash")).clicked() { remove_index = Some(index); }
-                    else if self.state.mods[index].enabled { ui.label(tr!("disable first")); }
+                    ui.horizontal(|ui| {
+                        if self.pending_remove.as_deref() == Some(self.state.mods[index].name.as_str()) {
+                            if ui.small_button(RichText::new(tr!("Confirm delete")).color(self.warn_color())).clicked() { remove_index = Some(index); }
+                            if ui.small_button(tr!("Cancel")).clicked() { self.pending_remove = None; }
+                        } else if ui.small_button(tr!("Delete…")).on_hover_text(tr!("Disable the mod, take it out of the game and move it and its attached files into the Trash. Settings > Empty the Trash frees the space")).clicked() {
+                            self.pending_remove = Some(self.state.mods[index].name.clone());
+                        }
+                    });
                     ui.end_row();
                 }
             });
@@ -750,7 +780,7 @@ impl GuiApp {
         if let Some(index) = attach_request { match attached::choices(&self.state, &self.state_file, index) { Ok(choices) => self.attach = Some((index, choices)), Err(error) => self.notice = format!("{error:#}") } }
         if let Some(index) = details_request { match details::of(&self.state, index) { Ok(found) => self.mod_details = Some(found), Err(error) => self.notice = format!("{error:#}") } }
         if let Some((index, allow)) = replace_request { self.notice = library::set_replace_game_files(&mut self.state, &self.state_file, index, allow).unwrap_or_else(|error| format!("{error:#}")); }
-        if let Some(index) = remove_index { if let Err(error) = self.remove_mod(index) { self.notice = tr!("Could not move mod to trash: {error}", error = format!("{error:#}")); } }
+        if let Some(index) = remove_index { self.pending_remove = None; if let Err(error) = self.remove_mod(index) { self.notice = tr!("Could not move mod to trash: {error}", error = format!("{error:#}")); } }
         ui.label(tr!("BA2 source names stay intact in f76manager-mods. Choose the INI list per archive; enabled archives deploy as short ordered symlinks and retain their order within each list."));
         if self.state.deployment_pending { ui.colored_label(self.warn_color(), tr!("Deployment changes are queued. Reorder as many mods as needed, then apply once above.")); }
     }
@@ -772,9 +802,9 @@ impl GuiApp {
         let ba2_names = self.state.mods.iter().filter(|entry| entry.source.is_file() && entry.source.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))).map(|entry| entry.name.clone()).collect::<Vec<_>>();
         ui.horizontal(|ui| {
             let mut selected = self.ba2_mod.clone().filter(|name| ba2_names.contains(name)).unwrap_or_else(|| ba2_names.first().cloned().unwrap_or_default());
-            egui::ComboBox::from_label(tr!("BA2 in library")).selected_text(if selected.is_empty() { tr!("No BA2 archives") } else { &selected }).show_ui(ui, |ui| {
-                for name in &ba2_names { ui.selectable_value(&mut selected, name.clone(), name); }
-            });
+            let choices: Vec<(String, String)> = ba2_names.iter().map(|name| (name.clone(), name.clone())).collect();
+            if let Some(name) = search_picker(ui, "ba2-pick", if selected.is_empty() { tr!("No BA2 archives") } else { &selected }, &mut self.pick_query, &choices) { selected = name; }
+            ui.label(tr!("BA2 in library"));
             if !selected.is_empty() { self.ba2_mod = Some(selected.clone()); }
             if ui.button(tr!("Inspect")).clicked() {
                 if let Some(index) = self.state.mods.iter().position(|entry| entry.name == selected) { if let Err(error) = self.inspect_ba2(index) { self.notice = tr!("BA2 inspect failed: {error}", error = format!("{error:#}")); } }
@@ -785,9 +815,8 @@ impl GuiApp {
             let loose = self.state.mods.iter().enumerate().filter(|(_,entry)| entry.source.is_dir()).map(|(index,entry)|(index,entry.name.clone())).collect::<Vec<_>>();
             if let Some(first) = loose.first() { if !loose.iter().any(|(index,_)| *index == self.pack_mod_index) { self.pack_mod_index = first.0; } }
             let label = loose.iter().find(|(index,_)| *index == self.pack_mod_index).map(|(_,name)| name.as_str()).unwrap_or(tr!("No loose mods"));
-            egui::ComboBox::from_label(tr!("Build BA2 from loose mod")).selected_text(label).show_ui(ui, |ui| {
-                for (index,name) in &loose { ui.selectable_value(&mut self.pack_mod_index, *index, name); }
-            });
+            if let Some(index) = search_picker(ui, "pack-pick", label, &mut self.pick_query, &loose) { self.pack_mod_index = index; }
+            ui.label(tr!("Build BA2 from loose mod"));
             if ui.button(tr!("Build GNRL / DX10 BA2")).clicked() { if let Err(error) = self.pack_selected_mod(self.pack_mod_index) { self.notice = tr!("BA2 build failed: {error}", error = format!("{error:#}")); } }
         });
         ui.separator();
@@ -880,10 +909,20 @@ impl GuiApp {
         ui.label(match &self.ba2_listed { Some(name) => tr!("{count} BA2 entries in {name}; Edit opens a text file, Preview shows a texture or mesh, Play plays an animation or sound", count = self.ba2_entries.len(), name), None => tr!("{count} BA2 entries", count = self.ba2_entries.len()) });
         let mut open = None;
         let mut show = None;
+        let total = self.ba2_entries.len();
+        ui.horizontal(|ui| {
+            let mut query = self.ba2_filter.query().to_string();
+            let field = ui.add(egui::TextEdit::singleline(&mut query).hint_text(tr!("Search the entries")).desired_width(320.0));
+            if field.changed() { self.ba2_filter.set(&query, &self.ba2_entries); }
+            if self.ba2_filter.is_active() {
+                ui.label(tr!("{shown} of {total}", shown = self.ba2_filter.count(total), total));
+                if ui.small_button(tr!("Clear")).clicked() { self.ba2_filter.set("", &self.ba2_entries); }
+            }
+        });
         // only the visible rows are laid out, so archives with hundreds of thousands of entries stay smooth
         let row_height = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Monospace)) + ui.spacing().item_spacing.y;
-        egui::ScrollArea::vertical().id_salt("ba2-entries").max_height(430.0).auto_shrink([false, true]).show_rows(ui, row_height, self.ba2_entries.len(), |ui, rows| {
-            for name in &self.ba2_entries[rows] {
+        egui::ScrollArea::vertical().id_salt("ba2-entries").max_height(430.0).auto_shrink([false, true]).show_rows(ui, row_height, self.ba2_filter.count(total), |ui, rows| {
+            for name in rows.filter_map(|row| self.ba2_filter.position(row, total)).map(|at| &self.ba2_entries[at]) {
                 ui.horizontal(|ui| {
                     if ba2edit::is_text_entry(name) && ui.small_button(tr!("Edit")).clicked() { open = Some(name.clone()); }
                     match preview::kind_of(name) {
@@ -959,15 +998,16 @@ impl GuiApp {
         ui.horizontal(|ui| {
             ui.label(tr!("New bundle:"));
             ui.add(egui::TextEdit::singleline(&mut self.bundle_name).hint_text("name").desired_width(180.0));
-            egui::ComboBox::from_id_salt("bundle-new-pick").selected_text(pick_text(self.bundle_pick)).show_ui(ui, |ui| { for (index, name) in &free { ui.selectable_value(&mut self.bundle_pick, Some(*index), name); } });
+            if let Some(index) = search_picker(ui, "bundle-new-pick", &pick_text(self.bundle_pick), &mut self.pick_query, &free) { self.bundle_pick = Some(index); }
             if ui.add_enabled(self.bundle_pick.is_some() && !self.bundle_name.trim().is_empty(), egui::Button::new(tr!("Create with this mod"))).clicked() { if let Some(index) = self.bundle_pick { todo = Some(Do::Add(self.bundle_name.clone(), index)); } }
         });
         ui.separator();
         if self.state.bundles.is_empty() { ui.label(tr!("No bundles yet.")); }
+        else { ui.horizontal(|ui| { ui.add(egui::TextEdit::singleline(&mut self.bundle_query).hint_text(tr!("Search bundles and their members")).desired_width(320.0)); if !self.bundle_query.is_empty() && ui.small_button(tr!("Clear")).clicked() { self.bundle_query.clear(); } }); }
         let problems = bundles::problems(&self.state);
         let warn = self.warn_color();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for bundle in self.state.bundles.clone() {
+            for bundle in self.state.bundles.clone().into_iter().filter(|bundle| search::matches(&self.bundle_query, &format!("{} {}", bundle.name, bundle.members.join(" ")))) {
                 egui::CollapsingHeader::new(RichText::new(bundle.describe()).strong()).id_salt(("bundle", bundle.name.clone())).default_open(true).show(ui, |ui| {
                     for member in &bundle.members {
                         ui.horizontal(|ui| {
@@ -977,9 +1017,7 @@ impl GuiApp {
                         });
                     }
                     ui.horizontal(|ui| {
-                        let mut chosen = None;
-                        egui::ComboBox::from_id_salt(("bundle-add", bundle.name.clone())).selected_text(tr!("Add a mod…")).show_ui(ui, |ui| { for (index, name) in &free { if ui.selectable_label(false, name).clicked() { chosen = Some(*index); } } });
-                        if let Some(index) = chosen { todo = Some(Do::Add(bundle.name.clone(), index)); }
+                        if let Some(index) = search_picker(ui, ("bundle-add", bundle.name.as_str()), tr!("Add a mod…"), &mut self.pick_query, &free) { todo = Some(Do::Add(bundle.name.clone(), index)); }
                         if ui.button(if bundle.is_built() { tr!("Rebuild") } else { tr!("Build") }).clicked() { todo = Some(Do::Build(bundle.name.clone())); }
                         if ui.button(tr!("Add files…")).on_hover_text(tr!("Copied into the bundle's own extra-files member")).clicked() { if let Some(files) = rfd::FileDialog::new().pick_files() { todo = Some(Do::Files(bundle.name.clone(), files)); } }
                         if ui.button(tr!("Add folder…")).clicked() { if let Some(folder) = rfd::FileDialog::new().pick_folder() { todo = Some(Do::Files(bundle.name.clone(), vec![folder])); } }
@@ -1929,9 +1967,40 @@ mod gui_feature_tests {
         let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Bundles)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         for expected in ["Scenery • 1 member(s) • not built yet", "Rocks (enabled)", "Build", "Dissolve…"] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
+        app.bundle_query = "nothing like it".into();
+        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.bundles_page(ui)); });
+        let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
+        assert!(!texts.iter().any(|text| text.starts_with("Scenery •")), "the search hides bundles that do not match: {texts:?}");
+        app.bundle_query = "rocks".into();
+        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.bundles_page(ui)); });
+        assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().starts_with("Scenery •"))), "a member's name finds its bundle");
         let result = bundles::build(&mut app.state, &app.state_file, "Scenery");
         app.bundle_result(result);
         assert!(app.notice.starts_with("Built the bundle Scenery"), "{}", app.notice);
+    }
+
+    #[test]
+    fn the_search_picker_lists_only_matching_rows_and_reports_a_click() {
+        let ctx = egui::Context::default();
+        let rows: Vec<(usize, String)> = ["Big Rocks", "Pine Trees", "Rock Walls"].iter().enumerate().map(|(at, name)| (at, name.to_string())).collect();
+        let mut query = "rock".to_string();
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+        let draw = |ctx: &egui::Context, query: &mut String, events: Vec<egui::Event>| {
+            let mut picked = None;
+            let output = ctx.run(egui::RawInput { screen_rect: screen, events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { let id = ui.make_persistent_id("picker"); ui.memory_mut(|memory| memory.open_popup(id)); picked = search_picker(ui, "picker", "Choose", query, &rows); });
+            });
+            let texts: Vec<(String, egui::Pos2)> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some((text.galley.text().to_string(), text.pos)), _ => None }).collect();
+            (picked, texts)
+        };
+        draw(&ctx, &mut query, Vec::new());
+        let (_, texts) = draw(&ctx, &mut query, Vec::new());
+        let names: Vec<&str> = texts.iter().map(|(text, _)| text.as_str()).collect();
+        assert!(names.contains(&"Big Rocks") && names.contains(&"Rock Walls") && !names.contains(&"Pine Trees") && names.contains(&"2 of 3"), "{names:?}");
+        let at = texts.iter().find(|(text, _)| text == "Rock Walls").unwrap().1 + egui::vec2(4.0, 4.0);
+        let click = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }, egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }];
+        let (picked, _) = draw(&ctx, &mut query, click);
+        assert_eq!(picked, Some(2));
     }
 
     #[test]
