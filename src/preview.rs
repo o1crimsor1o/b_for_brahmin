@@ -111,7 +111,7 @@ pub fn decode_dds(bytes: &[u8]) -> Result<Image> {
     let (height, width) = (u32_at(bytes, 12)?, u32_at(bytes, 16)?);
     anyhow::ensure!(width > 0 && height > 0 && width <= 16384 && height <= 16384, "unsupported texture size {width}x{height}");
     let mips = u32_at(bytes, 28)?.max(1);
-    let (pf_flags, fourcc, bit_count, red_mask) = (u32_at(bytes, 80)?, &bytes[84..88], u32_at(bytes, 88)?, u32_at(bytes, 92)?);
+    let (pf_flags, fourcc, bit_count, red_mask) = (u32_at(bytes, 80)?, bytes.get(84..88).context(tr!("the DDS header is cut short"))?, u32_at(bytes, 88)?, u32_at(bytes, 92)?);
     let mut data_at = 128;
     let format = if pf_flags & 0x4 != 0 {
         match fourcc {
@@ -223,6 +223,16 @@ impl Drop for AudioPlayer { fn drop(&mut self) { self.stop(); } }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dds_cut_short_inside_its_header_is_refused_not_a_crash() {
+        let mut bytes = b"DDS ".to_vec();
+        bytes.extend(124u32.to_le_bytes());
+        bytes.resize(86, 0);
+        bytes[12..16].copy_from_slice(&4u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&4u32.to_le_bytes());
+        for length in 0..=bytes.len() { assert!(decode_dds(&bytes[..length]).is_err(), "{length} bytes"); }
+    }
     use crate::test_util::TempDir;
 
     /// A legacy-header DDS with the given FourCC (or none, for uncompressed 32-bit BGRA) and payload.

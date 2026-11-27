@@ -4,7 +4,7 @@ use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::
 use directories::ProjectDirs;
 use fs2::FileExt;
 use f76manager_tui::tr;
-use f76manager_tui::{atomic_write, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
+use f76manager_tui::{atomic_write, load_state, typed_path, backup_ini, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, ModEntry, State};
 use f76manager_tui::{activity, anim, i18n, ba2, updates, downloads, details, attached, configs, deploy::{self, copy_tree, BackupEntry, BackupKind}, branches, bundles, ba2edit, health, launch, library, mesh, modlist, preview, settings::{self, Setting}, stats};
 use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
@@ -67,7 +67,7 @@ fn main() -> Result<()> {
     fs::create_dir_all(dirs.data_dir())?;
     let state_file = dirs.data_dir().join("state.json");
     if args.check {
-        let mut state: State = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let (mut state, _) = load_state(&state_file)?;
         if let Some(game_dir) = args.game_dir { state.game_dir = Some(game_dir); } else if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
         if let Some(prefix) = args.prefix { state.prefix = Some(prefix); } else if state.prefix.is_none() { state.prefix = discover_prefix(); }
         i18n::apply(&state);
@@ -77,8 +77,8 @@ fn main() -> Result<()> {
     }
     let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
     lock_file.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
-    let mut state: State = fs::read(&state_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if !state_file.exists() { state.library_dir = library::home_library(); }
+    let (mut state, existed) = load_state(&state_file)?;
+    if !existed { state.library_dir = library::home_library(); }
     let migrated_library = migrate_legacy_library(&mut state, dirs.data_dir())?;
     if !state.virtual_mode_configured { state.virtual_mode = true; state.virtual_mode_configured = true; }
     normalize_load_order(&mut state.mods);
@@ -169,7 +169,7 @@ impl App {
         let name = self.selected_bundle().context(tr!("no bundle is selected"))?.name.clone();
         let (path, into) = input.split_once('|').unwrap_or((input, ""));
         anyhow::ensure!(!path.trim().is_empty(), "{}", tr!("type the path of a file or folder to add"));
-        self.notice = bundles::add_files(&mut self.state, &self.state_file, &name, &[PathBuf::from(path.trim())], Path::new(into.trim().trim_matches('/')))?;
+        self.notice = bundles::add_files(&mut self.state, &self.state_file, &name, &[typed_path(path)], Path::new(into.trim().trim_matches('/')))?;
         self.refresh_health_quietly();
         Ok(())
     }
@@ -200,7 +200,7 @@ impl App {
     }
     fn setting_path(&mut self, value: &str) -> Result<()> {
         let setting = self.editing_setting.take().context(tr!("no setting is being edited"))?;
-        let path = (!value.trim().is_empty()).then(|| PathBuf::from(value.trim()));
+        let path = (!value.trim().is_empty()).then(|| typed_path(value));
         let result = settings::set_path(&mut self.state, &self.state_file, setting, path);
         self.after_setting(result)
     }
@@ -234,7 +234,7 @@ impl App {
         let (path, into) = input.split_once('|').unwrap_or((input, ""));
         anyhow::ensure!(!path.trim().is_empty(), "{}", tr!("type the path of a file or folder to add"));
         let index = self.selected.min(self.state.mods.len().saturating_sub(1));
-        let result = library::add_files(&mut self.state, &self.state_file, index, &[PathBuf::from(path.trim())], Path::new(into.trim().trim_matches('/')))?;
+        let result = library::add_files(&mut self.state, &self.state_file, index, &[typed_path(path)], Path::new(into.trim().trim_matches('/')))?;
         self.mod_sizes.borrow_mut().clear();
         self.notice = result.message;
         self.refresh_health_quietly();
@@ -884,6 +884,9 @@ fn edit_ba2_entry_external<B: ratatui::backend::Backend + io::Write>(app: &mut A
     app.save_ba2_text(index, &name, &edited)
 }
 fn run(app: &mut App) -> Result<()> {
+    // a panic must not leave the terminal in raw mode on the alternate screen: put it back, then report the panic as usual
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| { let _ = disable_raw_mode(); let _ = execute!(io::stdout(), LeaveAlternateScreen, crossterm::cursor::Show); default_hook(info); }));
     enable_raw_mode()?;
     let mut stdout = io::stdout(); execute!(stdout, EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
@@ -986,18 +989,18 @@ fn run(app: &mut App) -> Result<()> {
                                 InputMode::SettingPath => app.setting_path(&value),
                                 InputMode::BundleName => app.bundle_assign(&value),
                                 InputMode::BundleFiles => app.bundle_add_files(&value),
-                                InputMode::ImportFolder => app.import_folder(Path::new(&value)),
-                                InputMode::ImportArchive => app.import_archive(Path::new(&value)),
-                                InputMode::ImportBa2 => app.import_ba2(Path::new(&value)),
+                                InputMode::ImportFolder => app.import_folder(&typed_path(&value)),
+                                InputMode::ImportArchive => app.import_archive(&typed_path(&value)),
+                                InputMode::ImportBa2 => app.import_ba2(&typed_path(&value)),
                                 InputMode::AddFiles => app.add_files_from_input(&value),
-                                InputMode::ExportList => app.export_list(Path::new(value.trim())),
-                                InputMode::ImportList => app.import_list(Path::new(value.trim())),
+                                InputMode::ExportList => app.export_list(&typed_path(&value)),
+                                InputMode::ImportList => app.import_list(&typed_path(&value)),
                                 InputMode::EditIni => app.edit_ini(&value),
                                 InputMode::SetModGroup => app.set_selected_mod_group(&value),
                                 InputMode::CreateGroup => app.create_group(&value),
                                 InputMode::RenameGroup => app.rename_selected_group(&value),
                                 InputMode::PipboyHex => app.pipboy_set_hex(&value),
-                                InputMode::ImportTheme => app.theme_import(Path::new(&value)),
+                                InputMode::ImportTheme => app.theme_import(&typed_path(&value)),
                                 InputMode::CopyTheme => app.theme_copy(&value),
                                 InputMode::EditTheme => app.theme_edit(&value),
                                 InputMode::SaveProfile => app.profile_save_new(&value),

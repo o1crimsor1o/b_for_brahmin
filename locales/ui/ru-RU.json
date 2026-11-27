@@ -927,6 +927,8 @@
  "{path} (active)": "{path} (активна)",
  "{path} ({count} new)": "{path} (новых: {count})",
  "{path} already belongs to {owner}": "{path} уже принадлежит {owner}",
+ "{path} cannot be read ({error}). Nothing was changed: fix the file, or move it away to start afresh": "Не удаётся прочитать {path} ({error}). Ничего не изменено: исправьте файл или уберите его, чтобы начать заново",
+ "{path} cannot be read: {error}": "Не удаётся прочитать {path}: {error}",
  "{path} does not exist yet; editing will create it": "{path} пока не существует; при редактировании он будет создан",
  "{path} is already in the library's Data folder; move it away or attach it by hand": "{path} уже есть в папке Data библиотеки; переместите его или прикрепите вручную",
  "{path} is not UTF-8 text; edit it with another program": "{path} — не текст UTF-8; редактируйте его другой программой",

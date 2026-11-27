@@ -152,6 +152,30 @@ pub fn validate_relative(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The saved state and whether there was one, or a fresh state on a first run. A state file that cannot be read (damaged, edited by
+/// hand, or from a newer version) is an error and is left as it is: starting empty and saving would forget every mod, profile and
+/// file the manager deployed.
+pub fn load_state(path: &Path) -> anyhow::Result<(State, bool)> {
+    match fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((State::default(), false)),
+        Err(error) => Err(anyhow::anyhow!("{}", tr!("{path} cannot be read: {error}", path = path.display(), error))),
+        Ok(bytes) => serde_json::from_slice(&bytes).map(|state| (state, true)).map_err(|error| anyhow::anyhow!("{}", tr!("{path} cannot be read ({error}). Nothing was changed: fix the file, or move it away to start afresh", path = path.display(), error))),
+    }
+}
+
+/// A path as typed or pasted into the TUI: surrounding spaces and one pair of matching quotes go, and a leading `~` is the home
+/// folder (`~/fo76mods`), as in a shell. Anything else is taken as written.
+pub fn typed_path(text: &str) -> PathBuf { typed_path_in(text, directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()).as_deref()) }
+pub fn typed_path_in(text: &str, home: Option<&Path>) -> PathBuf {
+    let text = text.trim();
+    let text = ['"', '\''].iter().find_map(|quote| text.strip_prefix(*quote).and_then(|inner| inner.strip_suffix(*quote))).unwrap_or(text);
+    match (text.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(text),
+    }
+}
+
 /// Case- and separator-insensitive comparison key for archive/deployment paths.
 pub fn fold_path(path: &Path) -> String { path.to_string_lossy().replace('\\', "/").to_lowercase() }
 
@@ -468,6 +492,33 @@ mod tests {
         let path = dir.write("abc.bin", b"abc");
         assert_eq!(hash_file(&path).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert!(hash_file(&dir.path().join("nope")).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_state_file_is_an_error_and_is_left_alone() {
+        let dir = TempDir::new("load-state");
+        let path = dir.path().join("state.json");
+        let (fresh, existed) = load_state(&path).unwrap();
+        assert!(!existed && fresh.mods.is_empty(), "a first run starts empty");
+        let saved = State { game_dir: Some(PathBuf::from("/games/Fallout76")), ..State::default() };
+        saved.save_to(&path).unwrap();
+        assert_eq!(load_state(&path).unwrap().0.game_dir, saved.game_dir);
+        fs::write(&path, "{\"game_dir\": \"/games\", oops").unwrap();
+        let error = load_state(&path).err().expect("an error").to_string();
+        assert!(error.contains("cannot be read") && error.contains("Nothing was changed"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"game_dir\": \"/games\", oops", "the damaged file is not replaced");
+    }
+
+    #[test]
+    fn typed_paths_expand_the_home_folder_and_drop_quotes_and_spaces() {
+        let home = Path::new("/home/me");
+        assert_eq!(typed_path_in("~/fo76mods", Some(home)), PathBuf::from("/home/me/fo76mods"));
+        assert_eq!(typed_path_in("  ~ ", Some(home)), PathBuf::from("/home/me"));
+        assert_eq!(typed_path_in("'/mnt/games/My Mods'", Some(home)), PathBuf::from("/mnt/games/My Mods"));
+        assert_eq!(typed_path_in("\"~/a b.zip\"", Some(home)), PathBuf::from("/home/me/a b.zip"));
+        assert_eq!(typed_path_in("~other/x", Some(home)), PathBuf::from("~other/x"), "another user's ~ is left alone");
+        assert_eq!(typed_path_in("~/x", None), PathBuf::from("~/x"));
+        assert_eq!(typed_path_in("relative/dir", Some(home)), PathBuf::from("relative/dir"));
     }
 
     #[test]

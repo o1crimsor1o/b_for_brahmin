@@ -927,6 +927,8 @@
  "{path} (active)": "{path}(사용 중)",
  "{path} ({count} new)": "{path} (새 항목 {count}개)",
  "{path} already belongs to {owner}": "{path}은(는) 이미 {owner}에 속합니다",
+ "{path} cannot be read ({error}). Nothing was changed: fix the file, or move it away to start afresh": "{path}을(를) 읽을 수 없습니다({error}). 아무것도 바꾸지 않았습니다. 파일을 고치거나 다른 곳으로 옮겨 처음부터 시작하세요",
+ "{path} cannot be read: {error}": "{path}을(를) 읽을 수 없습니다: {error}",
  "{path} does not exist yet; editing will create it": "{path}가 아직 없습니다. 편집하면 만들어집니다",
  "{path} is already in the library's Data folder; move it away or attach it by hand": "{path}이(가) 이미 라이브러리 Data 폴더에 있습니다. 옮기거나 직접 첨부하세요",
  "{path} is not UTF-8 text; edit it with another program": "{path}은(는) UTF-8 텍스트가 아닙니다. 다른 프로그램으로 편집하세요",

@@ -927,6 +927,8 @@
  "{path} (active)": "{path}（使用中）",
  "{path} ({count} new)": "{path}（新規 {count} 件）",
  "{path} already belongs to {owner}": "{path} はすでに {owner} のものです",
+ "{path} cannot be read ({error}). Nothing was changed: fix the file, or move it away to start afresh": "{path} を読み込めません（{error}）。何も変更していません。ファイルを直すか、別の場所へ移して最初からやり直してください",
+ "{path} cannot be read: {error}": "{path} を読み込めません: {error}",
  "{path} does not exist yet; editing will create it": "{path} はまだありません。編集すると作成されます",
  "{path} is already in the library's Data folder; move it away or attach it by hand": "{path} はすでにライブラリの Data フォルダーにあります。移動するか手動で添付してください",
  "{path} is not UTF-8 text; edit it with another program": "{path} は UTF-8 テキストではありません。別のプログラムで編集してください",

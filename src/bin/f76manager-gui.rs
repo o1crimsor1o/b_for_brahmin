@@ -56,12 +56,10 @@ struct GuiApp {
 }
 
 impl GuiApp {
-    fn new(state_lock: fs::File) -> Self {
-        let data = directories::ProjectDirs::from("org", "F76Manager", "F76Manager").expect(tr!("user data directory unavailable"));
-        let _ = fs::create_dir_all(data.data_dir());
+    /// Start on the state loaded by `main` (`existed` is false on a first run).
+    fn new(state_lock: fs::File, data: &directories::ProjectDirs, mut state: State, existed: bool) -> Self {
         let state_file = data.data_dir().join("state.json");
-        let mut state: State = fs::read(&state_file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        if !state_file.exists() { state.library_dir = library::home_library(); }
+        if !existed { state.library_dir = library::home_library(); }
         let migration = migrate_legacy_library(&mut state, data.data_dir());
         if state.game_dir.as_ref().and_then(|path| normalize_game_dir(path)).is_none() { state.game_dir = discover_game(); }
         if state.prefix.as_ref().is_none_or(|prefix| !(prefix.join("drive_c").is_dir() || prefix.join("Documents").is_dir() || prefix.join("My Documents").is_dir())) { state.prefix = discover_prefix(); }
@@ -1563,14 +1561,23 @@ fn text_sizes(style: &mut egui::Style) {
 fn window_icon() -> egui::IconData { eframe::icon_data::from_png_bytes(include_bytes!("../../share/icons/f76manager-gui-256.png")).unwrap_or_default() }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let data_dir = directories::ProjectDirs::from("org", "F76Manager", "F76Manager").context(tr!("user data directory unavailable"))?;
-    fs::create_dir_all(data_dir.data_dir())?;
-    let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
-    state_lock.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
+    // started from a desktop menu nobody sees stderr, so a reason not to start is also shown in a dialog
+    let started = (|| -> anyhow::Result<(directories::ProjectDirs, fs::File, State, bool)> {
+        let data_dir = directories::ProjectDirs::from("org", "F76Manager", "F76Manager").context(tr!("user data directory unavailable"))?;
+        fs::create_dir_all(data_dir.data_dir())?;
+        let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
+        state_lock.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
+        let (state, existed) = f76manager_tui::load_state(&data_dir.data_dir().join("state.json"))?;
+        Ok((data_dir, state_lock, state, existed))
+    })();
+    let (data_dir, state_lock, state, existed) = match started {
+        Ok(started) => started,
+        Err(error) => { rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("F76 Manager").set_description(format!("{error:#}")).show(); return Err(error.into()); }
+    };
     let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]).with_drag_and_drop(true)
         // the app id matches the .desktop file so Wayland compositors show its icon; X11 takes the icon from the window itself
         .with_app_id("f76manager-gui").with_icon(window_icon()), ..Default::default() };
-    eframe::run_native("F76 Manager", options, Box::new(move |_cc| { let app = GuiApp::new(state_lock); i18n::apply(&app.state); Ok(Box::new(app)) }))?;
+    eframe::run_native("F76 Manager", options, Box::new(move |_cc| { let app = GuiApp::new(state_lock, &data_dir, state, existed); i18n::apply(&app.state); Ok(Box::new(app)) }))?;
     Ok(())
 }
 fn migrate_legacy_library(state: &mut State, data_dir: &Path) -> anyhow::Result<Option<PathBuf>> {

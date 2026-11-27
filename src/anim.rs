@@ -486,11 +486,6 @@ impl Animation {
         if self.frames.len() <= 1 || self.duration <= 0.0 { return 0; }
         ((seconds.rem_euclid(self.duration) / self.duration) * (self.frames.len() - 1) as f32).round() as usize
     }
-    /// Skin bones of the posed body that no skeleton bone matches (they keep their rest position).
-    #[doc(hidden)]
-    pub fn unmatched_body_bones(&self) -> Vec<String> {
-        self.body.as_ref().and_then(|(body, map, _)| body.skin.as_ref().map(|skin| skin.bones.iter().zip(map).filter(|(_, bone)| bone.is_none()).map(|(name, _)| name.clone()).collect())).unwrap_or_default()
-    }
     /// Whether a body mesh is posed (otherwise the bones are drawn).
     pub fn has_body(&self) -> bool { self.body.is_some() }
     /// The body posed at `frame`: each vertex moved by its bones' change from the rest pose, weighted. Unskinned shapes are left out.
@@ -926,7 +921,7 @@ mod tests {
             joints: vec![[1, 0, 0, 0]; 3], weights: vec![[1.0, 0.0, 0.0, 0.0]; 3], rest: positions.clone(), skinned_shape: vec![true] };
         let body = Mesh { positions, triangles: vec![[0, 1, 2]], triangle_shape: vec![0], uvs: vec![[0.0; 2]; 3], shape_textures: vec![Default::default()], textures: vec![None], skin: Some(skin), ..Mesh::default() };
         attach_body(&mut animation, body, &NifSkeleton::default());
-        assert!(animation.has_body() && animation.unmatched_body_bones().is_empty(), "Arm_skin rides on arm");
+        assert!(animation.has_body() && animation.body.as_ref().is_some_and(|(_, map, _)| map.iter().all(Option::is_some)), "Arm_skin rides on arm");
         let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|axis| (a[axis] - b[axis]).abs() < 1e-3);
         let rest = animation.posed_body(0).unwrap().positions;
         assert!(close(rest[0], [5.0, 0.0, 0.0]) && close(rest[1], [6.0, 0.0, 0.0]), "the rest frame puts the shape back in model space: {rest:?}");
