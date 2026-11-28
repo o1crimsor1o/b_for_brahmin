@@ -3,7 +3,7 @@ BINDIR ?= $(PREFIX)/bin
 MANDIR ?= $(PREFIX)/share/man
 APPDIR ?= $(PREFIX)/share/applications
 ICONDIR ?= $(PREFIX)/share/icons/hicolor
-ICON_SIZES := 32 48 64 128 256
+ICON_SIZES := 32 48 64 128 256 512
 DESTDIR ?=
 CARGO ?= cargo
 INSTALL ?= install
@@ -47,7 +47,8 @@ install-gui: build-gui
 	$(INSTALL) -m 0644 man/f76manager-gui.1 "$(DESTDIR)$(MANDIR)/man1/f76manager-gui.1"
 	$(INSTALL) -m 0644 share/applications/f76manager-gui.desktop "$(DESTDIR)$(APPDIR)/f76manager-gui.desktop"
 	for size in $(ICON_SIZES); do $(INSTALL) -D -m 0644 "share/icons/f76manager-gui-$$size.png" "$(DESTDIR)$(ICONDIR)/$${size}x$${size}/apps/f76manager-gui.png"; done
-	$(INSTALL) -D -m 0644 share/icons/f76manager-gui.svg "$(DESTDIR)$(ICONDIR)/scalable/apps/f76manager-gui.svg"
+	# the old vault-cog icon shipped as scalable SVG, which desktops would keep preferring over the new PNGs
+	rm -f "$(DESTDIR)$(ICONDIR)/scalable/apps/f76manager-gui.svg"
 	-if [ -z "$(DESTDIR)" ]; then gtk-update-icon-cache -q -t "$(ICONDIR)" 2>/dev/null; fi
 
 uninstall: uninstall-tui uninstall-gui

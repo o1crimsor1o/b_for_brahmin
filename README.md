@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.png" alt="F76 Manager, a tool by B for Brahmin: a pink two-headed brahmin badge beside the name" width="100%"></p>
+
 # F76 Manager (Linux)
 
 A Rust terminal application being built as a Linux port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager). It targets Fallout 76 under Steam Proton and keeps manager data under the platform's user data directory.
