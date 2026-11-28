@@ -18,6 +18,7 @@ cargo run --release --bin f76manager-tui -- --game-dir <dir> --prefix <pfx>
 cargo run --release --bin f76manager-gui
 cargo run --release --bin f76manager-tui -- --check   # health check for scripts, exit 1 on errors
 make install PREFIX="$HOME/.local"   # both; also installs man pages, the .desktop entry and the icon (share/icons)
+python3 tools/brand-art.py   # redraw the icons (share/icons) and docs/banner.png in the B for Brahmin brand
 make tui / make gui      # build and install only one (build-tui/build-gui, uninstall-tui/uninstall-gui also exist)
 ```
 

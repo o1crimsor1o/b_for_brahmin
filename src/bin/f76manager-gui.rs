@@ -291,9 +291,12 @@ impl eframe::App for GuiApp {
             });
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.notice); });
+        let shown_notice = self.notice.clone();
         egui::CentralPanel::default().show(ctx, |ui| self.show(ui, self.page));
         self.attach_window(ctx);
         self.config_editor(ctx);
+        // the status line is laid out before the page, so a notice the page set this frame needs one more frame to appear
+        if self.notice != shown_notice { ctx.request_repaint(); }
     }
 }
 
