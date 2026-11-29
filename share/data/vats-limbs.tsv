@@ -1,0 +1,984 @@
+00184C50	AlienBodyPartData	AlienRoot	1	5
+00184C50	AlienBodyPartData	Head	1.5	20
+00184C50	AlienBodyPartData	LeftArm	1	20
+00184C50	AlienBodyPartData	LeftFoot	1	20
+00184C50	AlienBodyPartData	LeftLeg	1	35
+00184C50	AlienBodyPartData	RightArm	1	20
+00184C50	AlienBodyPartData	RightFoot	1	20
+00184C50	AlienBodyPartData	RightLeg	1	35
+00184C50	AlienBodyPartData	Torso	1	75
+000DF255	AssaultronBodyPartData	Combat Inhibitor	0.25	10
+000DF255	AssaultronBodyPartData	Head	0.5	20
+000DF255	AssaultronBodyPartData	Left Arm	1	35
+000DF255	AssaultronBodyPartData	Left Foot	1	40
+000DF255	AssaultronBodyPartData	Left Leg	1	40
+000DF255	AssaultronBodyPartData	Right Arm	1	35
+000DF255	AssaultronBodyPartData	Right Foot	1	40
+000DF255	AssaultronBodyPartData	Right Leg	1	40
+000DF255	AssaultronBodyPartData	Root	1	0
+000DF255	AssaultronBodyPartData	Torso	0.85	80
+00029466	BloatflyBodyPartData	Head	1.5	30
+00029466	BloatflyBodyPartData	Left Wing	1	15
+00029466	BloatflyBodyPartData	Legs	1	10
+00029466	BloatflyBodyPartData	Legs	1	10
+00029466	BloatflyBodyPartData	Legs	1	10
+00029466	BloatflyBodyPartData	Legs	1	10
+00029466	BloatflyBodyPartData	Legs	1	10
+00029466	BloatflyBodyPartData	Legs	1	10
+00029466	BloatflyBodyPartData	Right Wing	1	15
+00029466	BloatflyBodyPartData	Root	1	0
+00029466	BloatflyBodyPartData	Torso	1	80
+00024570	BloodbugBodyPartData	Blood Sac	1	15
+00024570	BloodbugBodyPartData	Head	1.5	30
+00024570	BloodbugBodyPartData	Left Wing	1	60
+00024570	BloodbugBodyPartData	Legs	1	15
+00024570	BloodbugBodyPartData	Legs	1	15
+00024570	BloodbugBodyPartData	Legs	1	15
+00024570	BloodbugBodyPartData	Legs	1	15
+00024570	BloodbugBodyPartData	Legs	1	15
+00024570	BloodbugBodyPartData	Legs	1	15
+00024570	BloodbugBodyPartData	Right Wing	1	60
+00024570	BloodbugBodyPartData	Root	1	0
+00024570	BloodbugBodyPartData	Torso	1	80
+006CA373	BlueDevilBodyPartData	Belly	0.9	80
+006CA373	BlueDevilBodyPartData	Body	0.9	80
+006CA373	BlueDevilBodyPartData	DeathclawCOM	1	0
+006CA373	BlueDevilBodyPartData	DeathclawRoot	1	0
+006CA373	BlueDevilBodyPartData	Head	1.5	30
+006CA373	BlueDevilBodyPartData	Left Arm	1	40
+006CA373	BlueDevilBodyPartData	Left Leg	1	40
+006CA373	BlueDevilBodyPartData	LeftFoot	1	35
+006CA373	BlueDevilBodyPartData	Right Arm	1	40
+006CA373	BlueDevilBodyPartData	Right Leg	1	40
+006CA373	BlueDevilBodyPartData	RightFoot	1	35
+006CA373	BlueDevilBodyPartData	Tail	0.5	25
+0002047F	BrahminBodyPartData	Left Foot	1	20
+0002047F	BrahminBodyPartData	Left Head	1.5	30
+0002047F	BrahminBodyPartData	Left Legs	1	35
+0002047F	BrahminBodyPartData	Left Legs	1	35
+0002047F	BrahminBodyPartData	Right Foot	1	20
+0002047F	BrahminBodyPartData	Right Head	1.5	30
+0002047F	BrahminBodyPartData	Right Legs	1	35
+0002047F	BrahminBodyPartData	Right Legs	1	35
+0002047F	BrahminBodyPartData	Root	1	0
+0002047F	BrahminBodyPartData	Torso	1	80
+000C9AD2	CatBodyPartData	CatRoot	1	0
+000C9AD2	CatBodyPartData	Head	1.5	25
+000C9AD2	CatBodyPartData	Left Foot	1	20
+000C9AD2	CatBodyPartData	Left Legs	1	30
+000C9AD2	CatBodyPartData	Left Legs	1	30
+000C9AD2	CatBodyPartData	Right Foot	1	20
+000C9AD2	CatBodyPartData	Right Legs	1	30
+000C9AD2	CatBodyPartData	Right Legs	1	30
+000C9AD2	CatBodyPartData	Torso	1	80
+00544674	CatPetBodyPartData	CatRoot	1	0
+00544674	CatPetBodyPartData	Head	1.5	25
+00544674	CatPetBodyPartData	Left Foot	1	30
+00544674	CatPetBodyPartData	Left Legs	1	30
+00544674	CatPetBodyPartData	Left Legs	1	30
+00544674	CatPetBodyPartData	Right Foot	1	30
+00544674	CatPetBodyPartData	Right Legs	1	30
+00544674	CatPetBodyPartData	Right Legs	1	30
+00544674	CatPetBodyPartData	Torso	1	80
+0001DB4D	DeathclawBodyPartData	Belly	1.35	80
+0001DB4D	DeathclawBodyPartData	Body	1	80
+0001DB4D	DeathclawBodyPartData	DeathclawCOM	1	0
+0001DB4D	DeathclawBodyPartData	DeathclawRoot	1	0
+0001DB4D	DeathclawBodyPartData	Head	1	30
+0001DB4D	DeathclawBodyPartData	Left Arm	0.9	50
+0001DB4D	DeathclawBodyPartData	Left Leg	0.9	35
+0001DB4D	DeathclawBodyPartData	LeftFoot	0.85	35
+0001DB4D	DeathclawBodyPartData	Right Arm	0.9	50
+0001DB4D	DeathclawBodyPartData	Right Leg	0.9	35
+0001DB4D	DeathclawBodyPartData	RightFoot	0.85	35
+0001DB4D	DeathclawBodyPartData	Tail	0.75	25
+0000001D	DefaultBodyPartData	Eye	1	5
+0000001D	DefaultBodyPartData	Fly Grab	1	5
+0000001D	DefaultBodyPartData	Head	1	5
+0000001D	DefaultBodyPartData	Torso	1	5
+0010EDB9	DLC01_TurretBubbleBodyPartData	Body	0.5	100
+0010EDB9	DLC01_TurretBubbleBodyPartData	Head	1	0
+0010EDB9	DLC01_TurretBubbleBodyPartData	TurretMountedRoot	1	0
+00110932	DLC03_AnglerBodyPartData	COM	1	0
+00110932	DLC03_AnglerBodyPartData	DLC03_AnglerRoot	1	0
+00110932	DLC03_AnglerBodyPartData	Head	1.25	35
+00110932	DLC03_AnglerBodyPartData	Left Arm	1	40
+00110932	DLC03_AnglerBodyPartData	Left Leg	1	30
+00110932	DLC03_AnglerBodyPartData	LeftFoot	1	25
+00110932	DLC03_AnglerBodyPartData	Right Arm	1	40
+00110932	DLC03_AnglerBodyPartData	Right Leg	1	30
+00110932	DLC03_AnglerBodyPartData	RightFoot	1	25
+00110932	DLC03_AnglerBodyPartData	Torso	1	80
+00110B34	DLC03_FogCrawlerPartData	FogCrawlerRoot	1	0
+00110B34	DLC03_FogCrawlerPartData	Head	1.2	40
+00110B34	DLC03_FogCrawlerPartData	Left Arm	0.9	40
+00110B34	DLC03_FogCrawlerPartData	Left Foot	1	25
+00110B34	DLC03_FogCrawlerPartData	Left Legs	1	35
+00110B34	DLC03_FogCrawlerPartData	Left Legs	1	35
+00110B34	DLC03_FogCrawlerPartData	Left Legs	1	35
+00110B34	DLC03_FogCrawlerPartData	Right Arm	0.9	40
+00110B34	DLC03_FogCrawlerPartData	Right Foot	1	25
+00110B34	DLC03_FogCrawlerPartData	Right Legs	1	35
+00110B34	DLC03_FogCrawlerPartData	Right Legs	1	35
+00110B34	DLC03_FogCrawlerPartData	Right Legs	1	35
+00110B34	DLC03_FogCrawlerPartData	Torso	0.85	80
+0011105E	DLC03_GulperBodyPartData	Belly	1.1	80
+0011105E	DLC03_GulperBodyPartData	Body	0.85	80
+0011105E	DLC03_GulperBodyPartData	DeathclawCOM	1	0
+0011105E	DLC03_GulperBodyPartData	DeathclawRoot	1	0
+0011105E	DLC03_GulperBodyPartData	Head	1.25	30
+0011105E	DLC03_GulperBodyPartData	Left Arm	1	60
+0011105E	DLC03_GulperBodyPartData	Left Leg	1	35
+0011105E	DLC03_GulperBodyPartData	LeftFoot	1	20
+0011105E	DLC03_GulperBodyPartData	Right Arm	1	60
+0011105E	DLC03_GulperBodyPartData	Right Leg	1	35
+0011105E	DLC03_GulperBodyPartData	RightFoot	1	20
+0011105E	DLC03_GulperBodyPartData	Tail	1	35
+00110CD8	DLC03_HermitCrabBodyPartData	Head	1.25	25
+00110CD8	DLC03_HermitCrabBodyPartData	HermitCrabRoot	1	0
+00110CD8	DLC03_HermitCrabBodyPartData	Left Arm	0.5	35
+00110CD8	DLC03_HermitCrabBodyPartData	Left Foot	1	25
+00110CD8	DLC03_HermitCrabBodyPartData	Left Legs	1	35
+00110CD8	DLC03_HermitCrabBodyPartData	Left Legs	1	35
+00110CD8	DLC03_HermitCrabBodyPartData	Right Arm	0.5	35
+00110CD8	DLC03_HermitCrabBodyPartData	Right Foot	1	25
+00110CD8	DLC03_HermitCrabBodyPartData	Right Legs	1	35
+00110CD8	DLC03_HermitCrabBodyPartData	Right Legs	1	35
+00110CD8	DLC03_HermitCrabBodyPartData	Shell	0.1	90
+00110CD8	DLC03_HermitCrabBodyPartData	Torso	0.85	60
+00111217	DLC03_MutatedWolfBodyPartData	DogmeatRoot	1	0
+00111217	DLC03_MutatedWolfBodyPartData	Head	1.5	20
+00111217	DLC03_MutatedWolfBodyPartData	Left Foot	1	20
+00111217	DLC03_MutatedWolfBodyPartData	Left Legs	1	25
+00111217	DLC03_MutatedWolfBodyPartData	Left Legs	1	25
+00111217	DLC03_MutatedWolfBodyPartData	Right Foot	1	20
+00111217	DLC03_MutatedWolfBodyPartData	Right Legs	1	25
+00111217	DLC03_MutatedWolfBodyPartData	Right Legs	1	25
+00111217	DLC03_MutatedWolfBodyPartData	Torso	1	80
+00111234	DLC03_RadChickenBodyPartData	DLC03_RadChickenRoot	1	0
+00111234	DLC03_RadChickenBodyPartData	Head	1.5	25
+00111234	DLC03_RadChickenBodyPartData	Left Foot	1	20
+00111234	DLC03_RadChickenBodyPartData	Left Legs	1	30
+00111234	DLC03_RadChickenBodyPartData	Right Foot	1	20
+00111234	DLC03_RadChickenBodyPartData	Right Legs	1	30
+00111234	DLC03_RadChickenBodyPartData	Torso	1	80
+001111B4	DLC03_RadRabbitBodyPartData	DLC03_RadRabbitRoot	1	0
+001111B4	DLC03_RadRabbitBodyPartData	Head	1.5	25
+001111B4	DLC03_RadRabbitBodyPartData	Left Foot	1	20
+001111B4	DLC03_RadRabbitBodyPartData	Left Legs	1	30
+001111B4	DLC03_RadRabbitBodyPartData	Left Legs	1	30
+001111B4	DLC03_RadRabbitBodyPartData	Right Foot	1	20
+001111B4	DLC03_RadRabbitBodyPartData	Right Legs	1	30
+001111B4	DLC03_RadRabbitBodyPartData	Right Legs	1	30
+001111B4	DLC03_RadRabbitBodyPartData	Torso	1	80
+00111677	DLC03_TurretDefenderBodyPartData	Barrel	1	100
+00111677	DLC03_TurretDefenderBodyPartData	Body	0.5	100
+00111677	DLC03_TurretDefenderBodyPartData	Combat Inhibitor	0.1	5
+00111677	DLC03_TurretDefenderBodyPartData	TurretMountedRoot	1	0
+00111045	DLC03RoboBrainBodyPartData	Combat Inhibitor	0.65	10
+00111045	DLC03RoboBrainBodyPartData	Head	1.15	50
+00111045	DLC03RoboBrainBodyPartData	Left Arm	1	25
+00111045	DLC03RoboBrainBodyPartData	Left Foot	0.8	35
+00111045	DLC03RoboBrainBodyPartData	Left Leg	0.9	35
+00111045	DLC03RoboBrainBodyPartData	Right Arm	1	25
+00111045	DLC03RoboBrainBodyPartData	Right Foot	0.8	35
+00111045	DLC03RoboBrainBodyPartData	Right Leg	0.9	35
+00111045	DLC03RoboBrainBodyPartData	Root	1	0
+00111045	DLC03RoboBrainBodyPartData	Torso	1	80
+00112FDB	DLC04_AnimatronicAlienBodyPartData	Body	1	5
+00112FDB	DLC04_AnimatronicAlienBodyPartData	Root	1	100
+00112A1B	DLC04_CaveCricketBodyPartData	DLC04_CaveCricketRoot	1	0
+00112A1B	DLC04_CaveCricketBodyPartData	Head	1.25	10
+00112A1B	DLC04_CaveCricketBodyPartData	Left Foot	1	15
+00112A1B	DLC04_CaveCricketBodyPartData	Left Legs	1	20
+00112A1B	DLC04_CaveCricketBodyPartData	Left Legs	1	20
+00112A1B	DLC04_CaveCricketBodyPartData	Left Legs	1	20
+00112A1B	DLC04_CaveCricketBodyPartData	Right Foot	1	15
+00112A1B	DLC04_CaveCricketBodyPartData	Right Legs	1	20
+00112A1B	DLC04_CaveCricketBodyPartData	Right Legs	1	20
+00112A1B	DLC04_CaveCricketBodyPartData	Right Legs	1	20
+00112A1B	DLC04_CaveCricketBodyPartData	Torso	0.9	80
+00112EF8	DLC04_RadAntBodyPartData	Head	1.5	10
+00112EF8	DLC04_RadAntBodyPartData	Left Foot	1	15
+00112EF8	DLC04_RadAntBodyPartData	Left Legs	1	15
+00112EF8	DLC04_RadAntBodyPartData	Left Legs	1	15
+00112EF8	DLC04_RadAntBodyPartData	Left Legs	1	15
+00112EF8	DLC04_RadAntBodyPartData	Right Foot	1	15
+00112EF8	DLC04_RadAntBodyPartData	Right Legs	1	15
+00112EF8	DLC04_RadAntBodyPartData	Right Legs	1	15
+00112EF8	DLC04_RadAntBodyPartData	Right Legs	1	15
+00112EF8	DLC04_RadAntBodyPartData	Root	1	0
+00112EF8	DLC04_RadAntBodyPartData	Torso	0.95	80
+00112F07	DLC04_RadRatBodyPartData	Head	1.5	25
+00112F07	DLC04_RadRatBodyPartData	Left Foot	1	30
+00112F07	DLC04_RadRatBodyPartData	Left Legs	1	30
+00112F07	DLC04_RadRatBodyPartData	Left Legs	1	30
+00112F07	DLC04_RadRatBodyPartData	Right Foot	1	30
+00112F07	DLC04_RadRatBodyPartData	Right Legs	1	30
+00112F07	DLC04_RadRatBodyPartData	Right Legs	1	30
+00112F07	DLC04_RadRatBodyPartData	Root	1	0
+00112F07	DLC04_RadRatBodyPartData	Torso	1	50
+00112AF9	DLC04_SwarmBodyPartData	DLC04_SwarmRoot	1	0
+00112AF9	DLC04_SwarmBodyPartData	Flying Ant	1	21
+00112AF9	DLC04_SwarmBodyPartData	Flying Ant	1	21
+00112AF9	DLC04_SwarmBodyPartData	Flying Ant	1	21
+00112AF9	DLC04_SwarmBodyPartData	Flying Ant	1	21
+00112AF9	DLC04_SwarmBodyPartData	Flying Ant	1	21
+00112AF9	DLC04_SwarmBodyPartData	TORSO	1	0
+006237E1	DogCollectronBodyPartData	DogmeatRoot	1	0
+0001F8E6	DogmeatBodyPartData	DogmeatRoot	1	0
+0001F8E6	DogmeatBodyPartData	Head	1	40
+0001F8E6	DogmeatBodyPartData	Left Foot	1	5
+0001F8E6	DogmeatBodyPartData	Left Legs	1	30
+0001F8E6	DogmeatBodyPartData	Left Legs	1	30
+0001F8E6	DogmeatBodyPartData	Right Foot	1	5
+0001F8E6	DogmeatBodyPartData	Right Legs	1	30
+0001F8E6	DogmeatBodyPartData	Right Legs	1	30
+0001F8E6	DogmeatBodyPartData	Torso	1	100
+00411F18	EncryptedAssaultronBodyPartData	Combat Inhibitor	1	5
+00411F18	EncryptedAssaultronBodyPartData	Head	0.33	29
+00411F18	EncryptedAssaultronBodyPartData	Left Arm	1	35
+00411F18	EncryptedAssaultronBodyPartData	Left Foot	1	40
+00411F18	EncryptedAssaultronBodyPartData	Left Leg	1	40
+00411F18	EncryptedAssaultronBodyPartData	Right Arm	1	35
+00411F18	EncryptedAssaultronBodyPartData	Right Foot	1	40
+00411F18	EncryptedAssaultronBodyPartData	Right Leg	1	40
+00411F18	EncryptedAssaultronBodyPartData	Root	1	0
+00411F18	EncryptedAssaultronBodyPartData	Torso	1	80
+000B268F	EyeBotBodyPartData	Antenna	1.15	15
+000B268F	EyeBotBodyPartData	Back Panel	1.5	20
+000B268F	EyeBotBodyPartData	Body	0.9	100
+000B268F	EyeBotBodyPartData	Head	1	0
+000B268F	EyeBotBodyPartData	Laser	0.5	25
+000B268F	EyeBotBodyPartData	Root	1	0
+0006B4F1	FeralGhoulBodyPartData	FeralGhoulCOM	1	0
+0006B4F1	FeralGhoulBodyPartData	Head	1.5	40
+0006B4F1	FeralGhoulBodyPartData	Left Arm	1	10
+0006B4F1	FeralGhoulBodyPartData	Left Leg	1	35
+0006B4F1	FeralGhoulBodyPartData	LeftFoot	1	20
+0006B4F1	FeralGhoulBodyPartData	Right Arm	1	10
+0006B4F1	FeralGhoulBodyPartData	Right Leg	1	35
+0006B4F1	FeralGhoulBodyPartData	RightFoot	1	20
+0006B4F1	FeralGhoulBodyPartData	Root	1	0
+0006B4F1	FeralGhoulBodyPartData	Torso	1	80
+0014A295	FeralGhoulGlowingOneBodyPartData	FeralGhoulCOM	1	0
+0014A295	FeralGhoulGlowingOneBodyPartData	Head	1.5	40
+0014A295	FeralGhoulGlowingOneBodyPartData	Left Arm	1	10
+0014A295	FeralGhoulGlowingOneBodyPartData	Left Leg	1	35
+0014A295	FeralGhoulGlowingOneBodyPartData	LeftFoot	1	20
+0014A295	FeralGhoulGlowingOneBodyPartData	Right Arm	1	10
+0014A295	FeralGhoulGlowingOneBodyPartData	Right Leg	1	35
+0014A295	FeralGhoulGlowingOneBodyPartData	RightFoot	1	20
+0014A295	FeralGhoulGlowingOneBodyPartData	Root	1	0
+0014A295	FeralGhoulGlowingOneBodyPartData	Torso	1	80
+00090C36	FEVHoundBodyPartData	FEVHoundRoot	1	0
+00090C36	FEVHoundBodyPartData	Head	1.25	30
+00090C36	FEVHoundBodyPartData	Left Foot	1	20
+00090C36	FEVHoundBodyPartData	Left Legs	1	25
+00090C36	FEVHoundBodyPartData	Left Legs	1	25
+00090C36	FEVHoundBodyPartData	Right Foot	1	20
+00090C36	FEVHoundBodyPartData	Right Legs	1	25
+00090C36	FEVHoundBodyPartData	Right Legs	1	25
+00090C36	FEVHoundBodyPartData	Torso	0.95	80
+0026F9FD	FireflyBodyPartData	FireflyRoot	1	0
+0026F9FD	FireflyBodyPartData	Head	1.5	25
+0026F9FD	FireflyBodyPartData	Left foot	1	40
+0026F9FD	FireflyBodyPartData	Left Legs	1	40
+0026F9FD	FireflyBodyPartData	Left Legs	1	40
+0026F9FD	FireflyBodyPartData	Left Legs	1	40
+0026F9FD	FireflyBodyPartData	Right Foot	1	20
+0026F9FD	FireflyBodyPartData	Right Legs	1	40
+0026F9FD	FireflyBodyPartData	Right Legs	1	40
+0026F9FD	FireflyBodyPartData	Right Legs	1	40
+0026F9FD	FireflyBodyPartData	Tail	1.25	25
+0026F9FD	FireflyBodyPartData	Torso	1	80
+0011CF06	FlatwoodsMonsterBodyPartData	COM	1	0
+0011CF06	FlatwoodsMonsterBodyPartData	FlatwoodsMonsterRoot	1	0
+0011CF06	FlatwoodsMonsterBodyPartData	Head	1.25	35
+0011CF06	FlatwoodsMonsterBodyPartData	Left Arm	1	35
+0011CF06	FlatwoodsMonsterBodyPartData	Right Arm	1	35
+0011CF06	FlatwoodsMonsterBodyPartData	Torso	0.9	80
+0055F987	FloaterBodyPartData	Eyes	1.35	25
+0055F987	FloaterBodyPartData	Head	1	65
+0055F987	FloaterBodyPartData	Left Arm	1	25
+0055F987	FloaterBodyPartData	Right Arm	1	25
+0055F987	FloaterBodyPartData	Root	1	0
+0055F987	FloaterBodyPartData	Tails	1	15
+0055F987	FloaterBodyPartData	Torso	1	80
+00017DC2	FoxBodyPartData	COM	1	0
+00017DC2	FoxBodyPartData	Head	1.25	25
+00017DC2	FoxBodyPartData	Left Legs	1	25
+00017DC2	FoxBodyPartData	Left Legs	1	25
+00017DC2	FoxBodyPartData	LeftFoot	1	20
+00017DC2	FoxBodyPartData	Right Legs	1	25
+00017DC2	FoxBodyPartData	Right Legs	1	25
+00017DC2	FoxBodyPartData	RightFoot	1	20
+00017DC2	FoxBodyPartData	Root	1	0
+00017DC2	FoxBodyPartData	Torso	1	80
+0011071A	FrogBodyPartData	FrogRoot	1	5
+0011071A	FrogBodyPartData	Head	1.5	10
+0011071A	FrogBodyPartData	Left Arm	1	20
+0011071A	FrogBodyPartData	Left Leg	1	25
+0011071A	FrogBodyPartData	Right Arm	1	20
+0011071A	FrogBodyPartData	Right Leg	1	25
+0011071A	FrogBodyPartData	Torso	1	80
+000D9808	GorillaBodyPartData	GorillaCOM	1	0
+000D9808	GorillaBodyPartData	GorillaRoot	1	0
+000D9808	GorillaBodyPartData	Head	1.25	30
+000D9808	GorillaBodyPartData	Left Arm	1	35
+000D9808	GorillaBodyPartData	Left Leg	1	30
+000D9808	GorillaBodyPartData	LeftFoot	1	20
+000D9808	GorillaBodyPartData	Right Arm	1	35
+000D9808	GorillaBodyPartData	Right Leg	1	30
+000D9808	GorillaBodyPartData	RightFoot	1	20
+000D9808	GorillaBodyPartData	Torso	0.9	80
+0000E88D	GraftonMonsterBodyPartData	Blowholes	1.5	35
+0000E88D	GraftonMonsterBodyPartData	COM	1	0
+0000E88D	GraftonMonsterBodyPartData	Head_FOR_LOS_ONLY	1	0
+0000E88D	GraftonMonsterBodyPartData	Left Arm	1	75
+0000E88D	GraftonMonsterBodyPartData	Left Leg	1	60
+0000E88D	GraftonMonsterBodyPartData	LeftFoot	1	40
+0000E88D	GraftonMonsterBodyPartData	Right Arm	1	75
+0000E88D	GraftonMonsterBodyPartData	Right Leg	1	60
+0000E88D	GraftonMonsterBodyPartData	RightFoot	1	40
+0000E88D	GraftonMonsterBodyPartData	Root	1	0
+0000E88D	GraftonMonsterBodyPartData	Torso	0.85	80
+0052501A	HoneyBeastBeeSwarmBodyPartData	Bee Swarm	1	21
+0052501A	HoneyBeastBeeSwarmBodyPartData	Bee Swarm	1	21
+0052501A	HoneyBeastBeeSwarmBodyPartData	Bee Swarm	1	21
+0052501A	HoneyBeastBeeSwarmBodyPartData	Bee Swarm	1	21
+0052501A	HoneyBeastBeeSwarmBodyPartData	Bee Swarm	1	21
+0052501A	HoneyBeastBeeSwarmBodyPartData	Bee Swarm	1	0
+0052501A	HoneyBeastBeeSwarmBodyPartData	Bee Swarm	1	0
+0000E7D4	HoneyBeastBodyPartData	Head	1.5	25
+0000E7D4	HoneyBeastBodyPartData	HoneyBeastRoot	1	0
+0000E7D4	HoneyBeastBodyPartData	Left foot	1	20
+0000E7D4	HoneyBeastBodyPartData	Left Legs	1	25
+0000E7D4	HoneyBeastBodyPartData	Left Legs	1	25
+0000E7D4	HoneyBeastBodyPartData	Left Legs	1	25
+0000E7D4	HoneyBeastBodyPartData	Right Foot	1	20
+0000E7D4	HoneyBeastBodyPartData	Right Legs	1	25
+0000E7D4	HoneyBeastBodyPartData	Right Legs	1	25
+0000E7D4	HoneyBeastBodyPartData	Right Legs	1	25
+0000E7D4	HoneyBeastBodyPartData	Tail	1	25
+0000E7D4	HoneyBeastBodyPartData	Torso	0.95	80
+00017AD4	HumanBodyPartData	Camera	1	0
+00017AD4	HumanBodyPartData	Head	1.5	20
+00017AD4	HumanBodyPartData	Headtracking	1	0
+00017AD4	HumanBodyPartData	Left Arm	1	25
+00017AD4	HumanBodyPartData	Left Leg	1	35
+00017AD4	HumanBodyPartData	RaiderLeftFoot	1	35
+00017AD4	HumanBodyPartData	RaiderRightFoot	1	35
+00017AD4	HumanBodyPartData	Right Arm	1	25
+00017AD4	HumanBodyPartData	Right Leg	1	35
+00017AD4	HumanBodyPartData	Root	1	0
+00017AD4	HumanBodyPartData	Torso	1	75
+00017AD4	HumanBodyPartData	Weapon	1	0
+006C7509	JerseyDevilBodyPartData	COM	1	0
+006C7509	JerseyDevilBodyPartData	Head	1.5	30
+006C7509	JerseyDevilBodyPartData	Left Arm	1	40
+006C7509	JerseyDevilBodyPartData	Left Leg	1	40
+006C7509	JerseyDevilBodyPartData	LeftFoot	1	35
+006C7509	JerseyDevilBodyPartData	Right Arm	1	40
+006C7509	JerseyDevilBodyPartData	Right Leg	1	40
+006C7509	JerseyDevilBodyPartData	RightFoot	1	35
+006C7509	JerseyDevilBodyPartData	Root	1	0
+006C7509	JerseyDevilBodyPartData	Tail	0.5	25
+006C7509	JerseyDevilBodyPartData	Torso	0.9	80
+0072A8BB	LesserDevilBodyPartData	COM	1	0
+0072A8BB	LesserDevilBodyPartData	Head	1.5	30
+0072A8BB	LesserDevilBodyPartData	Left Arm	1	40
+0072A8BB	LesserDevilBodyPartData	Left Leg	1	40
+0072A8BB	LesserDevilBodyPartData	LeftFoot	1	35
+0072A8BB	LesserDevilBodyPartData	Right Arm	1	40
+0072A8BB	LesserDevilBodyPartData	Right Leg	1	40
+0072A8BB	LesserDevilBodyPartData	RightFoot	1	35
+0072A8BB	LesserDevilBodyPartData	Root	1	0
+0072A8BB	LesserDevilBodyPartData	Tail	0.5	25
+0072A8BB	LesserDevilBodyPartData	Torso	0.9	80
+00002ED2	LiberatorBodyPartData	Blades	1	10
+00002ED2	LiberatorBodyPartData	Head	1	50
+00002ED2	LiberatorBodyPartData	Head	1	80
+00002ED2	LiberatorBodyPartData	Left Foot	1	10
+00002ED2	LiberatorBodyPartData	Left Legs	1	20
+00002ED2	LiberatorBodyPartData	Left Legs	1	20
+00002ED2	LiberatorBodyPartData	PioneerRoot	1	0
+00002ED2	LiberatorBodyPartData	Right Foot	1	10
+00002ED2	LiberatorBodyPartData	Right Legs	1	20
+00002ED2	LiberatorBodyPartData	Right Legs	1	20
+0013BA05	MegaSlothBodyPartData	COM	1	0
+0013BA05	MegaSlothBodyPartData	Head	1.2	35
+0013BA05	MegaSlothBodyPartData	Left Arm	1	50
+0013BA05	MegaSlothBodyPartData	Left Leg	1	40
+0013BA05	MegaSlothBodyPartData	LeftFoot	1	35
+0013BA05	MegaSlothBodyPartData	Right Arm	1	50
+0013BA05	MegaSlothBodyPartData	Right Leg	1	40
+0013BA05	MegaSlothBodyPartData	RightFoot	1	35
+0013BA05	MegaSlothBodyPartData	Root	1	0
+0013BA05	MegaSlothBodyPartData	Tail	1	5
+0013BA05	MegaSlothBodyPartData	Torso	0.85	80
+00023FFF	mirelurkBodyPartData	Head	1.25	25
+00023FFF	mirelurkBodyPartData	Left Arm	0.5	45
+00023FFF	mirelurkBodyPartData	Left Foot	1	20
+00023FFF	mirelurkBodyPartData	Left Legs	1	25
+00023FFF	mirelurkBodyPartData	Left Legs	1	25
+00023FFF	mirelurkBodyPartData	Right Arm	0.5	45
+00023FFF	mirelurkBodyPartData	Right Foot	1	20
+00023FFF	mirelurkBodyPartData	Right Legs	1	25
+00023FFF	mirelurkBodyPartData	Right Legs	1	25
+00023FFF	mirelurkBodyPartData	Root	1	5
+00023FFF	mirelurkBodyPartData	Shell	0.15	90
+00023FFF	mirelurkBodyPartData	Torso	0.9	75
+00064C61	mirelurkHunterBodyPartData	Head	1.25	25
+00064C61	mirelurkHunterBodyPartData	Left Claw	0.33	35
+00064C61	mirelurkHunterBodyPartData	Left foot	1	20
+00064C61	mirelurkHunterBodyPartData	Left Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Left Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Left Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Left Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Right Claw	0.33	35
+00064C61	mirelurkHunterBodyPartData	Right Foot	1	20
+00064C61	mirelurkHunterBodyPartData	Right Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Right Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Right Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Right Legs	1	20
+00064C61	mirelurkHunterBodyPartData	Root	1	0
+00064C61	mirelurkHunterBodyPartData	Shell	0.5	50
+00064C61	mirelurkHunterBodyPartData	Torso	0.9	80
+000B7F94	MirelurkKingBodyPartData	DeathclawCOM	1	0
+000B7F94	MirelurkKingBodyPartData	Head	1.5	20
+000B7F94	MirelurkKingBodyPartData	Left Arm	1	35
+000B7F94	MirelurkKingBodyPartData	Left Leg	1	25
+000B7F94	MirelurkKingBodyPartData	LeftFoot	1	20
+000B7F94	MirelurkKingBodyPartData	MirelurkKingRoot	1	0
+000B7F94	MirelurkKingBodyPartData	Right Arm	1	35
+000B7F94	MirelurkKingBodyPartData	Right Leg	1	25
+000B7F94	MirelurkKingBodyPartData	RightFoot	1	20
+000B7F94	MirelurkKingBodyPartData	Torso	0.9	80
+000E12AA	MirelurkQueenBodyPartData	Head	1	20
+000E12AA	MirelurkQueenBodyPartData	Left Arm	0.75	35
+000E12AA	MirelurkQueenBodyPartData	Left Foot	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Left Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Left Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Left Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Left Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	MirelurkQueenRoot	0.8	0
+000E12AA	MirelurkQueenBodyPartData	Right Arm	0.75	35
+000E12AA	MirelurkQueenBodyPartData	Right Foot	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Right Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Right Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Right Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Right Legs	0.8	65
+000E12AA	MirelurkQueenBodyPartData	Shell	0.25	90
+000E12AA	MirelurkQueenBodyPartData	Spouts	1.1	20
+000E12AA	MirelurkQueenBodyPartData	Spouts	1.1	20
+000E12AA	MirelurkQueenBodyPartData	Torso	0.5	80
+00012E6E	MoleMinerBodyPartData	Head	1.5	25
+00012E6E	MoleMinerBodyPartData	Left Arm	1	25
+00012E6E	MoleMinerBodyPartData	Left Leg	1	35
+00012E6E	MoleMinerBodyPartData	LeftFoot	1	20
+00012E6E	MoleMinerBodyPartData	MoleMinerRoot	1	0
+00012E6E	MoleMinerBodyPartData	Right Arm	1	25
+00012E6E	MoleMinerBodyPartData	Right Leg	1	35
+00012E6E	MoleMinerBodyPartData	RightFoot	1	20
+00012E6E	MoleMinerBodyPartData	Torso	1	75
+00012E6E	MoleMinerBodyPartData	Weapon	1	0
+0002AA8F	MoleratBodyPartData	Head	1.5	25
+0002AA8F	MoleratBodyPartData	Left Foot	1	20
+0002AA8F	MoleratBodyPartData	Left Legs	1	30
+0002AA8F	MoleratBodyPartData	Left Legs	1	30
+0002AA8F	MoleratBodyPartData	Right Foot	1	20
+0002AA8F	MoleratBodyPartData	Right Legs	1	30
+0002AA8F	MoleratBodyPartData	Right Legs	1	30
+0002AA8F	MoleratBodyPartData	Root	1	0
+0002AA8F	MoleratBodyPartData	Torso	1	50
+0000DAFE	MothmanBodyPartData	Head	1.25	35
+0000DAFE	MothmanBodyPartData	Left Arm	1	25
+0000DAFE	MothmanBodyPartData	Left Legs	1	25
+0000DAFE	MothmanBodyPartData	Left Legs	1	25
+0000DAFE	MothmanBodyPartData	Right Arm	1	25
+0000DAFE	MothmanBodyPartData	Right Legs	1	25
+0000DAFE	MothmanBodyPartData	Right Legs	1	25
+0000DAFE	MothmanBodyPartData	Root	1	0
+0000DAFE	MothmanBodyPartData	Torso	1	80
+0004B368	MrHandyBodyPartData	Combat Inhibitor	0.5	10
+0004B368	MrHandyBodyPartData	Left Arm	1	20
+0004B368	MrHandyBodyPartData	Left Eye	1.25	15
+0004B368	MrHandyBodyPartData	Mid Arm	1	20
+0004B368	MrHandyBodyPartData	Mid Eye	1.25	15
+0004B368	MrHandyBodyPartData	Right Arm	1	20
+0004B368	MrHandyBodyPartData	Right Eye	1.25	15
+0004B368	MrHandyBodyPartData	Root	1	0
+0004B368	MrHandyBodyPartData	Thruster	1.5	50
+0004B368	MrHandyBodyPartData	Torso	0.9	80
+0010F41B	MrHandyCreateABotBodyPartData	Combat Inhibitor	0.5	10
+0010F41B	MrHandyCreateABotBodyPartData	Handy Left Arm	1	20
+0010F41B	MrHandyCreateABotBodyPartData	Handy Mid Arm	1	20
+0010F41B	MrHandyCreateABotBodyPartData	Handy Right Arm	1	20
+0010F41B	MrHandyCreateABotBodyPartData	Head	1	10
+0010F41B	MrHandyCreateABotBodyPartData	Left Arm	1	20
+0010F41B	MrHandyCreateABotBodyPartData	Left Eye	1.25	15
+0010F41B	MrHandyCreateABotBodyPartData	LookAt	1	10
+0010F41B	MrHandyCreateABotBodyPartData	Mid Eye	1.25	15
+0010F41B	MrHandyCreateABotBodyPartData	Right Arm	1	20
+0010F41B	MrHandyCreateABotBodyPartData	Right Eye	1.25	15
+0010F41B	MrHandyCreateABotBodyPartData	Root	1	0
+0010F41B	MrHandyCreateABotBodyPartData	Thruster	1.5	50
+0010F41B	MrHandyCreateABotBodyPartData	Torso	0.9	80
+0068EC52	OguaBodyPartData	COM	1	0
+0068EC52	OguaBodyPartData	Head	1.25	35
+0068EC52	OguaBodyPartData	Left Arm	1	40
+0068EC52	OguaBodyPartData	Left Leg	1	40
+0068EC52	OguaBodyPartData	LeftFoot	1	35
+0068EC52	OguaBodyPartData	Right Arm	1	40
+0068EC52	OguaBodyPartData	Right Leg	1	40
+0068EC52	OguaBodyPartData	RightFoot	1	35
+0068EC52	OguaBodyPartData	Root	1	0
+0068EC52	OguaBodyPartData	Shell	0.1	80
+0068EC52	OguaBodyPartData	Tail	0.85	10
+0068EC52	OguaBodyPartData	Torso	0.85	80
+0019B06B	OpossumBodyPartData	COM	1	0
+0019B06B	OpossumBodyPartData	Head	1.5	35
+0019B06B	OpossumBodyPartData	Left Arm	1	25
+0019B06B	OpossumBodyPartData	Left Arm2	1	25
+0019B06B	OpossumBodyPartData	Left Leg	1	25
+0019B06B	OpossumBodyPartData	LeftFoot	1	15
+0019B06B	OpossumBodyPartData	Right Arm	1	25
+0019B06B	OpossumBodyPartData	Right Arm2	1	25
+0019B06B	OpossumBodyPartData	Right Leg	1	25
+0019B06B	OpossumBodyPartData	RightFoot	1	15
+0019B06B	OpossumBodyPartData	Root	1	0
+0019B06B	OpossumBodyPartData	Torso	1	80
+00754E0B	OvergrownBodyPartData	Head	1.5	35
+00754E0B	OvergrownBodyPartData	Left Arm	1	35
+00754E0B	OvergrownBodyPartData	Left Foot	1	20
+00754E0B	OvergrownBodyPartData	Left Leg	1	35
+00754E0B	OvergrownBodyPartData	OvergrownCOM	1	0
+00754E0B	OvergrownBodyPartData	Right Arm	1	35
+00754E0B	OvergrownBodyPartData	Right Foot	1	20
+00754E0B	OvergrownBodyPartData	Right Leg	1	35
+00754E0B	OvergrownBodyPartData	Root	1	0
+00754E0B	OvergrownBodyPartData	Torso	1	75
+007272F9	OvergrownElderBodyPartData	Head	1.35	20
+007272F9	OvergrownElderBodyPartData	Left Arm	1	30
+007272F9	OvergrownElderBodyPartData	Left Foot	1	20
+007272F9	OvergrownElderBodyPartData	Left Leg	1	25
+007272F9	OvergrownElderBodyPartData	Right Arm	1	30
+007272F9	OvergrownElderBodyPartData	Right Foot	1	20
+007272F9	OvergrownElderBodyPartData	Right Leg	1	25
+007272F9	OvergrownElderBodyPartData	Root	1	5
+007272F9	OvergrownElderBodyPartData	Torso	1	75
+006EF761	OvergrownPollinatorBodyPartData	Eyes	1.5	25
+006EF761	OvergrownPollinatorBodyPartData	Head	1	80
+006EF761	OvergrownPollinatorBodyPartData	Left Arm	1	25
+006EF761	OvergrownPollinatorBodyPartData	Right Arm	1	25
+006EF761	OvergrownPollinatorBodyPartData	Root	1	0
+006EF761	OvergrownPollinatorBodyPartData	Tails	1	15
+006F1E4D	OvergrownThornBodyPartData	Head	1.5	20
+006F1E4D	OvergrownThornBodyPartData	Left Arm	1	15
+006F1E4D	OvergrownThornBodyPartData	Left Leg	1	25
+006F1E4D	OvergrownThornBodyPartData	LeftFoot	1	20
+006F1E4D	OvergrownThornBodyPartData	OvergrownThornCOM	1	0
+006F1E4D	OvergrownThornBodyPartData	Right Arm	1	15
+006F1E4D	OvergrownThornBodyPartData	Right Leg	1	25
+006F1E4D	OvergrownThornBodyPartData	RightFoot	1	20
+006F1E4D	OvergrownThornBodyPartData	Root	1	0
+006F1E4D	OvergrownThornBodyPartData	Torso	1	80
+0007A2C6	OwlBodyPartData	COM	1	0
+0007A2C6	OwlBodyPartData	Head	1.5	35
+0007A2C6	OwlBodyPartData	Left Arm	1	30
+0007A2C6	OwlBodyPartData	Left Leg	1	25
+0007A2C6	OwlBodyPartData	LeftFoot	1	20
+0007A2C6	OwlBodyPartData	Right Arm	1	30
+0007A2C6	OwlBodyPartData	Right Leg	1	25
+0007A2C6	OwlBodyPartData	RightFoot	1	20
+0007A2C6	OwlBodyPartData	Root	1	0
+0007A2C6	OwlBodyPartData	Torso	1	80
+0001D322	PowerArmorBodyPartData	Camera	1	0
+0001D322	PowerArmorBodyPartData	COM	1	5
+0001D322	PowerArmorBodyPartData	Fusion Core	1	5
+0001D322	PowerArmorBodyPartData	Head	1.5	20
+0001D322	PowerArmorBodyPartData	Headtracking	1	0
+0001D322	PowerArmorBodyPartData	Left Arm	1	25
+0001D322	PowerArmorBodyPartData	Left Leg	1	35
+0001D322	PowerArmorBodyPartData	LFoot	1	35
+0001D322	PowerArmorBodyPartData	RFoot	1	35
+0001D322	PowerArmorBodyPartData	Right Arm	1	25
+0001D322	PowerArmorBodyPartData	Right Leg	1	35
+0001D322	PowerArmorBodyPartData	Root	1	0
+0001D322	PowerArmorBodyPartData	Torso	1	75
+00181B3A	ProtectronBodyPartData	Combat Inhibitor	0.25	15
+00181B3A	ProtectronBodyPartData	Head	1.1	50
+00181B3A	ProtectronBodyPartData	Left Arm	1	25
+00181B3A	ProtectronBodyPartData	Left Foot	1	20
+00181B3A	ProtectronBodyPartData	Left Leg	1	25
+00181B3A	ProtectronBodyPartData	Right Arm	1	25
+00181B3A	ProtectronBodyPartData	Right Foot	1	20
+00181B3A	ProtectronBodyPartData	Right Leg	1	25
+00181B3A	ProtectronBodyPartData	Root	1	5
+00181B3A	ProtectronBodyPartData	Torso	0.9	100
+001563B7	RadBeaverBodyPartData	COM	1	0
+001563B7	RadBeaverBodyPartData	Head	1.5	30
+001563B7	RadBeaverBodyPartData	Left Arm	1	25
+001563B7	RadBeaverBodyPartData	Left Leg	1	25
+001563B7	RadBeaverBodyPartData	LeftFoot	1	20
+001563B7	RadBeaverBodyPartData	RadBeaverRoot	1	0
+001563B7	RadBeaverBodyPartData	Right Arm	1	25
+001563B7	RadBeaverBodyPartData	Right Leg	1	25
+001563B7	RadBeaverBodyPartData	RightFoot	1	20
+001563B7	RadBeaverBodyPartData	Torso	1	80
+0072EAA0	RadPheasantBodyPartData	Head	1.5	25
+0072EAA0	RadPheasantBodyPartData	Left Foot	1	20
+0072EAA0	RadPheasantBodyPartData	Left Legs	1	30
+0072EAA0	RadPheasantBodyPartData	RadPheasantRoot	1	0
+0072EAA0	RadPheasantBodyPartData	Right Foot	1	20
+0072EAA0	RadPheasantBodyPartData	Right Legs	1	30
+0072EAA0	RadPheasantBodyPartData	Torso	1	80
+000475E0	RadRoachBodyPartData	Head	1.5	10
+000475E0	RadRoachBodyPartData	Left Foot	1	15
+000475E0	RadRoachBodyPartData	Left Legs	1	20
+000475E0	RadRoachBodyPartData	Left Legs	1	20
+000475E0	RadRoachBodyPartData	Left Legs	1	20
+000475E0	RadRoachBodyPartData	Right Foot	1	20
+000475E0	RadRoachBodyPartData	Right Legs	1	20
+000475E0	RadRoachBodyPartData	Right Legs	1	20
+000475E0	RadRoachBodyPartData	Right Legs	1	15
+000475E0	RadRoachBodyPartData	Root	1	0
+000475E0	RadRoachBodyPartData	Torso	0.9	80
+000636A8	RadscorpionBodyPartData	Face	1.25	20
+000636A8	RadscorpionBodyPartData	Left Claw	0.5	35
+000636A8	RadscorpionBodyPartData	Left Foot	1	20
+000636A8	RadscorpionBodyPartData	Left Legs	1	25
+000636A8	RadscorpionBodyPartData	Left Legs	1	25
+000636A8	RadscorpionBodyPartData	Left Legs	1	25
+000636A8	RadscorpionBodyPartData	Left Legs	1	25
+000636A8	RadscorpionBodyPartData	Right Claw	0.5	35
+000636A8	RadscorpionBodyPartData	Right Foot	1	20
+000636A8	RadscorpionBodyPartData	Right Legs	1	25
+000636A8	RadscorpionBodyPartData	Right Legs	1	25
+000636A8	RadscorpionBodyPartData	Right Legs	1	25
+000636A8	RadscorpionBodyPartData	Right Legs	1	25
+000636A8	RadscorpionBodyPartData	Root	1	0
+000636A8	RadscorpionBodyPartData	Stinger	1	20
+000636A8	RadscorpionBodyPartData	Torso	0.85	80
+000B30DB	RadSquirrelBodyPartData	COM	1	0
+000B30DB	RadSquirrelBodyPartData	Head	1.25	35
+000B30DB	RadSquirrelBodyPartData	Left Arm	1	30
+000B30DB	RadSquirrelBodyPartData	Left Leg	1	30
+000B30DB	RadSquirrelBodyPartData	LeftFoot	1	20
+000B30DB	RadSquirrelBodyPartData	Right Arm	1	30
+000B30DB	RadSquirrelBodyPartData	Right Leg	1	30
+000B30DB	RadSquirrelBodyPartData	RightFoot	1	20
+000B30DB	RadSquirrelBodyPartData	Root	1	0
+000B30DB	RadSquirrelBodyPartData	Torso	1	80
+0007ED1E	RadStagBodyPartData	Left Foot	1	35
+0007ED1E	RadStagBodyPartData	Left Head	1.25	30
+0007ED1E	RadStagBodyPartData	Left Legs	1	35
+0007ED1E	RadStagBodyPartData	Left Legs	1	35
+0007ED1E	RadStagBodyPartData	Right Foot	1	35
+0007ED1E	RadStagBodyPartData	Right Head	1.25	30
+0007ED1E	RadStagBodyPartData	Right Legs	1	35
+0007ED1E	RadStagBodyPartData	Right Legs	1	35
+0007ED1E	RadStagBodyPartData	Root	1	0
+0007ED1E	RadStagBodyPartData	Torso	0.95	80
+00011B6D	RadToadBodyPartData	Head	1.5	35
+00011B6D	RadToadBodyPartData	Left Foot	1	15
+00011B6D	RadToadBodyPartData	Left Legs	1	20
+00011B6D	RadToadBodyPartData	Left Legs	1	20
+00011B6D	RadToadBodyPartData	Right Foot	1	15
+00011B6D	RadToadBodyPartData	Right Legs	1	20
+00011B6D	RadToadBodyPartData	Right Legs	1	20
+00011B6D	RadToadBodyPartData	Root	1	5
+00011B6D	RadToadBodyPartData	Torso	1	80
+0074873E	RadTurkeyBodyPartData	COM	1	0
+0074873E	RadTurkeyBodyPartData	Head	1.25	30
+0074873E	RadTurkeyBodyPartData	Left Arm	1	30
+0074873E	RadTurkeyBodyPartData	Left Foot	1	20
+0074873E	RadTurkeyBodyPartData	Left Leg	1	25
+0074873E	RadTurkeyBodyPartData	Right Arm	1	30
+0074873E	RadTurkeyBodyPartData	Right Foot	1	20
+0074873E	RadTurkeyBodyPartData	Right Leg	1	25
+0074873E	RadTurkeyBodyPartData	Root	1	0
+0074873E	RadTurkeyBodyPartData	Tail	1	30
+0074873E	RadTurkeyBodyPartData	Torso	1	30
+001A94C5	RaiderDogBodyPartData	DogmeatRoot	1	0
+001A94C5	RaiderDogBodyPartData	Head	1.5	20
+001A94C5	RaiderDogBodyPartData	Left Foot	1	20
+001A94C5	RaiderDogBodyPartData	Left Legs	1	25
+001A94C5	RaiderDogBodyPartData	Left Legs	1	25
+001A94C5	RaiderDogBodyPartData	Right Foot	1	20
+001A94C5	RaiderDogBodyPartData	Right Legs	1	25
+001A94C5	RaiderDogBodyPartData	Right Legs	1	25
+001A94C5	RaiderDogBodyPartData	Torso	1	80
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Head	3	20
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Left Arm	3	30
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Right Arm	3	30
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Root	3	0
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Shoulder Left	3	30
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Shoulder Right	3	30
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Torso	3	80
+0077B596	RD01_Enc01_GuardianBotBodyPartData	Ultragenetic Shield System	1	9
+0079B8B0	RD01_Enc06_ScorchTongueBodyBodyPartData	Body	1	5
+0079B8B0	RD01_Enc06_ScorchTongueBodyBodyPartData	Plate1	1	5
+0079B8B0	RD01_Enc06_ScorchTongueBodyBodyPartData	Plate2	1	5
+0079B8B0	RD01_Enc06_ScorchTongueBodyBodyPartData	Plate3	1	5
+0079B8B0	RD01_Enc06_ScorchTongueBodyBodyPartData	Root	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Body	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Head	1.25	100
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	LeftEye	3	100
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Plate A	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Plate B	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Plate C	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Plate D	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Plate E	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Plate F	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Plate G	1	5
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	RightEye	3	100
+00786D45	RD01_Enc06_ScorchTongueHeadBodyPartData	Root	1	5
+00787115	RD01_Enc06_ScorchTongueTailBodyPartData	Tail	1	100
+00787115	RD01_Enc06_ScorchTongueTailBodyPartData	Tail	1	5
+00603AA5	RedRocketRobotBodyPartData	Head	1	25
+00603AA5	RedRocketRobotBodyPartData	Root	1	0
+00605030	RedRocketRobotBodyPartDataDUPLICATE000	Head	1	25
+00605030	RedRocketRobotBodyPartDataDUPLICATE000	Root	1	5
+0010F0E3	RoboBrainBodyPartData	Combat Inhibitor	0.65	10
+0010F0E3	RoboBrainBodyPartData	Head	1.15	50
+0010F0E3	RoboBrainBodyPartData	Left Arm	1	25
+0010F0E3	RoboBrainBodyPartData	Left Foot	0.8	35
+0010F0E3	RoboBrainBodyPartData	Left Leg	0.9	35
+0010F0E3	RoboBrainBodyPartData	Right Arm	1	25
+0010F0E3	RoboBrainBodyPartData	Right Foot	0.8	35
+0010F0E3	RoboBrainBodyPartData	Right Leg	0.9	35
+0010F0E3	RoboBrainBodyPartData	Root	1	0
+0010F0E3	RoboBrainBodyPartData	Torso	1	80
+00017DD5	ScorchBeastBodyPartData	Head	1.5	25
+00017DD5	ScorchBeastBodyPartData	Left Arm	1	5
+00017DD5	ScorchBeastBodyPartData	Left Leg	1	20
+00017DD5	ScorchBeastBodyPartData	Left Wing	1	15
+00017DD5	ScorchBeastBodyPartData	Right Arm	1	5
+00017DD5	ScorchBeastBodyPartData	Right Leg	1	20
+00017DD5	ScorchBeastBodyPartData	Right Wing	1	15
+00017DD5	ScorchBeastBodyPartData	ScorchBeastRoot	1	0
+00017DD5	ScorchBeastBodyPartData	Torso	1	80
+0010CA60	ScorchedBodyPartData	Camera	1	0
+0010CA60	ScorchedBodyPartData	Head	1.5	20
+0010CA60	ScorchedBodyPartData	Headtracking	1	0
+0010CA60	ScorchedBodyPartData	Left Arm	1	25
+0010CA60	ScorchedBodyPartData	Left Leg	1	35
+0010CA60	ScorchedBodyPartData	RaiderLeftFoot	1	35
+0010CA60	ScorchedBodyPartData	RaiderRightFoot	1	35
+0010CA60	ScorchedBodyPartData	Right Arm	1	25
+0010CA60	ScorchedBodyPartData	Right Leg	1	35
+0010CA60	ScorchedBodyPartData	Root	1	0
+0010CA60	ScorchedBodyPartData	Torso	1	75
+0010CA60	ScorchedBodyPartData	Weapon	1	0
+000AE0BA	SentryBotBodyPartData	Back Leg	1	25
+000AE0BA	SentryBotBodyPartData	Fusion Cores	4	50
+000AE0BA	SentryBotBodyPartData	Head	0.9	50
+000AE0BA	SentryBotBodyPartData	Left Arm	1	30
+000AE0BA	SentryBotBodyPartData	Left Foot	1	25
+000AE0BA	SentryBotBodyPartData	Left Leg	1	25
+000AE0BA	SentryBotBodyPartData	Right Arm	1	30
+000AE0BA	SentryBotBodyPartData	Right Foot	1	25
+000AE0BA	SentryBotBodyPartData	Right Leg	1	25
+000AE0BA	SentryBotBodyPartData	Root	1	0
+000AE0BA	SentryBotBodyPartData	Shoulder Left	1	20
+000AE0BA	SentryBotBodyPartData	Shoulder Right	1	20
+000AE0BA	SentryBotBodyPartData	Torso	0.9	80
+00479D3B	SheepsquatchBodyPartData	Body	0.85	80
+00479D3B	SheepsquatchBodyPartData	DeathclawCOM	1	0
+00479D3B	SheepsquatchBodyPartData	DeathclawRoot	1	0
+00479D3B	SheepsquatchBodyPartData	Head	1.15	35
+00479D3B	SheepsquatchBodyPartData	Left Arm	1	35
+00479D3B	SheepsquatchBodyPartData	Left Leg	1	35
+00479D3B	SheepsquatchBodyPartData	LeftFoot	1	20
+00479D3B	SheepsquatchBodyPartData	Right Arm	1	35
+00479D3B	SheepsquatchBodyPartData	Right Leg	1	35
+00479D3B	SheepsquatchBodyPartData	RightFoot	1	20
+005C6603	ShieldedSuperMutantBodyPartData	Head	2	20
+005C6603	ShieldedSuperMutantBodyPartData	Left Arm	1	30
+005C6603	ShieldedSuperMutantBodyPartData	Left Foot	1	35
+005C6603	ShieldedSuperMutantBodyPartData	Left Leg	1	35
+005C6603	ShieldedSuperMutantBodyPartData	Right Arm	1	30
+005C6603	ShieldedSuperMutantBodyPartData	Right Foot	1	35
+005C6603	ShieldedSuperMutantBodyPartData	Right Leg	1	35
+005C6603	ShieldedSuperMutantBodyPartData	ShieldedSuperMutantRoot	1	5
+005C6603	ShieldedSuperMutantBodyPartData	Torso	1	75
+00012A88	SnallygasterBodyPartData	Head	1.35	20
+00012A88	SnallygasterBodyPartData	Left Arm	1	25
+00012A88	SnallygasterBodyPartData	Left Legs	1	25
+00012A88	SnallygasterBodyPartData	Left Legs	1	25
+00012A88	SnallygasterBodyPartData	Left Legs	1	25
+00012A88	SnallygasterBodyPartData	Right Arm	1	25
+00012A88	SnallygasterBodyPartData	Right Legs	1	25
+00012A88	SnallygasterBodyPartData	Right Legs	1	25
+00012A88	SnallygasterBodyPartData	Right Legs	1	25
+00012A88	SnallygasterBodyPartData	SnallyGasterRoot	1	0
+00012A88	SnallygasterBodyPartData	Torso	1	80
+0005FBB2	StingwingBodyPartData	Head	1.5	25
+0005FBB2	StingwingBodyPartData	Left Wings	1	35
+0005FBB2	StingwingBodyPartData	Legs	1	15
+0005FBB2	StingwingBodyPartData	Legs	1	15
+0005FBB2	StingwingBodyPartData	Legs	1	15
+0005FBB2	StingwingBodyPartData	Legs	1	15
+0005FBB2	StingwingBodyPartData	Legs	1	15
+0005FBB2	StingwingBodyPartData	Legs	1	15
+0005FBB2	StingwingBodyPartData	Right Wings	1	35
+0005FBB2	StingwingBodyPartData	Root	1	0
+0005FBB2	StingwingBodyPartData	Tail	1	15
+0005FBB2	StingwingBodyPartData	Torso	0.9	80
+006D79FF	StormBossBodyPartData	Back Panel	1	10
+006D79FF	StormBossBodyPartData	Glass	1.15	25
+006D79FF	StormBossBodyPartData	Left Arm	1	15
+006D79FF	StormBossBodyPartData	Left Foot	1	10
+006D79FF	StormBossBodyPartData	Left Leg	1	15
+006D79FF	StormBossBodyPartData	Right Arm	1	15
+006D79FF	StormBossBodyPartData	Right Foot	1	10
+006D79FF	StormBossBodyPartData	Right Leg	1	15
+006D79FF	StormBossBodyPartData	Root	1	100
+006D79FF	StormBossBodyPartData	Torso	0.85	50
+000BB7DC	SupermutantBehemothBodyPartData	Head	1.25	30
+000BB7DC	SupermutantBehemothBodyPartData	Left Arm	1	35
+000BB7DC	SupermutantBehemothBodyPartData	Left Leg	1	30
+000BB7DC	SupermutantBehemothBodyPartData	LeftFoot	1	20
+000BB7DC	SupermutantBehemothBodyPartData	Right Arm	1	35
+000BB7DC	SupermutantBehemothBodyPartData	Right Leg	1	30
+000BB7DC	SupermutantBehemothBodyPartData	RightFoot	1	20
+000BB7DC	SupermutantBehemothBodyPartData	SMBehemothCOM	1	0
+000BB7DC	SupermutantBehemothBodyPartData	SupermutantBehemothRoot	1	0
+000BB7DC	SupermutantBehemothBodyPartData	Torso	0.9	80
+0002B4C3	SuperMutantBodyPartData	Head	1.25	20
+0002B4C3	SuperMutantBodyPartData	Left Arm	1	30
+0002B4C3	SuperMutantBodyPartData	Left Foot	1	35
+0002B4C3	SuperMutantBodyPartData	Left Leg	1	30
+0002B4C3	SuperMutantBodyPartData	Right Arm	1	30
+0002B4C3	SuperMutantBodyPartData	Right Foot	1	35
+0002B4C3	SuperMutantBodyPartData	Right Leg	1	30
+0002B4C3	SuperMutantBodyPartData	Root	1	5
+0002B4C3	SuperMutantBodyPartData	Torso	0.9	75
+00207900	TickBodyPartData	Head	1.35	25
+00207900	TickBodyPartData	Left Legs	1	20
+00207900	TickBodyPartData	Right Legs	1	20
+00207900	TickBodyPartData	TickRoot	1	0
+00207900	TickBodyPartData	Tongue	1	5
+00207900	TickBodyPartData	Torso	1	80
+0063CC21	TrogBodyPartData	COM	1	0
+0063CC21	TrogBodyPartData	Head	1.25	35
+0063CC21	TrogBodyPartData	Left Arm	1	30
+0063CC21	TrogBodyPartData	Left Foot	1	15
+0063CC21	TrogBodyPartData	Left Leg	1	35
+0063CC21	TrogBodyPartData	Right Arm	1	30
+0063CC21	TrogBodyPartData	Right Foot	1	15
+0063CC21	TrogBodyPartData	Right Leg	1	35
+0063CC21	TrogBodyPartData	Root	1	0
+0063CC21	TrogBodyPartData	Torso	1	50
+0030F5CC	TurretAntiAirBodyPartData	Barrel	1.15	100
+0030F5CC	TurretAntiAirBodyPartData	Body	1	100
+0030F5CC	TurretAntiAirBodyPartData	TurretRoot	1	0
+000B28D6	TurretBubbleBodyPartData	Barrel	1.15	35
+000B28D6	TurretBubbleBodyPartData	Body	0.9	100
+000B28D6	TurretBubbleBodyPartData	Combat Inhibitor	0.15	10
+000B28D6	TurretBubbleBodyPartData	TurretMountedRoot	1	0
+0062977C	TurretEnclaveBodyPartData	Body	1	100
+0062977C	TurretEnclaveBodyPartData	TurretEnclaveRoot	1	0
+00042DB2	TurretMilitaryBodyPartData	Barrel	1.15	100
+00042DB2	TurretMilitaryBodyPartData	Body	1	100
+00042DB2	TurretMilitaryBodyPartData	TurretFreeStandingRoot	1	0
+000B1F0B	TurretTripodBodyPartData	Barrel	1.25	100
+000B1F0B	TurretTripodBodyPartData	Body	0.9	100
+000B1F0B	TurretTripodBodyPartData	Combat Inhibitor	0.25	10
+000B1F0B	TurretTripodBodyPartData	Legs	1	35
+000B1F0B	TurretTripodBodyPartData	Motors	1.15	30
+000B1F0B	TurretTripodBodyPartData	TurretFreeStandingRoot	1	0
+001A6D65	TurretWorkshopBodyPartData	Barrel	1.25	100
+001A6D65	TurretWorkshopBodyPartData	Body	0.9	100
+001A6D65	TurretWorkshopBodyPartData	Combat Inhibitor	0.25	10
+001A6D65	TurretWorkshopBodyPartData	Legs	1	35
+001A6D65	TurretWorkshopBodyPartData	TurretWorkshopRoot	1	0
+00656CD4	UltraciteAbominationBodyPartData	Belly	1.15	80
+00656CD4	UltraciteAbominationBodyPartData	Chest	1.35	80
+00656CD4	UltraciteAbominationBodyPartData	Head	1.5	30
+00656CD4	UltraciteAbominationBodyPartData	Left Arm	1	35
+00656CD4	UltraciteAbominationBodyPartData	Right Arm	1	35
+00656CD4	UltraciteAbominationBodyPartData	Root	1	5
+00656CD4	UltraciteAbominationBodyPartData	Torso	0.85	80
+000DD4A8	VertibirdBodyPartData	Cabin	1.25	15
+000DD4A8	VertibirdBodyPartData	FaceTargetSource	1	0
+000DD4A8	VertibirdBodyPartData	Fuselage	0.9	80
+000DD4A8	VertibirdBodyPartData	Head	1	0
+000DD4A8	VertibirdBodyPartData	LeftWing	1	30
+000DD4A8	VertibirdBodyPartData	QuestTargetNode	1	0
+000DD4A8	VertibirdBodyPartData	RightWing	1	30
+000DD4A8	VertibirdBodyPartData	Tail	1.15	50
+000DD4A8	VertibirdBodyPartData	VertibirdRoot	1	0
+0000D0A7	VertibotBodyPartData	Center Grabber	1	25
+0000D0A7	VertibotBodyPartData	Flight Control System	1.25	30
+0000D0A7	VertibotBodyPartData	Front Left Booster	1.5	10
+0000D0A7	VertibotBodyPartData	Front Right Booster	1.5	10
+0000D0A7	VertibotBodyPartData	Left Grabber	1	25
+0000D0A7	VertibotBodyPartData	Main Body	1	20
+0000D0A7	VertibotBodyPartData	Rear Left Booster	1.5	10
+0000D0A7	VertibotBodyPartData	Rear Right Booster	1.5	10
+0000D0A7	VertibotBodyPartData	Right Grabber	1	25
+0000D0A7	VertibotBodyPartData	VertibotRoot	1	0
+000429BE	ViciousDogBodyPartData	DogmeatRoot	1	0
+000429BE	ViciousDogBodyPartData	Head	1.5	20
+000429BE	ViciousDogBodyPartData	Left Foot	1	20
+000429BE	ViciousDogBodyPartData	Left Legs	1	25
+000429BE	ViciousDogBodyPartData	Left Legs	1	25
+000429BE	ViciousDogBodyPartData	Right Foot	1	20
+000429BE	ViciousDogBodyPartData	Right Legs	1	25
+000429BE	ViciousDogBodyPartData	Right Legs	1	25
+000429BE	ViciousDogBodyPartData	Torso	1	80
+00001CA0	VultureBodyPartData	Head	1.5	25
+00001CA0	VultureBodyPartData	Left Arm	1	40
+00001CA0	VultureBodyPartData	Left Arm1	1	5
+00001CA0	VultureBodyPartData	Left foot	1	40
+00001CA0	VultureBodyPartData	Left Legs	1	40
+00001CA0	VultureBodyPartData	Right Arm	1	40
+00001CA0	VultureBodyPartData	Right Arm1	1	5
+00001CA0	VultureBodyPartData	Right Foot	1	40
+00001CA0	VultureBodyPartData	Right Legs	1	40
+00001CA0	VultureBodyPartData	Torso	1	80
+00001CA0	VultureBodyPartData	VultureRoot	1	0
+00015550	WendigoBodyPartData	COM	1	0
+00015550	WendigoBodyPartData	Head	1.25	35
+00015550	WendigoBodyPartData	Left Arm	1	35
+00015550	WendigoBodyPartData	Left Leg	1	35
+00015550	WendigoBodyPartData	LeftFoot	1	20
+00015550	WendigoBodyPartData	Right Arm	1	35
+00015550	WendigoBodyPartData	Right Leg	1	35
+00015550	WendigoBodyPartData	RightFoot	1	20
+00015550	WendigoBodyPartData	Root	1	0
+00015550	WendigoBodyPartData	Torso	0.9	50
+0055AEC9	WendigoColossusBodyPartData	COM	1	0
+0055AEC9	WendigoColossusBodyPartData	Corrosive Head	1.35	25
+0055AEC9	WendigoColossusBodyPartData	Left Foot	1	25
+0055AEC9	WendigoColossusBodyPartData	Left Leg	1	40
+0055AEC9	WendigoColossusBodyPartData	Poisonous Head	1.35	25
+0055AEC9	WendigoColossusBodyPartData	Right Foot	1	25
+0055AEC9	WendigoColossusBodyPartData	Right Leg	1	40
+0055AEC9	WendigoColossusBodyPartData	Screeching Head	1.35	25
+0055AEC9	WendigoColossusBodyPartData	Torso	1	80
+0055AEC9	WendigoColossusBodyPartData	WendigoColossusRoot	1	0
+000A0F32	YaoGuaiBodyPartData	Head	1.25	35
+000A0F32	YaoGuaiBodyPartData	Left Foot	1	35
+000A0F32	YaoGuaiBodyPartData	Left Legs	1	35
+000A0F32	YaoGuaiBodyPartData	Left Legs	1	35
+000A0F32	YaoGuaiBodyPartData	Right Foot	1	35
+000A0F32	YaoGuaiBodyPartData	Right Legs	1	35
+000A0F32	YaoGuaiBodyPartData	Right Legs	1	35
+000A0F32	YaoGuaiBodyPartData	Torso	0.9	80
+000A0F32	YaoGuaiBodyPartData	YaoGuaiRoot	1	0
+006356D7	ZetanDroneBodyPartData	Body	0.85	80
+006356D7	ZetanDroneBodyPartData	Head	1	50
+006356D7	ZetanDroneBodyPartData	Root	1	0
+006366E2	ZetanInvaderBodyPartData	Head	1.5	20
+006366E2	ZetanInvaderBodyPartData	Left Arm	1	25
+006366E2	ZetanInvaderBodyPartData	Left Leg	1	30
+006366E2	ZetanInvaderBodyPartData	LFoot	1	35
+006366E2	ZetanInvaderBodyPartData	RFoot	1	35
+006366E2	ZetanInvaderBodyPartData	Right Arm	1	25
+006366E2	ZetanInvaderBodyPartData	Right Leg	1	30
+006366E2	ZetanInvaderBodyPartData	Root	1	5
+006366E2	ZetanInvaderBodyPartData	Torso	0.9	75

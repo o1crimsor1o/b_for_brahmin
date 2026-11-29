@@ -1,0 +1,1011 @@
+//! Editing the known Fallout 76 mod configs in the active install's Data directory.
+
+pub mod schema;
+
+use crate::safe_files::Folder;
+use crate::{activity, configs, fold_path, tr, State};
+use anyhow::{Context, Result};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::{OsStr, OsString},
+    ops::Range,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Config {
+    pub name: &'static str,
+    pub file: &'static str,
+    pub source: &'static str,
+}
+impl Config {
+    pub fn is_vats(self) -> bool {
+        self.file == "VATSPriorityConfig.json"
+    }
+}
+
+pub const CONFIGS: [Config; 6] = [
+    Config { name: "Better Inventory", file: "BetterInventoryConfig.json", source: "https://github.com/MsZelia/BetterInventory/blob/main/Config/BetterInventoryConfig.json" },
+    Config { name: "Improved Pipboy Stats", file: "ImprovedPipboyStatsConfig.json", source: "https://github.com/MsZelia/Improved-Pipboy-Stats/blob/main/Config/ImprovedPipboyStatsConfig.json" },
+    Config { name: "Improved Workbench", file: "ImprovedWorkbenchConfig.json", source: "https://github.com/MsZelia/Improved-Workbench/blob/main/Config/ImprovedWorkbenchConfig.json" },
+    Config { name: "Invent-O-Matic Pipboy", file: "inventOmaticPipboyConfig.json", source: "https://github.com/MsZelia/Invent-O-Matic-Pipboy/blob/main/Config/inventOmaticPipboyConfig.json" },
+    Config { name: "Invent-O-Matic Stash", file: "inventOmaticStashConfig.json", source: "https://github.com/MsZelia/Invent-O-Matic-Stash/blob/main/Config/inventOmaticStashConfig.json" },
+    Config { name: "VATS Target Limb Priorities", file: "VATSPriorityConfig.json", source: "https://www.nexusmods.com/fallout76/mods/3297?tab=description" },
+];
+
+pub const LIMB_REFERENCE: &str = "https://docs.google.com/spreadsheets/d/1nhyLhFYhvvrJJPaA43EuP9Rh2PksuIP_N6rOo4NZU7I/edit?gid=1464792946";
+const LIMB_DATA: &str = include_str!("../share/data/vats-limbs.tsv");
+
+pub fn limbs() -> impl Iterator<
+    Item = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    ),
+> {
+    LIMB_DATA.lines().filter_map(|line| {
+        let mut columns = line.split('\t');
+        Some((
+            columns.next()?,
+            columns.next()?,
+            columns.next()?,
+            columns.next()?,
+            columns.next()?,
+        ))
+    })
+}
+
+pub enum Availability {
+    Missing,
+    Ready(PathBuf),
+    Blocked,
+}
+
+impl Availability {
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Ready(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Missing => tr!("File missing"),
+            Self::Ready(_) => tr!("Installed"),
+            Self::Blocked => tr!("Unsafe or ambiguous file"),
+        }
+    }
+}
+
+fn matching_names(names: &[OsString], config: Config) -> impl Iterator<Item = &OsStr> {
+    names
+        .iter()
+        .map(OsString::as_os_str)
+        .filter(move |name| name.eq_ignore_ascii_case(config.file))
+}
+
+pub fn installed(state: &State) -> Result<Vec<(Config, Availability)>> {
+    let data = state.data_dir()?;
+    let folder = Folder::open(&data, false)?;
+    let names = folder.names()?;
+    Ok(CONFIGS
+        .into_iter()
+        .map(|config| {
+            let mut matches = matching_names(&names, config);
+            let availability = match matches.next() {
+                None => Availability::Missing,
+                Some(name) if matches.next().is_none() && folder.regular(name).unwrap_or(false) => {
+                    Availability::Ready(data.join(name))
+                }
+                Some(_) => Availability::Blocked,
+            };
+            (config, availability)
+        })
+        .collect())
+}
+
+#[derive(PartialEq, Eq)]
+struct Target {
+    game: PathBuf,
+    source: PathBuf,
+    copy_index: Option<usize>,
+}
+
+fn target(state: &State, config: Config) -> Result<Target> {
+    let data = std::path::absolute(state.data_dir()?)?;
+    let folder = Folder::open(&data, false)?;
+    let names = folder.names()?;
+    let mut matches = matching_names(&names, config);
+    let name = matches
+        .next()
+        .with_context(|| format!("Install {} in {}", config.file, data.display()))?;
+    anyhow::ensure!(
+        matches.next().is_none(),
+        "Found multiple spellings of {} in {}",
+        config.file,
+        data.display()
+    );
+    anyhow::ensure!(
+        folder.regular(name)?,
+        "Only regular config files with no additional links can be edited"
+    );
+    let game = data.join(name);
+    let owned = state
+        .deployed_files
+        .iter()
+        .enumerate()
+        .find(|(_, file)| fold_path(&file.path) == config.file.to_ascii_lowercase());
+    let (source, copy_index) = if let Some((index, owned)) = owned {
+        anyhow::ensure!(
+            owned.symlink_target.is_none(),
+            "The manager recorded a symlink here. Redeploy this file as a copy before editing."
+        );
+        let source = owned.source_path.as_ref().context("This deployment combines multiple config files. Edit its sources before deploying again.")?;
+        let source = std::path::absolute(source)?;
+        anyhow::ensure!(
+            source != game,
+            "The deployed config has no separate library source"
+        );
+        (source, Some(index))
+    } else {
+        (game.clone(), None)
+    };
+    Ok(Target {
+        game,
+        source,
+        copy_index,
+    })
+}
+
+fn split(path: &Path) -> Result<(Folder, &OsStr)> {
+    let parent = path.parent().context("File has no parent directory")?;
+    Ok((
+        Folder::open(parent, false)?,
+        path.file_name().context("File has no name")?,
+    ))
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    let (folder, name) = split(path)?;
+    folder.read(name)
+}
+
+fn text(bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).context("The config is not UTF-8 text")
+}
+
+pub struct Editor {
+    pub config: Config,
+    target: Target,
+    original: String,
+    pub text: String,
+}
+impl Editor {
+    pub fn open(state: &State, config: Config) -> Result<Self> {
+        let target = target(state, config)?;
+        let original = text(read(&target.source)?)?;
+        if let Some(index) = target.copy_index {
+            let digest = format!("{:x}", Sha256::digest(original.as_bytes()));
+            anyhow::ensure!(fs_matches(&target.game, original.as_bytes())? && state.deployed_files[index].sha256 == digest,
+                "The library and recorded deployment differ. Reconcile the deployment before editing.");
+        }
+        Ok(Self {
+            config,
+            target,
+            text: original.clone(),
+            original,
+        })
+    }
+    pub fn path(&self) -> &Path {
+        &self.target.game
+    }
+    pub fn dirty(&self) -> bool {
+        self.text != self.original
+    }
+
+    fn backup_dir(&self, state_file: &Path) -> Result<PathBuf> {
+        let key = format!(
+            "{:x}",
+            Sha256::digest(self.target.game.as_os_str().as_encoded_bytes())
+        );
+        Ok(state_file
+            .parent()
+            .context("State folder is missing")?
+            .join("Backups")
+            .join("in-game-configs")
+            .join(key))
+    }
+    pub fn backups(&self, state_file: &Path) -> Result<Vec<PathBuf>> {
+        let path = self.backup_dir(state_file)?;
+        let folder = match Folder::open(&path, false) {
+            Ok(folder) => folder,
+            Err(error)
+                if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) =>
+            {
+                return Ok(Vec::new())
+            }
+            Err(error) => return Err(error),
+        };
+        let mut files = Vec::new();
+        for name in folder.names()? {
+            if name.to_str().is_some_and(|name| name.ends_with(".json")) && folder.regular(&name)? {
+                files.push(path.join(name));
+            }
+        }
+        files.sort_unstable_by(|left, right| right.cmp(left));
+        Ok(files)
+    }
+
+    pub fn backup_text(&self, state_file: &Path, path: &Path) -> Result<String> {
+        anyhow::ensure!(
+            path.parent() == Some(self.backup_dir(state_file)?.as_path()),
+            "The backup is outside the current config's backup directory"
+        );
+        text(read(path)?)
+    }
+
+    pub fn save(&mut self, state: &mut State, state_file: &Path) -> Result<String> {
+        if !self.dirty() {
+            return Ok(tr!("No changes to save").to_string());
+        }
+        let result = self.save_checked(state, state_file);
+        activity::logged(state_file, "Edit config", result, |message| message.clone())
+    }
+
+    fn save_checked(&mut self, state: &mut State, state_file: &Path) -> Result<String> {
+        let problems = check(self.config, &self.text);
+        if let Some(problem) = problems.iter().find(|problem| problem.error) {
+            anyhow::bail!("{}", tr!("Not saved, {problem}", problem = problem.text()));
+        }
+        let current = target(state, self.config)?;
+        let original = self.original.as_bytes();
+        let updated = self.text.as_bytes();
+        anyhow::ensure!(
+            current == self.target && fs_matches(&current.source, original)?,
+            "The config changed outside the editor. Reopen it before saving."
+        );
+        if current.copy_index.is_some() {
+            anyhow::ensure!(
+                fs_matches(&current.game, original)?,
+                "The installed config changed outside the editor"
+            );
+        }
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let backups = Folder::open(&self.backup_dir(state_file)?, true)?;
+        backups.create(OsStr::new(&format!("{stamp:020}.json")), original)?;
+
+        let (source, source_name) = split(&current.source)?;
+        if let Some(index) = current.copy_index {
+            let (game, game_name) = split(&current.game)?;
+            let (state_folder, state_name) = split(state_file)?;
+            let old_state = state_folder.read(state_name)?;
+            source.replace(source_name, original, updated)?;
+            if let Err(error) = game.replace(game_name, original, updated) {
+                source
+                    .replace(source_name, updated, original)
+                    .context("Could not roll back the library config")?;
+                return Err(error);
+            }
+            let previous = state.deployed_files[index].clone();
+            state.deployed_files[index].sha256 = format!("{:x}", Sha256::digest(updated));
+            state.deployed_files[index].source_size = None;
+            state.deployed_files[index].source_mtime_ns = None;
+            let save_state = serde_json::to_vec_pretty(state)
+                .map_err(anyhow::Error::from)
+                .and_then(|contents| state_folder.replace(state_name, &old_state, &contents));
+            if let Err(error) = save_state {
+                state.deployed_files[index] = previous;
+                let result = game.replace(game_name, updated, original);
+                source
+                    .replace(source_name, updated, original)
+                    .context("Could not roll back the library config")?;
+                result.context("Could not roll back the installed config")?;
+                return Err(error);
+            }
+        } else {
+            source.replace(source_name, original, updated)?;
+        }
+        self.original.clone_from(&self.text);
+        Ok(tr!("Saved {name}", name = self.config.file))
+    }
+}
+
+fn fs_matches(path: &Path, expected: &[u8]) -> Result<bool> {
+    Ok(read(path)? == expected)
+}
+
+fn parse(text: &str) -> json5::Result<Value> {
+    if text.len() > 4 * 1024 * 1024 || too_deep(text) {
+        return Err(json5::Error::Message {
+            msg: "Config exceeds 4 MiB or 64 levels of nesting".into(),
+            location: None,
+        });
+    }
+    json5::from_str(text.trim_start_matches('\u{feff}'))
+}
+
+fn too_deep(text: &str) -> bool {
+    let mut depth = 0_usize;
+    let mut tokens = Tokens { rest: text };
+    while let Some((token, _)) = tokens.take(text) {
+        match token {
+            "{" | "[" => {
+                depth += 1;
+                if depth > 64 {
+                    return true;
+                }
+            }
+            "}" | "]" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
+// The MsZelia GitHub mods use Adobe's permissive decoder. It accepts comments,
+// trailing commas and hex numbers, while keys and strings still use double quotes.
+fn adobe_syntax(text: &str) -> Option<configs::Problem> {
+    let mut tokens = Tokens { rest: text };
+    while let Some((token, span)) = tokens.take(text) {
+        if matches!(token, "{" | "}" | "[" | "]" | ":" | ",") {
+            continue;
+        }
+        let key = tokens.peek() == Some(':');
+        let valid = if key {
+            token.starts_with('"') && serde_json::from_str::<String>(token).is_ok()
+        } else {
+            token == "NaN"
+                || token.trim_start_matches('-').starts_with("0x")
+                || serde_json::from_str::<Value>(token).is_ok()
+        };
+        if !valid {
+            return Some(configs::Problem {
+                line: text.as_bytes()[..span.start].iter().filter(|byte| **byte == b'\n').count() + 1,
+                message: "This mod uses JSON with double-quoted keys and strings. Comments and trailing commas are allowed.".into(),
+                error: true,
+            });
+        }
+    }
+    None
+}
+
+pub fn check(config: Config, text: &str) -> Vec<configs::Problem> {
+    let value = match parse(text) {
+        Ok(value) => value,
+        Err(error) => {
+            let json5::Error::Message { msg, location } = error;
+            return vec![configs::Problem {
+                line: location.map_or(1, |location| location.line),
+                message: msg,
+                error: true,
+            }];
+        }
+    };
+    if !config.is_vats() {
+        if let Some(issue) = adobe_syntax(text) {
+            return vec![issue];
+        }
+    }
+    let Some(root) = value.as_object() else {
+        return vec![problem("The config must be a JSON object", true)];
+    };
+    let Some(tree) = parse_node(text, &mut Tokens { rest: text }, Vec::new()) else {
+        return vec![problem("Could not verify the JSON5 field structure", true)];
+    };
+    if let Some(duplicate) = tree.duplicate_key() {
+        return vec![problem(duplicate, true)];
+    }
+    let mut issues = Vec::new();
+    schema::validate(config, &value, &mut Vec::new(), &mut issues);
+    let located = |path: &[String], message: String, error| {
+        let offset = tree.at(path).map_or(0, |node| node.span.start);
+        let line = text.as_bytes()[..offset]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count()
+            + 1;
+        configs::Problem {
+            line,
+            message: format!("{}: {message}", path.join(" / ")),
+            error,
+        }
+    };
+    let mut problems: Vec<_> = issues
+        .into_iter()
+        .map(|(path, issue)| located(&path, issue, true))
+        .collect();
+    if !config.is_vats() {
+        return problems;
+    }
+    if let Some(default) = root.get("defaultPriority") {
+        if let Some((message, error)) = limb_issue(default) {
+            problems.push(located(&["defaultPriority".into()], message, error));
+        }
+    }
+    if let Some(priorities) = root.get("priorities").and_then(Value::as_object) {
+        for (target, rule) in priorities {
+            let mut report = |mut path: Vec<String>, rule: &Value| {
+                let value = if let Some(rule) = rule.as_object() {
+                    path.push("partName".into());
+                    rule.get("partName")
+                } else {
+                    Some(rule)
+                };
+                if let Some((message, error)) = value.and_then(limb_issue) {
+                    problems.push(located(&path, message, error));
+                }
+            };
+            let path = vec!["priorities".into(), target.clone()];
+            if let Some(rules) = rule.as_array() {
+                for (index, rule) in rules.iter().enumerate() {
+                    let mut path = path.clone();
+                    path.push(format!("[{}]", index + 1));
+                    report(path, rule);
+                }
+            } else {
+                report(path, rule);
+            }
+        }
+    }
+    problems.sort_by_key(|problem| (problem.line, !problem.error));
+    problems
+}
+
+fn problem(message: impl Into<String>, error: bool) -> configs::Problem {
+    configs::Problem {
+        line: 1,
+        message: message.into(),
+        error,
+    }
+}
+
+fn limb_issue(value: &Value) -> Option<(String, bool)> {
+    match value.as_str() {
+        None => Some(("expected a limb name".into(), true)),
+        Some(name) if !name.is_empty() && !limbs().any(|(_, _, limb, _, _)| limb.eq_ignore_ascii_case(name)) => {
+            Some((format!("{name:?} is absent from the English limb reference. Check the name in your game language."), false))
+        }
+        _ => None,
+    }
+}
+
+/// Every node records its byte range so a structured edit preserves comments and rule order.
+pub struct Node {
+    pub path: Vec<String>,
+    pub value: NodeValue,
+    pub span: Range<usize>,
+}
+
+pub enum NodeValue {
+    Scalar(Value),
+    Collection {
+        array: bool,
+        entries: Vec<Entry>,
+        closing: usize,
+    },
+}
+
+pub struct Entry {
+    pub key: Option<String>,
+    pub node: Node,
+    start: usize,
+    comma: Option<Range<usize>>,
+}
+
+impl Node {
+    pub fn label(&self) -> &str {
+        self.path.last().map_or("", String::as_str)
+    }
+    pub fn is_limb(&self) -> bool {
+        match self.path.as_slice() {
+            [key] => key == "defaultPriority",
+            [key, _] => key == "priorities",
+            [key, _, last] => key == "priorities" && (last == "partName" || last.starts_with('[')),
+            [key, _, index, last] => {
+                key == "priorities" && index.starts_with('[') && last == "partName"
+            }
+            _ => false,
+        }
+    }
+
+    pub fn insert(&self, text: &str, key: &str, value: &str) -> Result<String> {
+        let NodeValue::Collection {
+            array,
+            entries,
+            closing,
+        } = &self.value
+        else {
+            anyhow::bail!("Select a list or object first");
+        };
+        let added = document(value).context("The new value is not valid JSON5")?;
+        let value = &value[added.span];
+        let mut updated = text.to_owned();
+        let value = if *array {
+            value.to_owned()
+        } else {
+            anyhow::ensure!(!key.is_empty(), "Enter a name for the new entry");
+            anyhow::ensure!(
+                !entries
+                    .iter()
+                    .any(|entry| entry.key.as_deref() == Some(key)),
+                "An entry named {key:?} already exists"
+            );
+            format!("{}: {value}", serde_json::to_string(key)?)
+        };
+        let close_line = text[..*closing].rfind('\n').map_or(0, |i| i + 1);
+        let close_prefix = &text[close_line..*closing];
+        let multiline = close_line > self.span.start && close_prefix.trim().is_empty();
+        if multiline {
+            let indent = entries
+                .first()
+                .and_then(|entry| {
+                    let start = text[..entry.start].rfind('\n')? + 1;
+                    let prefix = &text[start..entry.start];
+                    prefix.trim().is_empty().then_some(prefix)
+                })
+                .map_or_else(|| format!("{close_prefix}  "), str::to_owned);
+            let newline = if text[..close_line].ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            updated.insert_str(close_line, &format!("{indent}{value}{newline}"));
+        } else {
+            updated.insert_str(*closing, &format!(" {value} "));
+        }
+        if let Some(last) = entries.last().filter(|entry| entry.comma.is_none()) {
+            updated.insert(last.node.span.end, ',');
+        }
+        Ok(updated)
+    }
+
+    pub fn remove(&self, text: &str, index: usize) -> Option<String> {
+        let NodeValue::Collection { entries, .. } = &self.value else {
+            return None;
+        };
+        let entry = entries.get(index)?;
+        let mut updated = text.to_owned();
+        if let Some(comma) = &entry.comma {
+            updated.replace_range(comma.clone(), "");
+        }
+        updated.replace_range(entry.start..entry.node.span.end, "");
+        if entry.comma.is_none() && index > 0 {
+            if let Some(comma) = &entries[index - 1].comma {
+                updated.replace_range(comma.clone(), "");
+            }
+        }
+        Some(updated)
+    }
+
+    pub fn at(&self, path: &[String]) -> Option<&Self> {
+        if path.is_empty() {
+            return Some(self);
+        }
+        let NodeValue::Collection { entries, .. } = &self.value else {
+            return None;
+        };
+        entries
+            .iter()
+            .find(|entry| entry.node.label() == path[0])?
+            .node
+            .at(&path[1..])
+    }
+
+    fn duplicate_key(&self) -> Option<String> {
+        let NodeValue::Collection { entries, .. } = &self.value else {
+            return None;
+        };
+        let mut keys = std::collections::HashSet::new();
+        for entry in entries {
+            if let Some(key) = entry.key.as_ref().filter(|key| !keys.insert(key.as_str())) {
+                return Some(format!("{}: duplicate key {key:?}", self.path.join(" / ")));
+            }
+            if let Some(duplicate) = entry.node.duplicate_key() {
+                return Some(duplicate);
+            }
+        }
+        None
+    }
+}
+
+pub fn document(text: &str) -> Option<Node> {
+    parse(text).ok()?;
+    parse_node(text, &mut Tokens { rest: text }, Vec::new())
+}
+
+// JSON5 does the validation. This tokenizer only locates tokens in the validated input so
+// changing one value can leave comments, whitespace and object ordering intact.
+struct Tokens<'a> {
+    rest: &'a str,
+}
+impl<'a> Tokens<'a> {
+    fn peek(&mut self) -> Option<char> {
+        loop {
+            self.rest = self
+                .rest
+                .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+            if let Some(comment) = self.rest.strip_prefix("//") {
+                let end = comment
+                    .find(['\r', '\n', '\u{2028}', '\u{2029}'])
+                    .unwrap_or(comment.len());
+                self.rest = &comment[end..];
+            } else if let Some(comment) = self.rest.strip_prefix("/*") {
+                self.rest = comment.find("*/").map_or("", |end| &comment[end + 2..]);
+            } else {
+                return self.rest.chars().next();
+            }
+        }
+    }
+    fn take(&mut self, original: &str) -> Option<(&'a str, Range<usize>)> {
+        let first = self.peek()?;
+        let start = original.len() - self.rest.len();
+        let len = match first {
+            '{' | '}' | ':' | ',' | '[' | ']' => 1,
+            '"' | '\'' => {
+                let mut escaped = false;
+                self.rest
+                    .char_indices()
+                    .skip(1)
+                    .find_map(|(pos, ch)| {
+                        let end = !escaped && ch == first;
+                        escaped = !escaped && ch == '\\';
+                        end.then_some(pos + 1)
+                    })
+                    .unwrap_or(self.rest.len())
+            }
+            _ => self
+                .rest
+                .find(|ch: char| ch.is_whitespace() || "{}:,[]/".contains(ch))
+                .unwrap_or(self.rest.len()),
+        };
+        if len == 0 {
+            self.rest = "";
+            return None;
+        }
+        let (token, tail) = self.rest.split_at(len);
+        self.rest = tail;
+        Some((token, start..start + len))
+    }
+}
+
+fn parse_node(text: &str, tokens: &mut Tokens<'_>, path: Vec<String>) -> Option<Node> {
+    let (token, span) = tokens.take(text)?;
+    let array = token == "[";
+    if !array && token != "{" {
+        return Some(Node {
+            path,
+            value: NodeValue::Scalar(json5::from_str(token).ok()?),
+            span,
+        });
+    }
+    let closing_token = if array { ']' } else { '}' };
+    let mut entries = Vec::new();
+    while tokens.peek()? != closing_token {
+        let start = text.len() - tokens.rest.len();
+        let key = if array {
+            None
+        } else {
+            let (literal, _) = tokens.take(text)?;
+            let key = json5::from_str::<std::collections::HashMap<String, bool>>(&format!(
+                "{{{literal}:true}}"
+            ))
+            .ok()?
+            .into_keys()
+            .next()?;
+            if tokens.take(text)?.0 != ":" {
+                return None;
+            }
+            Some(key)
+        };
+        let mut child = path.clone();
+        child.push(
+            key.clone()
+                .unwrap_or_else(|| format!("[{}]", entries.len() + 1)),
+        );
+        let node = parse_node(text, tokens, child)?;
+        let comma = if tokens.peek() == Some(',') {
+            Some(tokens.take(text)?.1)
+        } else {
+            None
+        };
+        entries.push(Entry {
+            key,
+            node,
+            start,
+            comma,
+        });
+    }
+    let (_, end) = tokens.take(text)?;
+    Some(Node {
+        path,
+        value: NodeValue::Collection {
+            array,
+            entries,
+            closing: end.start,
+        },
+        span: span.start..end.end,
+    })
+}
+
+/// Highlight JSON5 tokens and comments without changing the text or requiring it to parse.
+pub fn highlight(text: &str) -> Vec<(Range<usize>, configs::Token)> {
+    use configs::Token;
+    let mut tokens = Tokens { rest: text };
+    let mut out = Vec::new();
+    let mut last = 0;
+    while let Some((literal, span)) = tokens.take(text) {
+        highlight_gap(text, last..span.start, &mut out);
+        let first = literal.as_bytes()[0];
+        let kind = if matches!(literal, "{" | "}" | "[" | "]" | ":" | ",") {
+            Token::Punctuation
+        } else if tokens.peek() == Some(':') {
+            Token::Key
+        } else if matches!(first, b'"' | b'\'') {
+            Token::Text
+        } else if matches!(literal, "true" | "false" | "null") {
+            Token::Literal
+        } else if first.is_ascii_digit() || matches!(first, b'-' | b'+' | b'.') {
+            Token::Number
+        } else {
+            Token::Plain
+        };
+        last = span.end;
+        out.push((span, kind));
+    }
+    highlight_gap(text, last..text.len(), &mut out);
+    out
+}
+
+fn highlight_gap(text: &str, span: Range<usize>, out: &mut Vec<(Range<usize>, configs::Token)>) {
+    use configs::Token;
+    let mut start = span.start;
+    while start < span.end {
+        let remainder = &text[start..span.end];
+        let (length, kind) = if let Some(comment) = remainder.strip_prefix("//") {
+            (
+                2 + comment
+                    .find(['\r', '\n', '\u{2028}', '\u{2029}'])
+                    .unwrap_or(comment.len()),
+                Token::Comment,
+            )
+        } else if let Some(comment) = remainder.strip_prefix("/*") {
+            (
+                comment.find("*/").map_or(remainder.len(), |end| end + 4),
+                Token::Comment,
+            )
+        } else {
+            let length = remainder
+                .char_indices()
+                .skip(1)
+                .find_map(|(index, ch)| (ch == '/').then_some(index))
+                .unwrap_or(remainder.len());
+            (length, Token::Plain)
+        };
+        out.push((start..start + length, kind));
+        start += length;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{deploy, test_util::TempDir, ModEntry};
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn edits_one_value_and_adds_and_removes_rules_without_reordering_or_losing_comments() {
+        let config = CONFIGS[5];
+        let original = "{\n  priorities: {\n    ZOMBIE: 'HEAD', // first rule\n    ALIEN: ['Torso', /* keep */ 'Head']\n  }\n}\n";
+        let alien = vec!["priorities".into(), "ALIEN".into()];
+        let tree = document(original).unwrap();
+        let current = tree.at(&alien).unwrap();
+        let added = current
+            .insert(original, "", "{partName: 'LeftArm', minHitChance: 10}")
+            .unwrap();
+        let root = document(&added).unwrap();
+        let removed = root.at(&alien).unwrap().remove(&added, 1).unwrap();
+        assert!(removed.find("ZOMBIE").unwrap() < removed.find("ALIEN").unwrap());
+        assert!(removed.contains("// first rule") && removed.contains("/* keep */"));
+        assert!(check(config, &removed).is_empty(), "{removed}");
+        let mut strict = document(r#"{"debug": false,"disableScrollWrap": true}"#)
+            .unwrap()
+            .remove(r#"{"debug": false,"disableScrollWrap": true}"#, 1)
+            .unwrap();
+        strict = document(&strict)
+            .unwrap()
+            .insert(&strict, "disableShiftHotkeys", "true")
+            .unwrap();
+        assert!(check(CONFIGS[0], &strict).is_empty(), "{strict}");
+    }
+
+    #[test]
+    fn syntax_duplicate_keys_rule_schema_and_localized_limb_names_are_checked() {
+        assert!(check(CONFIGS[0], "{\"debug\": 1}")
+            .iter()
+            .any(|issue| issue.error));
+        assert!(check(CONFIGS[0], "{\"debug\": false, \"debug\": true}")
+            .iter()
+            .any(|issue| issue.error));
+        assert!(check(
+            CONFIGS[3],
+            r#"{"drop":{"configs":[{"enabled":true,"itemNames":[],"subconfigs":[]}]}}"#
+        )
+        .iter()
+        .any(|issue| issue.error));
+        assert!(
+            check(CONFIGS[4], r#"{"transferConfig":[{"enabled":"yes"}]}"#)
+                .iter()
+                .any(|issue| issue.error)
+        );
+        assert!(check(
+            CONFIGS[5],
+            r#"{priorities:{Alien:[{partName:'Head',minHitChance:'high'}]}}"#
+        )
+        .iter()
+        .any(|issue| issue.error));
+        let localized = check(
+            CONFIGS[5],
+            r#"{defaultPriority:'Cabeza',priorities:{Alien:['Head',{partName:'',hasTormentor:null}]}}"#,
+        );
+        assert_eq!(localized.len(), 1);
+        assert!(!localized[0].error && localized[0].message.contains("Cabeza"));
+        assert!(
+            limbs().any(|(_, creature, limb, _, _)| creature.contains("Assaultron")
+                && limb == "Combat Inhibitor")
+        );
+        let deep = format!("{}0{}", "[".repeat(200), "]".repeat(200));
+        assert!(check(CONFIGS[5], &deep)[0].message.contains("64 levels"));
+    }
+
+    #[test]
+    fn the_highlighter_covers_invalid_text_and_marks_json5_comments() {
+        let text = "{ foo: 'naïve', /* one\n two */\nbar: +3, // comment\n}";
+        let tokens = highlight(text);
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|(range, _)| &text[range.clone()])
+                .collect::<String>(),
+            text
+        );
+        assert!(tokens
+            .iter()
+            .any(|(span, kind)| *kind == configs::Token::Comment
+                && &text[span.clone()] == "/* one\n two */"));
+        assert!(tokens
+            .iter()
+            .any(|(span, kind)| *kind == configs::Token::Key && &text[span.clone()] == "foo"));
+        let invalid = "é: /";
+        assert_eq!(
+            highlight(invalid)
+                .iter()
+                .map(|(range, _)| &invalid[range.clone()])
+                .collect::<String>(),
+            invalid
+        );
+    }
+
+    #[test]
+    fn backups_and_stale_drafts_are_scoped_to_the_active_install() {
+        let dir = TempDir::new("in-game-backup");
+        let config = CONFIGS[0];
+        let name = config.file.to_ascii_lowercase();
+        let live = dir.write(&format!("live/Data/{name}"), b"{\"debug\":false}\n");
+        let pts = dir.write(&format!("pts/Data/{name}"), b"{\"debug\":false}\n");
+        let state_file = dir.path().join("state/state.json");
+        let mut state = State {
+            game_dir: Some(dir.path().join("live")),
+            ..State::default()
+        };
+        let mut editor = Editor::open(&state, config).unwrap();
+        assert!(editor.backups(&state_file).unwrap().is_empty());
+        editor.text = "{\"debug\":true}\n".into();
+        state.game_dir = Some(dir.path().join("pts"));
+        assert!(editor.save(&mut state, &state_file).is_err());
+        assert_eq!(fs::read_to_string(&pts).unwrap(), "{\"debug\":false}\n");
+        state.game_dir = Some(dir.path().join("live"));
+        editor.save(&mut state, &state_file).unwrap();
+        assert_eq!(fs::read_to_string(&live).unwrap(), "{\"debug\":true}\n");
+        let backups = editor.backups(&state_file).unwrap();
+        assert_eq!(backups.len(), 1);
+        editor.text = editor.backup_text(&state_file, &backups[0]).unwrap();
+        editor.save(&mut state, &state_file).unwrap();
+        assert_eq!(fs::read_to_string(&live).unwrap(), "{\"debug\":false}\n");
+        assert_eq!(editor.backups(&state_file).unwrap().len(), 2);
+
+        editor.text = "{\"debug\":true}\n".into();
+        fs::write(&live, b"{\"disableScrollWrap\":true}\n").unwrap();
+        assert!(editor.save(&mut state, &state_file).is_err());
+        assert_eq!(
+            fs::read_to_string(live).unwrap(),
+            "{\"disableScrollWrap\":true}\n"
+        );
+    }
+
+    #[test]
+    fn links_at_the_config_data_directory_or_backup_path_cannot_redirect_edits() {
+        let dir = TempDir::new("in-game-link");
+        let config = CONFIGS[0];
+        let path = dir.write(&format!("game/Data/{}", config.file), b"{}");
+        let outside = dir.write("outside.json", b"{\"debug\":false}");
+        let state_file = dir.path().join("state/state.json");
+        let mut state = State {
+            game_dir: Some(dir.path().join("game")),
+            ..State::default()
+        };
+        let mut editor = Editor::open(&state, config).unwrap();
+        editor.text = "{\"debug\":true}".into();
+
+        fs::remove_file(&path).unwrap();
+        symlink(&outside, &path).unwrap();
+        assert!(matches!(
+            installed(&state).unwrap()[0].1,
+            Availability::Blocked
+        ));
+        assert!(Editor::open(&state, config).is_err());
+        assert!(editor.save(&mut state, &state_file).is_err());
+        assert_eq!(fs::read(&outside).unwrap(), b"{\"debug\":false}");
+
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&outside, &path).unwrap();
+        assert!(Editor::open(&state, config).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, b"{}").unwrap();
+        let real_data = dir.path().join("safe-data");
+        let data = dir.path().join("game/Data");
+        fs::rename(&data, &real_data).unwrap();
+        symlink(&real_data, &data).unwrap();
+        assert!(Editor::open(&state, config).is_err());
+        assert!(editor.save(&mut state, &state_file).is_err());
+        fs::remove_file(&data).unwrap();
+        fs::rename(real_data, data).unwrap();
+
+        fs::create_dir_all(state_file.parent().unwrap()).unwrap();
+        let remote = dir.path().join("outside-backups");
+        fs::create_dir(&remote).unwrap();
+        let backup_link = state_file.parent().unwrap().join("Backups");
+        symlink(&remote, &backup_link).unwrap();
+        assert!(editor.save(&mut state, &state_file).is_err());
+        assert_eq!(fs::read_dir(&remote).unwrap().count(), 0);
+        assert_eq!(fs::read(&path).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn editing_a_regular_deployed_copy_updates_the_library_and_keeps_redeploy_working() {
+        let dir = TempDir::new("in-game-copy");
+        let config = CONFIGS[0];
+        let source = dir.write(&format!("mod/Data/{}", config.file), b"{}");
+        let game = dir.path().join("game");
+        fs::create_dir_all(game.join("Data")).unwrap();
+        let state_file = dir.path().join("state/state.json");
+        let mut state = State {
+            game_dir: Some(game.clone()),
+            virtual_mode: false,
+            mods: vec![ModEntry {
+                name: "Example".into(),
+                source: dir.path().join("mod"),
+                enabled: true,
+                load_order: 0,
+                group: None,
+                deploy_name: None,
+                archive_list: Default::default(),
+            }],
+            ..State::default()
+        };
+        deploy::deploy(&mut state, &state_file).unwrap();
+        let mut editor = Editor::open(&state, config).unwrap();
+        editor.text = "{\"debug\":true}".into();
+        editor.save(&mut state, &state_file).unwrap();
+        assert_eq!(fs::read_to_string(source).unwrap(), editor.text);
+        deploy::deploy(&mut state, &state_file).unwrap();
+        assert_eq!(
+            fs::read_to_string(game.join("Data").join(config.file)).unwrap(),
+            editor.text
+        );
+    }
+}

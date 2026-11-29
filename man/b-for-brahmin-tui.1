@@ -71,10 +71,13 @@ Open the Settings page, grouped into the game install, Live, PTS, mods and deplo
 Open the About page: the app logo beside the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, bundles, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits. j/k scroll it.
 .TP
 .B A
-Open the Activity page: every deploy, undeploy, import, Trash move, BA2 build, file add, backup restore, tweak, Pip-Boy and INI save, profile action, mod list import, launch and branch switch, newest first, with failures marked and the first few specifics of each (files a deploy added, updated or removed, mods a profile turned on or off) indented under it. r refreshes it. The log is activity.jsonl next to the state file and keeps the newest 1000 entries.
+Open Activity under About. The log shows every deploy, undeploy, import, Trash move, BA2 build, file add, backup restore, tweak, Pip-Boy and INI save, profile action, mod list import, launch and branch switch, newest first, with failures marked and the first few specifics of each (files a deploy added, updated or removed, mods a profile turned on or off) indented under it. r refreshes it. The log is activity.jsonl next to the state file and keeps the newest 1000 entries.
+.TP
+.B C
+Open In-game config. The page lists the six supported mod configs under the active installation's Data folder. Missing or unsafe files cannot be edited. Enter or e edits the selected file in the configured external editor. r opens the latest backup for review. Saves validate the file, check for outside changes, and back up the original. Symlink deployments must use copies for this editor.
 .TP
 .B Tab, Shift-Tab
-Move to the next or previous page.
+Move to the next or previous page. The navigation shows the main sections on the first row and the current section's pages beneath it.
 .TP
 .B b
 On the Dashboard, switch between the Live game and the Public Test Server. Each branch keeps its own game folder, Proton prefix and record of deployed files; the mod library, load order, groups and profiles are shared.

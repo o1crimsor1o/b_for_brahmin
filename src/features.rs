@@ -7,17 +7,50 @@ use crate::tr;
 pub enum Frontend { Tui, Gui }
 impl Frontend { pub fn name(self) -> &'static str { match self { Self::Tui => "TUI", Self::Gui => "GUI" } } }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section { Dashboard, Mods, System, InGame, Settings, About }
+
+impl Section {
+    pub const ALL: [Self; 6] = [Self::Dashboard, Self::Mods, Self::System, Self::InGame, Self::Settings, Self::About];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => tr!("Game config (system)"),
+            _ => self.pages()[0].name(),
+        }
+    }
+
+    pub fn pages(self) -> &'static [Feature] {
+        use Feature::*;
+        match self {
+            Self::Dashboard => &[Dashboard],
+            Self::Mods => &[Mods, Groups, Profiles, Archives, Bundles, Conflicts],
+            Self::System => &[Tweaks, Pipboy, IniEditor],
+            Self::InGame => &[InGame],
+            Self::Settings => &[Settings, Themes, Backups],
+            Self::About => &[About, Activity],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups, Activity, Settings, Bundles, About }
+pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups, Activity, Settings, Bundles, About, InGame }
 
 impl Feature {
     /// Every feature, in navigation order.
-    pub const ALL: [Feature; 15] = [Feature::Dashboard, Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Tweaks, Feature::Pipboy, Feature::Themes, Feature::IniEditor, Feature::Archives, Feature::Conflicts, Feature::Backups, Feature::Activity, Feature::Settings, Feature::Bundles, Feature::About];
+    pub const ALL: [Feature; 16] = [
+        Feature::Dashboard,
+        Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Archives, Feature::Bundles, Feature::Conflicts,
+        Feature::Tweaks, Feature::Pipboy, Feature::IniEditor,
+        Feature::InGame,
+        Feature::Settings, Feature::Themes, Feature::Backups,
+        Feature::About, Feature::Activity,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard", Self::Mods => "Mods", Self::Groups => "Groups", Self::Profiles => "Profiles", Self::Tweaks => "Tweaks", Self::Pipboy => "Pip-Boy",
-            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings", Self::Bundles => "Bundles", Self::About => "About",
+            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings", Self::Bundles => "Bundles", Self::About => "About", Self::InGame => "In-game config",
         }
     }
     pub fn summary(self) -> &'static str {
@@ -36,6 +69,7 @@ impl Feature {
             Self::Activity => tr!("What the manager did, newest first"),
             Self::Settings => tr!("Paths, 7-Zip, deployment mode, where files are kept, and upkeep"),
             Self::Bundles => tr!("Pack several loose-file mods into one shared BA2"),
+            Self::InGame => tr!("Edit installed Fallout 76 mod configuration files"),
             Self::About => tr!("Version, build, install, helper programs and where files are kept"),
         }
     }
@@ -46,15 +80,12 @@ impl Feature {
             Self::Conflicts => "stat_conflicts", Self::Activity => "activity_log", Self::Settings => "settings", Self::Bundles => "mod_bundles",
             Self::Groups | Self::Themes | Self::Archives | Self::Backups => return self.title(),
             Self::About => return tr!("About"),
+            Self::InGame => return tr!("In-game config"),
         };
         crate::i18n::text(key, self.title())
     }
-    /// Position in [`Feature::ALL`]. The match is exhaustive on purpose: a new variant cannot compile until it gets a position here.
-    pub fn index(self) -> usize {
-        match self {
-            Self::Dashboard => 0, Self::Mods => 1, Self::Groups => 2, Self::Profiles => 3, Self::Tweaks => 4, Self::Pipboy => 5, Self::Themes => 6,
-            Self::IniEditor => 7, Self::Archives => 8, Self::Conflicts => 9, Self::Backups => 10, Self::Activity => 11, Self::Settings => 12, Self::Bundles => 13, Self::About => 14,
-        }
+    pub fn section(self) -> Section {
+        Section::ALL.into_iter().find(|section| section.pages().contains(&self)).expect("every feature has a section")
     }
     /// Whether a frontend offers this feature at all (see [`EXCEPTIONS`]).
     pub fn available(self, frontend: Frontend) -> bool { !EXCEPTIONS.iter().any(|(feature, missing_from, _)| *feature == self && *missing_from == frontend) }
@@ -84,10 +115,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_lists_every_feature_exactly_once_in_index_order() {
-        for (position, feature) in Feature::ALL.into_iter().enumerate() { assert_eq!(feature.index(), position, "{feature:?}"); }
-        let mut seen = std::collections::HashSet::new();
-        for feature in Feature::ALL { assert!(seen.insert(feature), "{feature:?} listed twice"); }
+    fn sections_list_every_page_once_in_navigation_order() {
+        let pages: Vec<_> = Section::ALL.into_iter().flat_map(Section::pages).copied().collect();
+        assert_eq!(pages, Feature::ALL);
+        let unique: std::collections::HashSet<_> = pages.into_iter().collect();
+        assert_eq!(unique.len(), Feature::ALL.len());
     }
 
     #[test]
