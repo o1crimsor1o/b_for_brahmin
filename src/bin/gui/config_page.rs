@@ -10,7 +10,6 @@ use b_for_brahmin_tui::{
     theme::Theme,
     tr, State,
 };
-use eframe::egui;
 use serde_json::Value;
 use std::{ops::Range, path::Path};
 
@@ -163,7 +162,7 @@ impl InGameEditor {
                                     Ok(text) => self.file.text = text,
                                     Err(error) => *notice = format!("{error:#}"),
                                 }
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -175,7 +174,8 @@ impl InGameEditor {
     }
 
     fn full_file(&mut self, ui: &mut egui::Ui, theme: &Theme) {
-        let mut layouter = |ui: &egui::Ui, text: &str, width: f32| {
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
+            let text = text.as_str();
             let mut job = egui::text::LayoutJob::default();
             let font = egui::FontId::monospace(15.0);
             for (range, token) in in_game::highlight(text) {
@@ -191,7 +191,7 @@ impl InGameEditor {
                 );
             }
             job.wrap.max_width = width;
-            ui.fonts(|fonts| fonts.layout_job(job))
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
         };
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add(
@@ -409,7 +409,7 @@ impl InGameEditor {
                                 addition.key = key.to_owned();
                                 addition.format = AddFormat::Value;
                                 addition.draft = kind.default().to_string();
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -615,7 +615,7 @@ fn limb_dropdown(ui: &mut egui::Ui, filter: &mut String) -> Option<String> {
                         .clicked()
                     {
                         chosen = Some(limb.to_owned());
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             });
