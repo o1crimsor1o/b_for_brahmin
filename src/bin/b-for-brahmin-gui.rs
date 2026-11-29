@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, RichText};
+use egui::{Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
 use b_for_brahmin_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
@@ -119,10 +119,10 @@ impl GuiApp {
     }
     /// Import what was dropped onto the window (folders, BA2s, ZIP/7z/RAR), and show a hint while files are dragged over it.
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
-        let (hovering, dropped): (usize, Vec<PathBuf>) = ctx.input(|input| (input.raw.hovered_files.len(), input.raw.dropped_files.iter().filter_map(|file| file.path.clone()).collect()));
+        let (hovering, dropped): (usize, Vec<PathBuf>) = ctx.input(|input| (input.raw.hovered_files.len(), input.raw.dropped_files.iter().map(|file| file.path().to_path_buf()).collect()));
         if hovering > 0 {
-            let screen = ctx.screen_rect();
-            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-hint")));
+            let screen = ctx.viewport_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-hint")));
             painter.rect_filled(screen, 0.0, Color32::from_black_alpha(170));
             painter.text(screen.center(), egui::Align2::CENTER_CENTER, if hovering == 1 { tr!("Drop to import it into the mod library\n(folders, .ba2, .zip, .7z, .rar)").to_string() } else { tr!("Drop to import these {hovering} into the mod library\n(folders, .ba2, .zip, .7z, .rar)", hovering) }, egui::FontId::proportional(22.0), Color32::WHITE);
         }
@@ -270,13 +270,15 @@ impl GuiApp {
 }
 
 impl eframe::App for GuiApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.fonts_for != Some(i18n::current()) { install_fonts(ctx, i18n::current()); ctx.style_mut(text_sizes); self.fonts_for = Some(i18n::current()); }
-        self.handle_dropped_files(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.fonts_for != Some(i18n::current()) { install_fonts(&ctx, i18n::current()); ctx.global_style_mut(text_sizes); self.fonts_for = Some(i18n::current()); }
+        self.handle_dropped_files(&ctx);
         if matches!(self.page, Feature::Tweaks | Feature::Pipboy) { self.watch_ini(); ctx.request_repaint_after(b_for_brahmin_tui::ini_docs::WATCH_INTERVAL); }
         let active = self.active_theme();
         if self.applied_theme.as_ref() != Some(&active) { ctx.set_visuals(theme_visuals(&active)); self.applied_theme = Some(active); }
-        egui::TopBottomPanel::top("nav").show(ctx, |ui| {
+        ui.set_style(ctx.global_style());
+        egui::Panel::top("nav").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.heading(tr!("B for brahmin"));
@@ -313,11 +315,11 @@ impl eframe::App for GuiApp {
             }
             ui.add_space(4.0);
         });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.notice); });
+        egui::Panel::bottom("status").show(ui, |ui| { ui.label(&self.notice); });
         let shown_notice = self.notice.clone();
-        egui::CentralPanel::default().show(ctx, |ui| self.show(ui, self.page));
-        self.attach_window(ctx);
-        self.config_editor(ctx);
+        egui::CentralPanel::default().show(ui, |ui| self.show(ui, self.page));
+        self.attach_window(&ctx);
+        self.config_editor(&ctx);
         // the status line is laid out before the page, so a notice the page set this frame needs one more frame to appear
         if self.notice != shown_notice { ctx.request_repaint(); }
     }
@@ -344,20 +346,30 @@ fn row_button_text(action: OrderAction) -> &'static str {
 
 /// The pages shown in the navigation bar, from the list both frontends share.
 /// A button that opens a list with a search field on top, for choosing from a long list; returns the key of the row clicked.
-fn search_picker<K: Clone>(ui: &mut egui::Ui, id: impl std::hash::Hash, shown: &str, query: &mut String, rows: &[(K, String)]) -> Option<K> {
+fn search_picker<K: Clone>(ui: &mut egui::Ui, id: impl egui::AsIdSalt, shown: &str, query: &mut String, rows: &[(K, String)]) -> Option<K> {
     let popup = ui.make_persistent_id(id);
     let button = ui.button(format!("{shown}  ⏷"));
-    if button.clicked() { query.clear(); ui.memory_mut(|memory| memory.toggle_popup(popup)); }
+    if button.clicked() { query.clear(); egui::Popup::toggle_id(ui.ctx(), popup); }
     let mut picked = None;
-    egui::popup_below_widget(ui, popup, &button, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-        ui.set_min_width(button.rect.width().max(320.0));
-        let field = ui.add(egui::TextEdit::singleline(query).hint_text(tr!("Type to search")).desired_width(f32::INFINITY));
-        if button.clicked() { field.request_focus(); }
-        let matching: Vec<&(K, String)> = rows.iter().filter(|(_, name)| search::matches(query, name)).collect();
-        ui.label(RichText::new(tr!("{shown} of {total}", shown = matching.len(), total = rows.len())).weak());
-        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| { for (key, name) in matching { if ui.selectable_label(false, name).clicked() { picked = Some(key.clone()); } } });
-    });
-    if picked.is_some() { ui.memory_mut(|memory| memory.close_popup()); }
+    egui::Popup::from_response(&button)
+        .id(popup)
+        .open_memory(None)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(button.rect.width().max(320.0));
+            let field = ui.add(egui::TextEdit::singleline(query).hint_text(tr!("Type to search")).desired_width(f32::INFINITY));
+            if button.clicked() { field.request_focus(); }
+            let matching: Vec<&(K, String)> = rows.iter().filter(|(_, name)| search::matches(query, name)).collect();
+            ui.label(RichText::new(tr!("{shown} of {total}", shown = matching.len(), total = rows.len())).weak());
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for (key, name) in matching {
+                    if ui.selectable_label(false, name).clicked() {
+                        picked = Some(key.clone());
+                    }
+                }
+            });
+        });
+    if picked.is_some() { egui::Popup::close_id(ui.ctx(), popup); }
     picked
 }
 #[cfg(test)]
@@ -408,9 +420,10 @@ impl GuiApp {
         let blocked = problems.iter().any(|problem| problem.error);
         let (mut keep, mut save) = (true, false);
         let title = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        egui::Window::new(tr!("Edit {name}", name = title)).id(egui::Id::new("config-editor")).default_size([720.0, 520.0]).show(ctx, |ui| {
+        egui::Window::new(tr!("Edit {name}", name = title)).id(egui::Id::unique("config-editor")).default_size([720.0, 520.0]).show(ctx, |ui| {
             ui.small(path.display().to_string());
-            let mut layouter = |ui: &egui::Ui, text: &str, wrap: f32| {
+            let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+                let text = text.as_str();
                 let mut job = egui::text::LayoutJob::default();
                 let font = egui::FontId::monospace(15.0);
                 for line in text.split_inclusive('\n') {
@@ -419,7 +432,7 @@ impl GuiApp {
                     if line.ends_with('\n') { job.append("\n", 0.0, egui::TextFormat { font_id: font.clone(), ..Default::default() }); }
                 }
                 job.wrap.max_width = wrap;
-                ui.fonts(|fonts| fonts.layout_job(job))
+                ui.fonts_mut(|fonts| fonts.layout_job(job))
             };
             egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
                 ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_width(f32::INFINITY).desired_rows(20).layouter(&mut layouter));
@@ -572,6 +585,7 @@ fn theme_visuals(theme: &Theme) -> egui::Visuals {
     let on_primary = readable(solid(theme.on_primary, theme.primary), primary, 4.5);
     let stroke = |color: Color32| egui::Stroke::new(1.0_f32, color);
     visuals.panel_fill = color32(theme.background);
+    visuals.weak_text_color = Some(readable(solid(theme.text_muted, theme.surface), lowest, 3.0));
     visuals.window_fill = color32(theme.surface);
     visuals.extreme_bg_color = raised;
     visuals.faint_bg_color = color32(theme.surface);
@@ -712,8 +726,8 @@ impl GuiApp {
             if ui.button(tr!("Import mod folder…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { if let Err(error) = self.import_folder(&path) { self.notice = tr!("Import failed: {error}", error = format!("{error:#}")); } } }
             ui.menu_button(tr!("Import standalone…"), |ui| {
                 let mut path = None;
-                if ui.button(tr!("File…")).clicked() { ui.close_menu(); path = rfd::FileDialog::new().pick_file(); }
-                if ui.button(tr!("Folder…")).clicked() { ui.close_menu(); path = rfd::FileDialog::new().pick_folder(); }
+                if ui.button(tr!("File…")).clicked() { ui.close(); path = rfd::FileDialog::new().pick_file(); }
+                if ui.button(tr!("Folder…")).clicked() { ui.close(); path = rfd::FileDialog::new().pick_folder(); }
                 if let Some(path) = path {
                     match library::import_standalone(&mut self.state, &self.state_file, &path) {
                         Ok(added) => self.after_add(added),
@@ -833,7 +847,7 @@ impl GuiApp {
                         let line_y = if slot == 0 { row_centers[0] - half_row } else { row_centers[slot - 1] + half_row };
                         ui.painter().hline(grid.response.rect.x_range(), line_y, egui::Stroke::new(2.0_f32, drag_color));
                         let name = self.state.mods.get(from).map(|entry| entry.name.clone()).unwrap_or_default();
-                        egui::Area::new(egui::Id::new("mod-drag-ghost")).order(egui::Order::Tooltip).fixed_pos(pointer + egui::vec2(16.0, 12.0)).interactable(false).show(&ctx, |ui| {
+                        egui::Area::new(egui::Id::unique("mod-drag-ghost")).order(egui::Order::Tooltip).fixed_pos(pointer + egui::vec2(16.0, 12.0)).interactable(false).show(&ctx, |ui| {
                             egui::Frame::popup(ui.style()).show(ui, |ui| { ui.label(tr!("{name}  ->  load order {target}", name, target = target + 1)); });
                         });
                         let visible = ui.clip_rect();
@@ -1496,7 +1510,7 @@ impl GuiApp {
         let color = session.color(target);
         let swatch = Color32::from_rgb(color.r, color.g, color.b);
         ui.add_space(6.0);
-        egui::Frame::none().fill(Color32::BLACK).inner_margin(18.0).rounding(6.0).show(ui, |ui| {
+        egui::Frame::NONE.fill(Color32::BLACK).inner_margin(18.0).corner_radius(6.0).show(ui, |ui| {
             ui.colored_label(swatch, RichText::new(format!("{}  *  76  *  2102", target.name().to_uppercase())).monospace().strong().size(18.0));
             ui.colored_label(swatch, RichText::new("STATUS  SPECIAL  PERKS  INV  DATA  MAP  RADIO").monospace());
             ui.colored_label(swatch, RichText::new("HP ■■■■■■■■▫▫   AP ■■■■■■▫▫▫▫   LEVEL 76").monospace());
@@ -1574,7 +1588,7 @@ impl GuiApp {
                                 ui.painter().rect_filled(rect, 3.0, solid(each.color(role), each.background));
                             }
                             let tag = if theme::is_builtin(&each.id) { "" } else { tr!(" (custom)") };
-                            let label = egui::SelectableLabel::new(each.id == selected_id, RichText::new(format!("{}{tag}", each.name)).size(17.0));
+                            let label = egui::Button::selectable(each.id == selected_id, RichText::new(format!("{}{tag}", each.name)).size(17.0));
                             if ui.add_sized([ui.available_width(), 28.0], label).clicked() { pick = Some(each.id.clone()); }
                         });
                     }
@@ -1638,7 +1652,7 @@ fn install_fonts(ctx: &egui::Context, language: i18n::Language) {
         let lang = match language { i18n::Language::Japanese => "ja", i18n::Language::Korean => "ko", i18n::Language::ChineseTraditional => "zh-tw", _ => "zh-cn" };
         let file = std::process::Command::new("fc-match").args(["-f", "%{file}", &format!("sans-serif:lang={lang}")]).output().ok().filter(|output| output.status.success()).map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).into_owned()));
         if let Some(bytes) = file.and_then(|file| fs::read(file).ok()) {
-            fonts.font_data.insert("cjk".into(), egui::FontData::from_owned(bytes));
+            fonts.font_data.insert("cjk".into(), egui::FontData::from_owned(bytes).into());
             for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] { fonts.families.entry(family).or_default().push("cjk".into()); }
         }
     }
@@ -1679,6 +1693,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn stamp() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|value| value.as_nanos()).unwrap_or_default() }
 #[cfg(test)]
 mod gui_feature_tests {
+    fn run_test_frame(
+        ctx: &egui::Context,
+        input: egui::RawInput,
+        draw: impl FnMut(&mut egui::Ui),
+    ) -> egui::FullOutput {
+        let mut output = ctx.run_ui(input, draw);
+        // Headless tests inspect shapes without uploading any textures.
+        output.textures_delta.clear();
+        output
+    }
+
     use super::*;
     use b_for_brahmin_tui::{archive, ModEntry};
     use b_for_brahmin_tui::archive::validate_archive_path;
@@ -1695,7 +1720,7 @@ mod gui_feature_tests {
                 ..Default::default()
             };
             self.frame += 1;
-            let _ = self.ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Mods)); });
+            let _ = run_test_frame(&self.ctx, input, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Mods)); });
         }
     }
     fn moved(position: egui::Pos2) -> egui::Event { egui::Event::PointerMoved(position) }
@@ -1735,7 +1760,7 @@ mod gui_feature_tests {
         assert!(app.open_ba2_text("rock.nif").is_err(), "only text entries open");
         app.open_ba2_text(&name).unwrap();
         let ctx = egui::Context::default();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        let _ = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Archives)); });
         assert!(app.ba2_edit.is_some(), "drawing the page keeps the open text");
         app.ba2_edit.as_mut().unwrap().1 = "[A]\nx=2\n".into();
         app.save_ba2_text().unwrap();
@@ -1765,10 +1790,10 @@ mod gui_feature_tests {
         app.preview_ba2_entry(&name).unwrap();
         assert!(app.notice.contains("BC1 4x4"), "{}", app.notice);
         let ctx = egui::Context::default();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        let _ = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Archives)); });
         assert_eq!(app.preview_texture.as_ref().map(|(view, _)| *view), Some(preview::View::Color), "the texture is uploaded when drawn");
         app.preview_view = preview::View::Alpha;
-        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        let _ = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Archives)); });
         assert_eq!(app.preview_texture.as_ref().map(|(view, _)| *view), Some(preview::View::Alpha), "switching the view uploads it again");
     }
 
@@ -1786,7 +1811,7 @@ mod gui_feature_tests {
         let name = app.ba2_entries[0].clone();
         app.preview_ba2_entry(&name).unwrap();
         let ctx = egui::Context::default();
-        let frame = |app: &mut GuiApp, events: Vec<egui::Event>| { let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))), events, ..Default::default() }; let _ = ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); }); };
+        let frame = |app: &mut GuiApp, events: Vec<egui::Event>| { let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))), events, ..Default::default() }; let _ = run_test_frame(&ctx, input, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Archives)); }); };
         frame(&mut app, vec![]);
         assert_eq!(app.mesh_texture.as_ref().map(|(camera, _)| *camera), Some(mesh::Camera::default()), "drawn with the starting view");
         // the mesh image sits under the heading row; drag across its middle
@@ -1813,7 +1838,7 @@ mod gui_feature_tests {
         app.preview_ba2_entry(&name).unwrap();
         assert!(app.notice.contains("rest pose"), "{}", app.notice);
         let ctx = egui::Context::default();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); });
+        let _ = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Archives)); });
         assert_eq!(app.anim_texture.as_ref().map(|(drawn, _)| drawn.1), Some(0), "frame 0 is drawn");
         app.inspect_ba2(0).unwrap();
         assert!(app.ba2_anim.is_none() && app.anim_texture.is_none(), "inspecting again clears it");
@@ -1830,7 +1855,7 @@ mod gui_feature_tests {
         app.config_edit = Some((file.clone(), configs::Kind::Json, "{\"a\": }".into()));
         app.state.profiles.push(b_for_brahmin_tui::Profile { name: "No mods".into(), enabled: Vec::new(), order: Vec::new(), settings: None, branch: None });
         let ctx = egui::Context::default();
-        for _ in 0..2 { let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::TopBottomPanel::top("nav").show(ctx, |ui| { let _ = &ui; }); app.attach_window(ctx); app.config_editor(ctx); }); }
+        for _ in 0..2 { let _ = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::Panel::top("nav").show(ui, |ui| { let _ = &ui; }); app.attach_window(ui.ctx()); app.config_editor(ui.ctx()); }); }
         assert!(app.config_edit.is_some() && app.attach.is_some(), "both stay open until closed");
         assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\": 1}", "nothing is written by drawing");
     }
@@ -1842,8 +1867,8 @@ mod gui_feature_tests {
         app.open(Feature::Themes);
         let ctx = egui::Context::default();
         let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), ..Default::default() };
-        let _ = ctx.run(input(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Themes)); });
-        let output = ctx.run(input(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Themes)); });
+        let _ = run_test_frame(&ctx, input(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Themes)); });
+        let output = run_test_frame(&ctx, input(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Themes)); });
         let mut texts = Vec::new();
         let mut widest_highlight: f32 = 0.0;
         for clipped in &output.shapes {
@@ -1889,7 +1914,7 @@ mod gui_feature_tests {
         app.ba2_listed = Some("Voices.ba2".into());
         let ctx = egui::Context::default();
         let started = std::time::Instant::now();
-        for _ in 0..3 { let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Archives)); }); }
+        for _ in 0..3 { let _ = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Archives)); }); }
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "three frames took {:?}", started.elapsed());
     }
 
@@ -1954,7 +1979,7 @@ mod gui_feature_tests {
         app.state.mods[1].enabled = false;
         let ctx = egui::Context::default();
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() };
-        let output = ctx.run(input, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Dashboard)); });
+        let output = run_test_frame(&ctx, input, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Dashboard)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         for expected in ["1 of 2 enabled", "Open Mods", "Open Groups", "Open Profiles"] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
     }
@@ -1967,12 +1992,22 @@ mod gui_feature_tests {
         fs::write(sandbox.0.join("drop/Rocks/rock.nif"), "mesh").unwrap();
         fs::write(sandbox.0.join("drop/readme.txt"), "x").unwrap();
         let ctx = egui::Context::default();
-        let dropped = ["drop/Rocks", "drop/readme.txt"].map(|path| egui::DroppedFile { path: Some(sandbox.0.join(path)), ..Default::default() }).to_vec();
-        let _ = ctx.run(egui::RawInput { dropped_files: dropped, ..Default::default() }, |ctx| app.handle_dropped_files(ctx));
+        #[derive(Debug)]
+        struct DroppedPath(PathBuf);
+        impl egui::DroppedFile for DroppedPath {
+            fn path(&self) -> &Path { &self.0 }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                fs::read(&self.0).map_err(|error| error.to_string())
+            }
+        }
+        let dropped = ["drop/Rocks", "drop/readme.txt"].into_iter()
+            .map(|path| std::sync::Arc::new(DroppedPath(sandbox.0.join(path))) as egui::DroppedFileHandle)
+            .collect();
+        let _ = run_test_frame(&ctx, egui::RawInput { dropped_files: dropped, ..Default::default() }, |ui| app.handle_dropped_files(ui.ctx()));
         assert!(app.notice.starts_with("Imported Rocks. Not imported: readme.txt"), "{}", app.notice);
         assert_eq!(app.page, Feature::Mods);
         assert!(sandbox.0.join("state/f76manager-mods/Rocks/rock.nif").is_file());
-        let _ = ctx.run(egui::RawInput { hovered_files: vec![egui::HoveredFile::default()], ..Default::default() }, |ctx| app.handle_dropped_files(ctx));
+        let _ = run_test_frame(&ctx, egui::RawInput { hovered_files: vec![egui::HoveredFile::default()], ..Default::default() }, |ui| app.handle_dropped_files(ui.ctx()));
         assert_eq!(app.state.mods.len(), 1, "hovering imports nothing");
     }
 
@@ -2021,7 +2056,7 @@ mod gui_feature_tests {
         assert_eq!(app.activity.len(), 1);
         assert!(!app.activity[0].ok && app.activity[0].action == "Launch");
         let ctx = egui::Context::default();
-        let output = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Activity)); });
+        let output = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Activity)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         assert!(texts.iter().any(|text| text == "Launch FAILED"), "{texts:?}");
     }
@@ -2037,10 +2072,10 @@ mod gui_feature_tests {
         app.open(Feature::InGame);
         let ctx = egui::Context::default();
         let render = |app: &mut GuiApp| {
-            let output = ctx.run(egui::RawInput {
+            let output = run_test_frame(&ctx, egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 850.0))),
                 ..Default::default()
-            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::InGame)); });
+            }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::InGame)); });
             output.shapes.iter().filter_map(|clipped| match &clipped.shape {
                 egui::Shape::Text(text) => Some(text.galley.text().to_owned()), _ => None
             }).collect::<Vec<_>>()
@@ -2062,11 +2097,11 @@ mod gui_feature_tests {
         let mut app = sandbox.app(&[]);
         app.open(Feature::About);
         let ctx = egui::Context::default();
-        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1400.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::About)); });
+        let output = run_test_frame(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1400.0))), ..Default::default() }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::About)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         for expected in ["This build", "Version", "Built", "Where the manager keeps its files", "Credits", "Desktop (GUI)", about::UPSTREAM] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
         assert!(app.logo.is_some(), "the logo texture is loaded");
-        assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill_texture_id != egui::TextureId::default())), "the logo is drawn");
+        assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill_texture_id() != egui::TextureId::default())), "the logo is drawn");
     }
 
     #[test]
@@ -2075,7 +2110,7 @@ mod gui_feature_tests {
         let mut app = sandbox.app(&[]);
         app.open(Feature::Settings);
         let ctx = egui::Context::default();
-        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Settings)); });
+        let output = run_test_frame(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Settings)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         for setting in Setting::ALL { assert!(texts.iter().any(|text| text == setting.label()), "{} missing", setting.label()); }
         fs::create_dir_all(sandbox.0.join("game/Data")).unwrap();
@@ -2097,15 +2132,15 @@ mod gui_feature_tests {
         assert!(app.notice.starts_with("Created the bundle Scenery and added Rocks"), "{}", app.notice);
         app.open(Feature::Bundles);
         let ctx = egui::Context::default();
-        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Bundles)); });
+        let output = run_test_frame(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Bundles)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         for expected in ["Scenery • 1 member(s) • not built yet", "Rocks (enabled)", "Build", "Dissolve…"] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
         app.bundle_query = "nothing like it".into();
-        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.bundles_page(ui)); });
+        let output = run_test_frame(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.bundles_page(ui)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
         assert!(!texts.iter().any(|text| text.starts_with("Scenery •")), "the search hides bundles that do not match: {texts:?}");
         app.bundle_query = "rocks".into();
-        let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.bundles_page(ui)); });
+        let output = run_test_frame(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.bundles_page(ui)); });
         assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().starts_with("Scenery •"))), "a member's name finds its bundle");
         let result = bundles::build(&mut app.state, &app.state_file, "Scenery");
         app.bundle_result(result);
@@ -2120,8 +2155,8 @@ mod gui_feature_tests {
         let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         let draw = |ctx: &egui::Context, query: &mut String, events: Vec<egui::Event>| {
             let mut picked = None;
-            let output = ctx.run(egui::RawInput { screen_rect: screen, events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| { let id = ui.make_persistent_id("picker"); ui.memory_mut(|memory| memory.open_popup(id)); picked = search_picker(ui, "picker", "Choose", query, &rows); });
+            let output = run_test_frame(ctx, egui::RawInput { screen_rect: screen, events, ..Default::default() }, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| { let id = ui.make_persistent_id("picker"); egui::Popup::open_id(ui.ctx(), id); picked = search_picker(ui, "picker", "Choose", query, &rows); });
             });
             let texts: Vec<(String, egui::Pos2)> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some((text.galley.text().to_string(), text.pos)), _ => None }).collect();
             (picked, texts)
@@ -2272,14 +2307,14 @@ mod gui_feature_tests {
         // a character missing from the fonts is drawn as an empty box, as the old move-up and move-down arrows were
         let ctx = egui::Context::default();
         install_fonts(&ctx, i18n::Language::English);
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let _ = run_test_frame(&ctx, egui::RawInput::default(), |_| {});
         let source = include_str!("b-for-brahmin-gui.rs");
         let tests_start = source.find("#[cfg(test)]").unwrap_or(source.len());
         let mut missing: Vec<char> = source[..tests_start].chars().filter(|c| !c.is_ascii()).collect();
         missing.sort(); missing.dedup();
-        missing.retain(|c| ![egui::FontId::proportional(15.0), egui::FontId::monospace(15.0)].iter().all(|font| ctx.fonts(|fonts| fonts.has_glyph(font, *c))));
+        missing.retain(|c| ![egui::FontId::proportional(15.0), egui::FontId::monospace(15.0)].iter().all(|font| ctx.fonts_mut(|fonts| fonts.has_glyph(font, *c))));
         assert!(missing.is_empty(), "no glyph for {missing:?}");
-        for action in OrderAction::ALL { assert!(ctx.fonts(|fonts| fonts.has_glyphs(&egui::FontId::proportional(15.0), row_button_text(action))), "{action:?}"); }
+        for action in OrderAction::ALL { assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::proportional(15.0), row_button_text(action))), "{action:?}"); }
     }
 
     #[test]
@@ -2287,11 +2322,11 @@ mod gui_feature_tests {
         // Japanese, Korean and Chinese use a system font loaded at run time (install_fonts); the others must work with egui's own
         let ctx = egui::Context::default();
         install_fonts(&ctx, i18n::Language::English);
-        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let _ = run_test_frame(&ctx, egui::RawInput::default(), |_| {});
         for (language, catalog) in i18n::ui_catalogs().into_iter().filter(|(language, _)| !language.needs_cjk_font()) {
             let mut missing: Vec<char> = catalog.values().flat_map(|text| text.chars()).filter(|c| !c.is_ascii()).collect();
             missing.sort(); missing.dedup();
-            missing.retain(|c| !ctx.fonts(|fonts| fonts.has_glyph(&egui::FontId::proportional(15.0), *c)));
+            missing.retain(|c| !ctx.fonts_mut(|fonts| fonts.has_glyph(&egui::FontId::proportional(15.0), *c)));
             assert!(missing.is_empty(), "{language:?}: no glyph for {missing:?}");
         }
     }
@@ -2346,7 +2381,7 @@ mod gui_feature_tests {
         assert_eq!(rock.winner.as_deref(), Some("Second"));
 
         let headless = Headless::new();
-        for _ in 0..2 { let _ = headless.ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::Conflicts)); }); }
+        for _ in 0..2 { let _ = run_test_frame(&headless.ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), ..Default::default() }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Conflicts)); }); }
 
         app.conflict_make_winner(&rock.path, "First");
         assert_eq!(order(&app), "Second First");

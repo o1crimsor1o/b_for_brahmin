@@ -14,6 +14,7 @@ replaces=('f76manager')
 optdepends=('7zip: import .7z and .rar mod archives'
             'mpv: play sounds from archives (or ffmpeg)'
             'ffmpeg: play sounds from archives (or mpv)'
+            'zenity: desktop message dialogs and fallback file pickers'
             'noto-fonts-cjk: Japanese, Korean and Chinese text in the desktop interface')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')

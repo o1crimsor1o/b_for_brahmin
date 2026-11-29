@@ -745,7 +745,7 @@ impl App {
 fn cached_mod_size(app: &App, source: &Path) -> Option<u64> { app.mod_sizes.borrow_mut().get(source) }
 /// Hand `text` to `$VISUAL`/`$EDITOR` (vi when neither is set) in a temporary file named with `extension`, and return what the editor
 /// saved. The terminal leaves the alternate screen while the editor runs.
-fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal: &mut Terminal<B>, text: &str, extension: &str) -> Result<String> {
+fn edit_externally<B: ratatui::backend::Backend<Error: Send + Sync + 'static> + io::Write>(app: &App, terminal: &mut Terminal<B>, text: &str, extension: &str) -> Result<String> {
     let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
     let mut parts = editor.split_whitespace();
     let executable = parts.next().context(tr!("VISUAL/EDITOR is empty"))?;
@@ -784,7 +784,7 @@ fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal
     let _ = fs::remove_file(&temp);
     edited.context(tr!("editor removed its temporary file"))
 }
-fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
+fn edit_ini_external<B: ratatui::backend::Backend<Error: Send + Sync + 'static> + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
     let _ = app.ini_file.as_ref().context(tr!("open Fallout76Custom.ini or Fallout76Prefs.ini first"))?;
     app.reload_ini_if_changed()?;
     let contents = edit_externally(app, terminal, &app.ini_content.clone(), "ini")?;
@@ -793,7 +793,7 @@ fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, te
 }
 /// `e` in the attach picker: edit the highlighted INI or JSON file in the external editor. It is saved (after a backup) only when it is
 /// well formed; otherwise the edit is kept and the next `e` starts from it, so nothing typed is lost.
-fn edit_in_game<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>, restore: bool) -> Result<()> {
+fn edit_in_game<B: ratatui::backend::Backend<Error: Send + Sync + 'static> + io::Write>(app: &mut App, terminal: &mut Terminal<B>, restore: bool) -> Result<()> {
     let config = in_game::CONFIGS[app.selected.min(in_game::CONFIGS.len() - 1)];
     let mut editor = if app.in_game_draft.as_ref().is_some_and(|draft| draft.config == config && !restore) {
         app.in_game_draft.take().unwrap()
@@ -836,7 +836,7 @@ fn save_in_game(app: &mut App, mut editor: in_game::Editor) {
     }
 }
 
-fn edit_attached_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
+fn edit_attached_external<B: ratatui::backend::Backend<Error: Send + Sync + 'static> + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
     let picker = app.picker.as_ref().context(tr!("no files are being picked"))?;
     let relative = picker.choices.get(picker.selected).filter(|choice| !choice.directory).context(tr!("no file is selected"))?.path.clone();
     let path = library::attached_root(&app.state, &app.state_file).join(&relative);
@@ -855,7 +855,7 @@ fn edit_attached_external<B: ratatui::backend::Backend + io::Write>(app: &mut Ap
     Ok(())
 }
 /// `e` on the BA2 page: open the selected text entry in the external editor and repack the archive with the result.
-fn edit_ba2_entry_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
+fn edit_ba2_entry_external<B: ratatui::backend::Backend<Error: Send + Sync + 'static> + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
     let (index, name) = app.selected_ba2_text_entry()?;
     let text = ba2edit::read_text(&app.state.mods[index].source, &name)?;
     let extension = Path::new(&name.replace('\\', "/")).extension().map(|ext| ext.to_string_lossy().to_lowercase()).unwrap_or_else(|| "txt".into());
