@@ -43,6 +43,10 @@ Click a mod's name on the Mods page for what it contains (files by top folder, s
 Attach… on a mod row lists the files in the Data folder of the mod library; tick the config files the mod needs and they are linked into the game while it is enabled. Edit opens an INI or JSON file in an editor with syntax colors that refuses to save while the file has errors. The Mod library setting moves the library (new installs use ~/fo76mods). The Backups page has tick boxes to delete several backups at once. With saved profiles, a list next to Launch game picks the launch setup whose mods and settings are loaded and deployed before the game starts.
 .PP
 On the Profiles page, Rename edits the name on the profile's row (Enter or Save name), and each profile has a Live/PTS list: a profile for one install switches to it when loaded or launched.
+.SH NAVIGATION
+Mods contains Groups, Profiles, Archives, Bundles, and Conflicts. Game config (system) contains Tweaks, Pip-Boy colors, and the INI editor. Activity is under About. Themes and Backups are under Settings.
+.P
+In-game config detects six supported mod configs in the active installation's Data folder and disables editing for missing or unsafe files. Edit offers fields with toggles, sliders, choices, and list or rule editing. Full file offers highlighted JSON or JSON5. Save validates the format and known options, checks for outside changes, and backs up the original. Use the editor's Backups menu to review and restore older versions. VATS limb choices come from the body part reference linked in the editor.
 .SH SHARED DATA
 The GUI reads and writes the same XDG application state and mod library as the TUI. An advisory lock permits only one interface to access manager state at a time.
 .SH SEE ALSO

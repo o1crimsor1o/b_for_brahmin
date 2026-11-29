@@ -4,8 +4,12 @@ use fs2::FileExt;
 use b_for_brahmin_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
 use std::{fs, path::{Path, PathBuf}};
 use b_for_brahmin_tui::tr;
-use b_for_brahmin_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, groups, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
-use b_for_brahmin_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
+use b_for_brahmin_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, in_game, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, groups, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
+use b_for_brahmin_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Section}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
+
+#[path = "gui/config_page.rs"]
+mod config_page;
+use config_page::InGameEditor;
 
 struct GuiApp {
     state: State, state_file: PathBuf, _state_lock: fs::File, page: Feature, notice: String,
@@ -45,6 +49,7 @@ struct GuiApp {
     attach: Option<(usize, Vec<attached::Choice>)>,
     /// The config editor window: the file, its kind and the text being edited.
     config_edit: Option<(PathBuf, configs::Kind, String)>,
+    in_game_editor: Option<InGameEditor>,
     /// Backups ticked for deletion, and whether the delete is waiting for a confirmation.
     backup_marked: std::collections::BTreeSet<usize>, confirm_delete_backups: bool, /// The Backups folder's size, read with the list.
     backup_total: u64,
@@ -77,7 +82,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, in_game_editor: None, backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -272,11 +277,9 @@ impl eframe::App for GuiApp {
         let active = self.active_theme();
         if self.applied_theme.as_ref() != Some(&active) { ctx.set_visuals(theme_visuals(&active)); self.applied_theme = Some(active); }
         egui::TopBottomPanel::top("nav").show(ctx, |ui| {
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.heading(tr!("B for brahmin")); ui.separator();
-                for feature in nav_features() {
-                    if ui.selectable_label(self.page == feature, feature.name()).on_hover_text(feature.summary()).clicked() { self.open(feature); }
-                }
+                ui.heading(tr!("B for brahmin"));
                 ui.separator();
                 if !self.state.profiles.is_empty() {
                     let current = self.state.launch_setup.clone();
@@ -289,6 +292,26 @@ impl eframe::App for GuiApp {
                 }
                 if ui.button(tr!("Launch game")).on_hover_text(tr!("Deploy any queued changes, then start Fallout 76 (Live or PTS, whichever the game folder is) through Steam")).clicked() { self.launch_game(launch::spawn_detached); }
             });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                for section in Section::ALL {
+                    if ui.selectable_label(self.page.section() == section, section.name()).clicked() && self.page.section() != section {
+                        self.open(section.pages()[0]);
+                    }
+                }
+            });
+            let pages = self.page.section().pages();
+            if pages.len() > 1 {
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for &feature in pages {
+                        if ui.selectable_label(self.page == feature, feature.name()).on_hover_text(feature.summary()).clicked() { self.open(feature); }
+                    }
+                });
+            }
+            ui.add_space(4.0);
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.notice); });
         let shown_notice = self.notice.clone();
@@ -337,7 +360,8 @@ fn search_picker<K: Clone>(ui: &mut egui::Ui, id: impl std::hash::Hash, shown: &
     if picked.is_some() { ui.memory_mut(|memory| memory.close_popup()); }
     picked
 }
-fn nav_features() -> Vec<Feature> { Feature::for_frontend(Frontend::Gui) }
+#[cfg(test)]
+fn nav_features() -> Vec<Feature> { Section::ALL.into_iter().flat_map(Section::pages).copied().collect() }
 
 impl GuiApp {
     /// The files of the library's Data folder offered to a mod: tick the ones it needs, edit INI and JSON files, save.
@@ -423,7 +447,7 @@ impl GuiApp {
             Feature::Settings => { self.settings = settings::values(&self.state, &self.state_file); self.pending_setting = None; }
             Feature::Bundles => self.pending_dissolve = None,
             Feature::Mods => self.pending_remove = None,
-            Feature::Dashboard | Feature::Groups | Feature::Profiles | Feature::Archives | Feature::About => {}
+            Feature::Dashboard | Feature::Groups | Feature::Profiles | Feature::Archives | Feature::About | Feature::InGame => {}
         }
     }
     /// No wildcard arm: a feature added to the shared list does not compile until this frontend draws it.
@@ -436,8 +460,56 @@ impl GuiApp {
             Feature::Settings => self.settings_page(ui),
             Feature::Bundles => self.bundles_page(ui),
             Feature::About => self.about_page(ui),
+            Feature::InGame => self.in_game_page(ui),
         }
     }
+    fn in_game_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading(Feature::InGame.name());
+        ui.add_space(8.0);
+        if let Some(mut editor) = self.in_game_editor.take() {
+            let theme = self.active_theme();
+            if editor.show(ui, &mut self.state, &self.state_file, &mut self.notice, &theme) {
+                self.in_game_editor = Some(editor);
+            }
+            return;
+        }
+        if let Ok(data) = self.state.data_dir() {
+            ui.small(data.display().to_string());
+        }
+        let entries = match in_game::installed(&self.state) {
+            Ok(entries) => entries,
+            Err(error) => {
+                ui.label(format!("{error:#}"));
+                in_game::CONFIGS.into_iter().map(|config| (config, in_game::Availability::Missing)).collect()
+            }
+        };
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (config, availability) in entries {
+                ui.group(|ui| {
+                    let available = availability.path().is_some();
+                    ui.add_enabled_ui(available, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(config.name);
+                            if ui.button(tr!("Edit")).clicked() {
+                                match in_game::Editor::open(&self.state, config) {
+                                    Ok(file) => self.in_game_editor = Some(InGameEditor::new(file)),
+                                    Err(error) => self.notice = format!("{error:#}"),
+                                }
+                            }
+                        });
+                        ui.monospace(config.file);
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak(availability.label());
+                        ui.hyperlink_to(tr!("Source"), config.source);
+                    });
+                });
+                ui.add_space(4.0);
+            }
+        });
+    }
+
     fn refresh_health(&mut self, scan: health::Scan) { self.health = health::check(&self.state, &self.state_file, scan); self.downloads = downloads::pending(&self.state); }
     fn backups_dir(&self) -> PathBuf { self.state_file.parent().unwrap_or(Path::new(".")).join("Backups") }
     fn active_theme(&self) -> Theme { self.edit_theme.clone().unwrap_or_else(|| theme::find_or_default(&self.themes, self.state.active_theme_id()).clone()) }
@@ -1955,6 +2027,36 @@ mod gui_feature_tests {
     }
 
     #[test]
+    fn in_game_lists_installed_and_missing_configs_and_draws_structured_controls() {
+        let sandbox = Sandbox::new("in-game");
+        let mut app = sandbox.app(&[]);
+        let data = sandbox.0.join("game/Data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("BetterInventoryConfig.json"), r#"{"debug": false}"#).unwrap();
+        app.state.game_dir = Some(sandbox.0.join("game"));
+        app.open(Feature::InGame);
+        let ctx = egui::Context::default();
+        let render = |app: &mut GuiApp| {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 850.0))),
+                ..Default::default()
+            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.show(ui, Feature::InGame)); });
+            output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()), _ => None
+            }).collect::<Vec<_>>()
+        };
+        let texts = render(&mut app);
+        for expected in ["Better Inventory", "Installed", "File missing", "Invent-O-Matic Stash", "VATS Target Limb Priorities"] {
+            assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}");
+        }
+        app.in_game_editor = Some(InGameEditor::new(in_game::Editor::open(&app.state, in_game::CONFIGS[0]).unwrap()));
+        let texts = render(&mut app);
+        for expected in ["Show mod debug output", "Add setting", "Check format and values", "Full file"] {
+            assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}");
+        }
+    }
+
+    #[test]
     fn the_about_page_shows_the_logo_and_the_shared_sections() {
         let sandbox = Sandbox::new("about");
         let mut app = sandbox.app(&[]);
@@ -2133,8 +2235,8 @@ mod gui_feature_tests {
 
     #[test]
     fn the_navigation_offers_every_feature_the_shared_list_requires() {
-        assert_eq!(nav_features(), Feature::for_frontend(Frontend::Gui));
-        assert_eq!(nav_features().len() + b_for_brahmin_tui::features::EXCEPTIONS.iter().filter(|(_, frontend, _)| *frontend == Frontend::Gui).count(), Feature::ALL.len());
+        assert!(Feature::for_frontend(b_for_brahmin_tui::features::Frontend::Gui).into_iter().all(|feature| nav_features().contains(&feature)));
+        assert_eq!(nav_features().len() + b_for_brahmin_tui::features::EXCEPTIONS.iter().filter(|(_, frontend, _)| *frontend == b_for_brahmin_tui::features::Frontend::Gui).count(), Feature::ALL.len());
     }
 
     #[test]

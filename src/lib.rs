@@ -15,6 +15,8 @@ pub mod ba2;
 pub mod ba2edit;
 pub mod conflicts;
 pub mod configs;
+pub mod in_game;
+mod safe_files;
 pub mod deploy;
 pub mod details;
 pub mod downloads;

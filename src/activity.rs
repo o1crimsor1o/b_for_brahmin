@@ -7,7 +7,7 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
 pub const MAX: usize = 2000;
 pub const KEEP: usize = 1000;
@@ -51,16 +51,23 @@ pub fn record_with(state_file: &Path, action: &str, ok: bool, detail: &str, mut 
 
 fn append(state_file: &Path, entry: Entry) -> Result<()> {
     let path = log_path(state_file);
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
-    // A line cut short by a crash would swallow this entry, so start a fresh line when the last one is unfinished.
-    let unfinished = fs::read(&path).map(|bytes| bytes.last().is_some_and(|last| *last != b'\n')).unwrap_or(false);
-    let mut file = fs::OpenOptions::new().create(true).append(true).open(&path)?;
-    if unfinished { writeln!(file)?; }
-    writeln!(file, "{}", serde_json::to_string(&entry)?)?;
-    drop(file);
-    let text = fs::read_to_string(&path)?;
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() > MAX { crate::atomic_write(&path, (lines[lines.len() - KEEP..].join("\n") + "\n").as_bytes())?; }
+    let folder = crate::safe_files::Folder::open(path.parent().unwrap_or(Path::new(".")), true)?;
+    let name = path.file_name().expect("activity log has a filename");
+    let mut line = serde_json::to_string(&entry)?;
+    line.push('\n');
+    match folder.read(name) {
+        Ok(bytes) => {
+            let mut updated = String::from_utf8(bytes.clone())?;
+            // A line cut short by a crash would swallow this entry.
+            if !updated.is_empty() && !updated.ends_with('\n') { updated.push('\n'); }
+            updated.push_str(&line);
+            let lines: Vec<&str> = updated.lines().collect();
+            if lines.len() > MAX { updated = lines[lines.len() - KEEP..].join("\n") + "\n"; }
+            folder.replace(name, &bytes, updated.as_bytes())?;
+        }
+        Err(error) if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) => folder.create(name, line.as_bytes())?,
+        Err(error) => return Err(error),
+    }
     Ok(())
 }
 
@@ -77,7 +84,9 @@ pub fn logged_with<T>(state_file: &Path, action: &str, result: Result<T>, descri
 
 /// The newest `limit` entries, newest first. Lines that cannot be read (a crash mid-write) are skipped.
 pub fn recent(state_file: &Path, limit: usize) -> Vec<Entry> {
-    let text = fs::read_to_string(log_path(state_file)).unwrap_or_default();
+    let path = log_path(state_file);
+    let text = path.parent().and_then(|parent| crate::safe_files::Folder::open(parent, false).ok())
+        .and_then(|folder| folder.read(path.file_name()?).ok()).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
     text.lines().rev().filter_map(|line| serde_json::from_str(line).ok()).take(limit).collect()
 }
 
@@ -100,6 +109,7 @@ pub fn format_time(at: u64) -> String {
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+    use std::{fs, io::Write};
 
     #[test]
     fn specifics_are_kept_with_an_entry_up_to_a_limit_and_old_logs_still_read() {
@@ -129,6 +139,18 @@ mod tests {
         assert_eq!(entries.iter().map(|entry| (entry.action.as_str(), entry.ok, entry.detail.as_str())).collect::<Vec<_>>(), [("Launch", false, "steam missing"), ("Deploy", true, "Deployed 3 files")]);
         assert!(entries[0].line().contains("  Launch FAILED  steam missing"), "{}", entries[0].line());
         assert_eq!(recent(&state_file, 1).len(), 1);
+    }
+
+    #[test]
+    fn an_activity_log_symlink_cannot_receive_writes() {
+        let dir = TempDir::new("activity-link");
+        let state_file = dir.path().join("state/state.json");
+        let outside = dir.write("outside.txt", b"keep me");
+        fs::create_dir_all(state_file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, log_path(&state_file)).unwrap();
+        record(&state_file, "Edit config", true, "Updated");
+        assert_eq!(fs::read(outside).unwrap(), b"keep me");
+        assert!(recent(&state_file, 5).is_empty());
     }
 
     #[test]

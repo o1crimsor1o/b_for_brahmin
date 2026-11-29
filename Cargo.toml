@@ -15,6 +15,8 @@ btdx = "0.2.0"
 ratatui = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+json5 = "0.4.1"
+rustix = { version = "1.1.6", features = ["fs"] }
 sha2 = "0.10"
 walkdir = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
