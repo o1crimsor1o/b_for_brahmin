@@ -6,7 +6,7 @@ A Fallout 76 mod manager for Linux and Steam Proton, by B for Brahmin. It is a R
 
 ## Install
 
-You need Rust and Cargo.
+Install rustup and make sure its `cargo` and `rustc` proxies are on your `PATH`. The repository selects the stable Rust toolchain through `rust-toolchain.toml`.
 
 ```sh
 make                                # build both apps
