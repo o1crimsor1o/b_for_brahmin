@@ -212,7 +212,12 @@ impl InGameEditor {
             return;
         };
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr!("Filter fields")));
+            let filter_width = (ui.available_width() * 0.6).min(560.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text(tr!("Filter fields"))
+                    .desired_width(filter_width),
+            );
             if ui.button(tr!("Add setting")).clicked() {
                 self.begin_add(&root);
             }
@@ -284,6 +289,7 @@ impl InGameEditor {
                     let title = format!("{label} ({})", entries.len());
                     egui::CollapsingHeader::new(title)
                         .id_salt("collection")
+                        .show_background(true)
                         .open((!query.is_empty()).then_some(true))
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
@@ -316,8 +322,7 @@ impl InGameEditor {
                         });
                 }
                 NodeValue::Scalar(value) => {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(label).on_hover_text(node.path.join(" / "));
+                    let remove = setting_row(ui, label, &node.path.join(" / "), |ui| {
                         let kind = definition.map(|(_, _, kind)| kind);
                         let choice = schema::choices_for_array_value(self.file.config, &node.path);
                         if let Some(new) = edit_value(ui, value, kind, choice) {
@@ -326,25 +331,28 @@ impl InGameEditor {
                             }
                         }
                         if self.file.config.is_vats() && node.is_limb() && value.is_string() {
-                            if let Some(limb) = limb_dropdown(ui, &mut self.limb_filter) {
-                                if let Ok(raw) = serde_json::to_string(&limb) {
-                                    edits.push(Edit::Replace(node.span.clone(), raw));
+                            ui.horizontal_wrapped(|ui| {
+                                if let Some(limb) = limb_dropdown(ui, &mut self.limb_filter) {
+                                    if let Ok(raw) = serde_json::to_string(&limb) {
+                                        edits.push(Edit::Replace(node.span.clone(), raw));
+                                    }
                                 }
-                            }
-                            if node.path.len() == 2
-                                && node.path[0] == "priorities"
-                                && ui.small_button(tr!("Make limb list")).clicked()
-                            {
-                                edits.push(Edit::Replace(
-                                    node.span.clone(),
-                                    format!("[{}]", &self.file.text[node.span.clone()]),
-                                ));
-                            }
-                        }
-                        if ui.small_button(tr!("Remove")).clicked() {
-                            edits.push(Edit::Remove(parent.path.clone(), index));
+                                if node.path.len() == 2
+                                    && node.path[0] == "priorities"
+                                    && ui.small_button(tr!("Make limb list")).clicked()
+                                {
+                                    edits.push(Edit::Replace(
+                                        node.span.clone(),
+                                        format!("[{}]", &self.file.text[node.span.clone()]),
+                                    ));
+                                }
+                            });
                         }
                     });
+                    if remove {
+                        edits.push(Edit::Remove(parent.path.clone(), index));
+                    }
+                    ui.add_space(4.0);
                 }
             });
         }
@@ -427,14 +435,12 @@ impl InGameEditor {
                 }
             });
             if addition.format == AddFormat::Value {
-                ui.add(egui::TextEdit::multiline(&mut addition.draft).code_editor().desired_rows(2));
+                ui.add(egui::TextEdit::multiline(&mut addition.draft).code_editor().desired_rows(2).desired_width(f32::INFINITY));
             } else {
-                ui.horizontal_wrapped(|ui| {
-                    ui.text_edit_singleline(&mut addition.draft);
-                    if vats_rule {
-                        if let Some(limb) = limb_dropdown(ui, &mut self.limb_filter) { addition.draft = limb; }
-                    }
-                });
+                ui.add(egui::TextEdit::singleline(&mut addition.draft).desired_width(f32::INFINITY));
+                if vats_rule {
+                    if let Some(limb) = limb_dropdown(ui, &mut self.limb_filter) { addition.draft = limb; }
+                }
             }
             ui.horizontal(|ui| {
                 if ui.button(tr!("Add")).clicked() {
@@ -469,6 +475,37 @@ fn safe_rule_default(example: Option<&str>) -> String {
     Value::Object(rule).to_string()
 }
 
+fn setting_row(ui: &mut egui::Ui, label: &str, path: &str, controls: impl FnOnce(&mut egui::Ui)) -> bool {
+    let width = ui.available_width();
+    let draw_label = |ui: &mut egui::Ui| {
+        ui.add(egui::Label::new(label).wrap()).on_hover_text(path);
+    };
+    if width >= 480.0 {
+        ui.horizontal_top(|ui| {
+            let label_width = (width * 0.3).min(360.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(label_width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(label_width);
+                    draw_label(ui);
+                },
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let remove = ui.small_button(tr!("Remove")).clicked();
+                ui.vertical(controls);
+                remove
+            })
+            .inner
+        })
+        .inner
+    } else {
+        draw_label(ui);
+        ui.vertical(controls);
+        ui.small_button(tr!("Remove")).clicked()
+    }
+}
+
 fn edit_value(
     ui: &mut egui::Ui,
     value: &Value,
@@ -484,6 +521,8 @@ fn edit_value(
         let mut current = value.as_str().unwrap_or_default();
         let original = current;
         egui::ComboBox::from_id_salt("choice")
+            .width(ui.available_width())
+            .truncate()
             .selected_text(current)
             .show_ui(ui, |ui| {
                 for &option in choices {
@@ -504,6 +543,8 @@ fn edit_value(
             .find(|(state, _)| state == value)
             .map_or("", |(_, label)| *label);
         egui::ComboBox::from_id_salt("recheck")
+            .width(ui.available_width())
+            .truncate()
             .selected_text(label)
             .show_ui(ui, |ui| {
                 for (state, label) in states {
@@ -521,6 +562,8 @@ fn edit_value(
             (Some(false), tr!("Not equipped")),
         ];
         egui::ComboBox::from_id_salt("perk")
+            .width(ui.available_width())
+            .truncate()
             .selected_text(states.iter().find(|(state, _)| *state == selected)?.1)
             .show_ui(ui, |ui| {
                 for (state, label) in states {
@@ -538,17 +581,20 @@ fn edit_value(
         }
         Value::String(value) => {
             let mut draft = value.clone();
-            let changed = if draft.contains(['\n', '\r']) {
-                ui.text_edit_multiline(&mut draft).changed()
+            let editor = if draft.contains(['\n', '\r']) {
+                egui::TextEdit::multiline(&mut draft)
             } else {
-                ui.text_edit_singleline(&mut draft).changed()
+                egui::TextEdit::singleline(&mut draft)
             };
-            changed.then(|| Value::from(draft))
+            ui.add(editor.desired_width(f32::INFINITY))
+                .changed()
+                .then(|| Value::from(draft))
         }
         Value::Number(value) => match kind {
             Some(Kind::Integer(_, min, max)) => {
                 let mut current = value.as_i64()?;
                 let changed = if max.saturating_sub(min) <= 1000 {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 90.0).max(0.0);
                     ui.add(egui::Slider::new(&mut current, min..=max)).changed()
                 } else {
                     ui.add(egui::DragValue::new(&mut current).range(min..=max))
@@ -559,6 +605,7 @@ fn edit_value(
             Some(Kind::Number(_, min, max)) => {
                 let mut current = value.as_f64()?;
                 let changed = if max - min <= 1500.0 {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 90.0).max(0.0);
                     ui.add(egui::Slider::new(&mut current, min..=max)).changed()
                 } else {
                     ui.add(egui::DragValue::new(&mut current).range(min..=max))
@@ -621,4 +668,44 @@ fn limb_dropdown(ui: &mut egui::Ui, filter: &mut String) -> Option<String> {
             });
     });
     chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setting_fields_expand_on_wide_windows_and_stack_on_narrow_windows() {
+        for width in [360.0, 1100.0] {
+            let ctx = egui::Context::default();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 240.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let page = ui.available_rect_before_wrap();
+                    let mut target = String::from("BACK PANEL");
+                    setting_row(ui, "Target limb", "priorities / partName", |ui| {
+                        let field = ui.add(
+                            egui::TextEdit::singleline(&mut target).desired_width(f32::INFINITY),
+                        ).rect;
+                        assert!(field.right() <= page.right() + 1.0);
+                        if width > 480.0 {
+                            assert!(field.left() > page.left() + width * 0.25);
+                            assert!(field.width() > width * 0.5);
+                        } else {
+                            assert!(field.left() < page.left() + 8.0);
+                            assert!(field.width() > width * 0.9);
+                            assert!(field.top() > page.top() + 12.0);
+                        }
+                    });
+                },
+            );
+            output.drop_without_applying_deltas();
+        }
+    }
 }
