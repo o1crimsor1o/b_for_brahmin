@@ -200,7 +200,7 @@ impl AudioPlayer {
         self.stop();
         fs::create_dir_all(temp_dir)?;
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or_default();
-        let file = temp_dir.join(format!(".f76manager-sound-{nonce}.{ext}"));
+        let file = temp_dir.join(format!(".b-for-brahmin-sound-{nonce}.{ext}"));
         fs::write(&file, sound)?;
         // the player must not read or draw on the terminal the TUI owns
         match Command::new(&player.program).args(&player.args).arg(&file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
@@ -347,6 +347,6 @@ mod tests {
         assert_eq!(audio.now_playing(), Some("sound/a.xwm"));
         audio.stop();
         assert_eq!(audio.now_playing(), None);
-        assert!(fs::read_dir(dir.path()).unwrap().flatten().all(|item| !item.file_name().to_string_lossy().starts_with(".f76manager-sound")), "the temporary sound is deleted");
+        assert!(fs::read_dir(dir.path()).unwrap().flatten().all(|item| !item.file_name().to_string_lossy().starts_with(".b-for-brahmin-sound")), "the temporary sound is deleted");
     }
 }

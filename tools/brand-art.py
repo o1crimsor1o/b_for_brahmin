@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """
-The F76 Manager artwork, in the B for Brahmin brand (pink two-headed brahmin on berry), drawn with Pillow from
-scratch. The drawing is B for Brahmin's own tools/brahmin_art.py (github.com/o1crimsor1o/b_for_brahmin); keep the
+The B for brahmin artwork (pink two-headed brahmin on berry), drawn with Pillow. The drawing comes from tools/brahmin_art.py (github.com/o1crimsor1o/b_for_brahmin); keep the
 two in step when the brand changes.
 
     python3 tools/brand-art.py      -> rewrites everything below
 
-    share/icons/f76manager-gui-<size>.png   the app icon at each size the Makefile installs (the GUI embeds the 256)
-    share/icons/f76manager-tui-logo-64.rgba the same icon as raw 64x64 RGBA for the TUI's Dashboard
+    share/icons/b-for-brahmin-gui-<size>.png   the app icon at each size the Makefile installs (the GUI embeds the 256)
+    share/icons/b-for-brahmin-tui-logo-64.rgba the same icon as raw 64x64 RGBA for the TUI's Dashboard
     docs/banner.png                         the README's header
 """
 import math
@@ -169,7 +168,7 @@ def icon(size):
 
 
 def font(size):
-    """Roboto Condensed Bold (B for Brahmin's face), else DejaVu Sans Condensed Bold."""
+    """Roboto Condensed Bold, falling back to DejaVu Sans Condensed Bold."""
     for name in ("Roboto Condensed:style=Bold", "DejaVu Sans Condensed:style=Bold"):
         try:
             path = subprocess.run(["fc-match", "-f", "%{file}", name], capture_output=True, text=True).stdout
@@ -181,7 +180,7 @@ def font(size):
 
 
 def banner(w=1280, h=320):
-    """The README header: badge and name on the berry band, the maker underneath, the side brahmin on the right."""
+    """The README header: badge and name on the berry band, with the side brahmin on the right."""
     im = Image.new("RGBA", (w, h), BERRY_DEEP + (255,))
     d = ImageDraw.Draw(im)
     for y in range(h):
@@ -193,9 +192,8 @@ def banner(w=1280, h=320):
     badge.putalpha(mask_of(emblem(size)))
     im.alpha_composite(badge, (round(h * 0.16), round((h - 8 - size) / 2)))
     x = round(h * 0.16 + size + h * 0.12)
-    d.text((x, h * 0.20), "F76 MANAGER", font=font(round(h * 0.30)), fill=(247, 232, 236))
-    d.text((x + 4, h * 0.56), "Fallout 76 mod manager for Linux", font=font(round(h * 0.11)), fill=PINK)
-    d.text((x + 4, h * 0.71), "a tool by B for Brahmin", font=font(round(h * 0.075)), fill=(214, 160, 182))
+    d.text((x, h * 0.24), "B for brahmin", font=font(round(h * 0.27)), fill=(247, 232, 236))
+    d.text((x + 4, h * 0.59), "Fallout 76 tools for Linux", font=font(round(h * 0.11)), fill=PINK)
     side = side_brahmin(round(w * 0.20))
     im.alpha_composite(side, (w - side.width - round(h * 0.14), h - 8 - side.height - round(h * 0.10)))
     return im
@@ -204,8 +202,8 @@ def banner(w=1280, h=320):
 def write_all(root):
     icons = os.path.join(root, "share", "icons")
     for size in ICON_SIZES:
-        icon(size).save(os.path.join(icons, f"f76manager-gui-{size}.png"), optimize=True)
-    with open(os.path.join(icons, "f76manager-tui-logo-64.rgba"), "wb") as out:
+        icon(size).save(os.path.join(icons, f"b-for-brahmin-gui-{size}.png"), optimize=True)
+    with open(os.path.join(icons, "b-for-brahmin-tui-logo-64.rgba"), "wb") as out:
         out.write(icon(64).tobytes())
     os.makedirs(os.path.join(root, "docs"), exist_ok=True)
     banner().save(os.path.join(root, "docs", "banner.png"), optimize=True)

@@ -49,7 +49,7 @@ fn ensure_safe(data: &Path, relative: &Path) -> Result<()> {
 /// Write `contents` to `target` through a temporary file and a rename.
 fn write_file(target: &Path, contents: &[u8]) -> Result<()> {
     let parent = target.parent().context(tr!("target has no parent"))?;
-    let temporary = parent.join(format!(".f76manager-install-{}", nanos()?));
+    let temporary = parent.join(format!(".b-for-brahmin-install-{}", nanos()?));
     fs::write(&temporary, contents)?;
     if let Err(error) = fs::rename(&temporary, target) { let _ = fs::remove_file(&temporary); return Err(error.into()); }
     Ok(())
@@ -128,7 +128,7 @@ fn create_symlink(_source: &Path, _target: &Path) -> Result<()> { anyhow::bail!(
 /// Put `source` at `target` through a temporary name and a rename, as a symlink (virtual mode) or a copy. Returns the symlink target.
 fn install_source(source: &Path, target: &Path, virtual_mode: bool) -> Result<Option<PathBuf>> {
     let parent = target.parent().context(tr!("deployment target has no parent"))?;
-    let temporary = parent.join(format!(".f76manager-install-{}", nanos()?));
+    let temporary = parent.join(format!(".b-for-brahmin-install-{}", nanos()?));
     let symlink_target = if virtual_mode {
         let canonical = source.canonicalize().context(tr!("mod source is missing"))?;
         create_symlink(&canonical, &temporary)?;
@@ -325,7 +325,7 @@ fn reclaim_saved_configs(state: &mut State, state_file: &Path, data: &Path, reli
         if source.is_file() { fs::copy(source, &backup)?; }
         crate::atomic_write(source, &fs::read(&target)?)?;
         if relink {
-            let temporary = target.with_file_name(format!(".f76manager-relink-{}", nanos()?));
+            let temporary = target.with_file_name(format!(".b-for-brahmin-relink-{}", nanos()?));
             create_symlink(source, &temporary)?;
             fs::rename(&temporary, &target)?;
         } else { released.push(owned.path.clone()); }
@@ -370,7 +370,7 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
                 },
                 None if merge::format_of(&item.relative).is_some() && metadata.is_file() => unmanaged_configs.push(key.clone()),
                 None if state.may_replace_game_files(&item.owner) && metadata.is_file() => game_files.push(key.clone()),
-                None => anyhow::bail!("{} already exists in the game and is not managed by F76 Manager. To let {} replace it (after a backup), allow it to replace game files on the Mods page", target.display(), item.owner),
+                None => anyhow::bail!("{} already exists in the game and is not managed by B for brahmin. To let {} replace it (after a backup), allow it to replace game files on the Mods page", target.display(), item.owner),
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -695,7 +695,7 @@ fn restore_backup_unlogged(state: &mut State, state_file: &Path, selected: &Back
             anyhow::ensure!(backup.file_name().is_some_and(|name| name.to_string_lossy().ends_with(&suffix)), "backup does not match the selected INI file");
             let rollback = backup_ini(target, &backup_root)?;
             if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
-            let temporary = target.with_extension("f76manager.restore.tmp");
+            let temporary = target.with_extension("b-for-brahmin.restore.tmp");
             fs::copy(&backup, &temporary)?;
             if let Err(error) = fs::rename(&temporary, target) { let _ = fs::remove_file(&temporary); return Err(error.into()); }
             let message = match &rollback { Some(rollback) => format!("Restored {}. Previous contents saved as {}", backup.display(), rollback.display()), None => format!("Restored {}", backup.display()) };
@@ -717,7 +717,7 @@ fn restore_backup_unlogged(state: &mut State, state_file: &Path, selected: &Back
             if had_previous { if let Some(parent) = rollback.parent() { fs::create_dir_all(parent)?; } fs::copy(&target, &rollback)?; }
             let parent = target.parent().context("game file has no parent")?;
             fs::create_dir_all(parent)?;
-            let temporary = parent.join(format!(".f76manager-restore-{}", nanos()?));
+            let temporary = parent.join(format!(".b-for-brahmin-restore-{}", nanos()?));
             fs::copy(&backup, &temporary)?;
             if let Err(error) = fs::rename(&temporary, &target) { let _ = fs::remove_file(&temporary); return Err(error.into()); }
             let previous = state.deployed_files.clone();
@@ -1015,7 +1015,7 @@ mod tests {
         let mut f = fixture();
         f.dir.write("game/Data/Meshes/vanilla.nif", b"vanilla");
         f.add_loose("Rocks", &[("Meshes/vanilla.nif", "mod")]);
-        assert!(f.deploy().unwrap_err().to_string().contains("not managed by F76 Manager"));
+        assert!(f.deploy().unwrap_err().to_string().contains("not managed by B for brahmin"));
         assert_eq!(f.read("Meshes/vanilla.nif"), "vanilla");
         let mut f = fixture();
         f.dir.write("game/Data/Interface/a.json", b"{\"keep\":true}");
@@ -1067,7 +1067,7 @@ mod tests {
         assert!(f.state.deployed_files.iter().any(|owned| owned.path == Path::new("@game/dxgi.dll")));
         f.dir.write("game/dinput8.dll", b"someone else's");
         f.add_loose("Clash", &[("Root/dinput8.dll", "mine")]);
-        assert!(f.deploy().unwrap_err().to_string().contains("not managed by F76 Manager"), "an install-folder file the manager did not put there is never replaced");
+        assert!(f.deploy().unwrap_err().to_string().contains("not managed by B for brahmin"), "an install-folder file the manager did not put there is never replaced");
         f.enable("Clash", false);
         let findings = crate::health::check(&f.state, &f.state_file, crate::health::Scan::Cheap);
         assert!(findings.iter().any(|finding| finding.title == "Deployment" && finding.detail.contains("present and unchanged")), "install-folder files are checked where they are");
@@ -1290,7 +1290,7 @@ mod tests {
         f.dir.write("game/Data/Meshes/rock.nif", b"the user's own file");
         f.add_loose("Rocks", &[("Meshes/rock.nif", "mod"), ("other.txt", "o")]);
         let error = f.deploy().unwrap_err().to_string();
-        assert!(error.contains("not managed by F76 Manager"), "{error}");
+        assert!(error.contains("not managed by B for brahmin"), "{error}");
         assert_eq!(f.read("Meshes/rock.nif"), "the user's own file");
         assert_eq!(f.files(), vec!["Meshes/rock.nif"], "nothing else was installed either");
         assert!(f.state.deployed_files.is_empty());

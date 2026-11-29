@@ -1,8 +1,8 @@
-<p align="center"><img src="docs/banner.png" alt="F76 Manager, a tool by B for Brahmin: a pink two-headed brahmin badge beside the name" width="100%"></p>
+<p align="center"><img src="docs/banner.png" alt="B for brahmin with a pink two-headed brahmin badge" width="100%"></p>
 
-# F76 Manager (Linux)
+# B for brahmin
 
-A Fallout 76 mod manager for Linux and Steam Proton, by B for Brahmin. It is a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) with a terminal app (`f76manager-tui`) and a desktop app (`f76manager-gui`). Both have the same pages and share one state file and mod library; only one can run at a time.
+B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) offer the same features and share one state file and mod library. Only one can run at a time.
 
 ## Install
 
@@ -18,16 +18,18 @@ make uninstall                      # remove everything again
 
 Arch users can use `packaging/aur/PKGBUILD` (`makepkg -si`). ZIP import is built in; 7z and RAR import need `7zz`, `7z` or `7za` on `PATH`.
 
+If you installed F76 Manager with `make install`, run `make uninstall` from the old checkout with the same install prefix to remove its launchers and man pages. Use the new command names below in scripts and shortcuts. Existing settings, mods, backups and exported mod lists work with B for brahmin.
+
 ## Run
 
 ```sh
-f76manager-tui            # or f76manager-gui
-f76manager-tui --check    # health check only; exit status 1 on errors
+b-for-brahmin-tui            # or b-for-brahmin-gui
+b-for-brahmin-tui --check    # health check only; exit status 1 on errors
 ```
 
 The game folder and Proton prefix are found through Steam (any library), Lutris, Heroic, Bottles and Wine. To override, pass `--game-dir` and `--prefix`, or set `FALLOUT76_GAME_DIR` (or `F76_GAME_DIR`) and `WINEPREFIX`, `PROTON_PREFIX` or `FALLOUT76_PREFIX`.
 
-In the TUI, `?` shows the keys of the open page. Every key is listed in `man f76manager-tui`.
+In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-for-brahmin-tui`.
 
 ## What it does
 
@@ -60,7 +62,7 @@ Mods live in `~/fo76mods` (changeable in Settings). State, backups, themes and t
 
 ## More
 
-- `man f76manager-tui` and `man f76manager-gui`: every key and option.
+- `man b-for-brahmin-tui` and `man b-for-brahmin-gui`: every key and option.
 - [`docs/UPSTREAM.md`](docs/UPSTREAM.md): what the original app does that this port doesn't yet. The Nexus integration, the GPU frame limiter and Xbox/Game Pass support are not ported.
 - [`CHANGELOG.md`](CHANGELOG.md): changes per version.
 

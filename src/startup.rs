@@ -11,6 +11,11 @@ use std::{fs, path::{Path, PathBuf}};
 #[derive(Debug, Default)]
 pub struct Started { pub notice: Option<String> }
 
+/// Shared data directory for both frontends, including installations predating the rename.
+pub fn project_dirs() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("org", "F76Manager", "F76Manager")
+}
+
 fn is_prefix(path: &Path) -> bool { ["drive_c", "Documents", "My Documents"].iter().any(|name| path.join(name).is_dir()) }
 
 /// Get `state` (as loaded; `existed` is false on a first run) ready for an interface, and save it. `game_dir` and `prefix` are the

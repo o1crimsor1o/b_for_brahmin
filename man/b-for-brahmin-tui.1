@@ -1,11 +1,11 @@
-.TH F76MANAGER-TUI 1 "2026-11-26" "f76manager-tui 0.36.2" "User Commands"
+.TH B-FOR-BRAHMIN-TUI 1 "2026-11-26" "b-for-brahmin-tui 0.36.3" "User Commands"
 .SH NAME
-f76manager-tui \- Fallout 76 mod manager for Linux terminals
+b-for-brahmin-tui \- B for brahmin tools for Fallout 76 in a Linux terminal
 .SH SYNOPSIS
-.B f76manager-tui
+.B b-for-brahmin-tui
 .RI [ OPTIONS ]
 .SH DESCRIPTION
-.B f76manager-tui
+.B b-for-brahmin-tui
 is a terminal user interface for managing a local Fallout 76 mod library and profiles on Linux. It is intended for Fallout 76 running through Steam Proton.
 .P
 The current port imports mod folders, ZIP/7z/RAR archives, and BA2 files into manager-owned storage; saves and loads profiles; and deploys enabled loose or BA2 mods into the game's
@@ -245,7 +245,7 @@ Open a box with the keys of the open page and the keys that work everywhere; j/k
 Quit.
 .SH FILES
 .TP
-.I ${XDG_DATA_HOME:-$HOME/.local/share}/f76manager/F76Manager/state.json
+.I ${XDG_DATA_HOME:-$HOME/.local/share}/f76manager/state.json
 Manager state, mod library, deployment metadata, profiles, and deployment backups. The exact application data directory follows the platform's XDG conventions. Mod sources are stored in f76manager-mods, removed mods move to f76-manager-trash, and the Mods page displays the character count of the Fallout76Custom.ini sResourceIndexFileList line. On first startup, BA2 names are read from both Fallout76Custom.ini lists and matched against files in f76manager-mods; existing order and list choice are retained. New BA2s default to sResourceIndexFileList. Enabled archives deploy as f76i1.ba2, ... for the index list and f76a1.ba2, ... for Archive2, with each list kept in load order. An advisory lock permits only one GUI or TUI process to access manager state at a time.
 .SH BUILD AND INSTALL
 Run

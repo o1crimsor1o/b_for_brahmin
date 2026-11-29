@@ -3,6 +3,11 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.36.3
+
+- Renamed the app to B for brahmin. Launch it with `b-for-brahmin-tui` or
+  `b-for-brahmin-gui`. Existing app data and exported mod lists still work.
+
 ## 0.36.2 (2026-11-27)
 
 The rest of the code review: a module-by-module logic check, a dependency

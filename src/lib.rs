@@ -269,7 +269,7 @@ pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
     fs::create_dir_all(parent)?;
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let temporary = parent.join(format!(".{filename}.f76manager-{stamp}.tmp"));
+    let temporary = parent.join(format!(".{filename}.b-for-brahmin-{stamp}.tmp"));
     let operation = (|| -> Result<()> {
         let mut file = fs::File::create(&temporary)?;
         file.write_all(contents)?;
@@ -356,7 +356,7 @@ pub(crate) mod test_util {
     impl TempDir {
         pub fn new(label: &str) -> Self {
             static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!("f76manager-test-{label}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            let path = std::env::temp_dir().join(format!("b-for-brahmin-test-{label}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }

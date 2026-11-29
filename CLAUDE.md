@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Rust Linux port of ModdedWolf/F76Manager, a Fallout 76 mod manager for Steam Proton. One crate (`f76manager-tui`) builds a library plus two binaries: the ratatui TUI (`src/main.rs`, bin `f76manager-tui`) and the eframe/egui desktop GUI (`src/bin/f76manager-gui.rs`). `docs/UPSTREAM.md` lists what the original app does that the port doesn't do yet.
+B for brahmin provides Fallout 76 tools for Linux and Steam Proton. It grew out of a Rust port of ModdedWolf/F76Manager. One crate (`b-for-brahmin-tui`) builds a library plus two binaries: the ratatui TUI (`src/main.rs`, bin `b-for-brahmin-tui`) and the eframe/egui desktop GUI (`src/bin/b-for-brahmin-gui.rs`). `docs/UPSTREAM.md` lists what the original app does that the port doesn't do yet.
 
 ## Commands
 
@@ -13,12 +13,12 @@ make                     # cargo build --release --bins (both binaries)
 make test                # cargo test --all-targets (lib + TUI + GUI tests)
 cargo test <name>        # run tests whose name contains <name>
 cargo test --lib conflicts::        # tests in one library module
-cargo test --bin f76manager-tui <name>   # TUI-only tests (also --bin f76manager-gui)
-cargo run --release --bin f76manager-tui -- --game-dir <dir> --prefix <pfx>
-cargo run --release --bin f76manager-gui
-cargo run --release --bin f76manager-tui -- --check   # health check for scripts, exit 1 on errors
+cargo test --bin b-for-brahmin-tui <name>   # TUI-only tests (also --bin b-for-brahmin-gui)
+cargo run --release --bin b-for-brahmin-tui -- --game-dir <dir> --prefix <pfx>
+cargo run --release --bin b-for-brahmin-gui
+cargo run --release --bin b-for-brahmin-tui -- --check   # health check for scripts, exit 1 on errors
 make install PREFIX="$HOME/.local"   # both; also installs man pages, the .desktop entry and the icon (share/icons)
-python3 tools/brand-art.py   # redraw the icons (share/icons) and docs/banner.png in the B for Brahmin brand
+python3 tools/brand-art.py   # redraw the icons (share/icons) and docs/banner.png
 make tui / make gui      # build and install only one (build-tui/build-gui, uninstall-tui/uninstall-gui also exist)
 ```
 
