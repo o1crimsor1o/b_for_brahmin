@@ -12,17 +12,48 @@ use std::{collections::HashSet, path::{Path, PathBuf}};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attached { pub source: PathBuf, pub path: PathBuf }
 
-/// A file of the library's `Data` folder the selected mod may take: its path under `Data`, and whether the mod has it now.
+/// A file or a folder of files the selected mod can attach from the library's `Data` folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice { pub path: PathBuf, pub attached: bool }
+pub struct Choice { pub path: PathBuf, pub directory: bool, pub attached: bool }
+
+impl Choice {
+    pub fn label(&self) -> String {
+        format!("{}{}", self.path.display(), if self.directory { "/" } else { "" })
+    }
+}
+
+/// Toggle a file or every file in a folder. Folder ticks reflect the individual file selections.
+pub fn toggle(choices: &mut [Choice], index: usize) {
+    let Some(choice) = choices.get_mut(index) else { return };
+    choice.attached = !choice.attached;
+    if choice.directory {
+        let (folder, attached) = (choice.path.clone(), choice.attached);
+        for file in choices.iter_mut().filter(|item| !item.directory && item.path.starts_with(&folder)) {
+            file.attached = attached;
+        }
+    }
+    update_folders(choices);
+}
+
+fn update_folders(choices: &mut [Choice]) {
+    let incomplete: HashSet<PathBuf> = choices.iter().filter(|item| !item.directory && !item.attached)
+        .flat_map(|file| file.path.ancestors().skip(1).map(Path::to_path_buf)).collect();
+    for folder in choices.iter_mut().filter(|item| item.directory) {
+        folder.attached = !incomplete.contains(&folder.path);
+    }
+}
+
+pub fn selected_files(choices: &[Choice]) -> Vec<PathBuf> {
+    choices.iter().filter(|choice| !choice.directory && choice.attached).map(|choice| choice.path.clone()).collect()
+}
 
 /// The files attached to a mod.
 pub fn of<'a>(state: &'a State, name: &str) -> &'a [Attached] { state.attached_files.get(name).map_or(&[], |files| files.as_slice()) }
 /// Whether a library file is attached to some mod (such files may be edited while linked into the game).
 pub fn is_attached(state: &State, source: &Path) -> bool { state.attached_files.values().flatten().any(|file| file.source == source) }
 
-/// The files the mod at `index` can be given: every file in the library's `Data` folder (in its subfolders too) that no other mod
-/// has, with the ones it has now ticked. The folder is created if needed, so it can be found to drop files into.
+/// List unclaimed files and folders that can be selected as a unit, with current attachments ticked.
+/// The library's `Data` folder is created if needed so users can copy files into it.
 pub fn choices(state: &State, state_file: &Path, index: usize) -> Result<Vec<Choice>> {
     let name = &state.mods.get(index).context(tr!("no mod is selected"))?.name;
     let root = library::attached_root(state, state_file);
@@ -30,13 +61,20 @@ pub fn choices(state: &State, state_file: &Path, index: usize) -> Result<Vec<Cho
     let others: HashSet<&Path> = state.attached_files.iter().filter(|(owner, _)| *owner != name).flat_map(|(_, files)| files.iter().map(|file| file.path.as_path())).collect();
     let mine: HashSet<&Path> = of(state, name).iter().map(|file| file.path.as_path()).collect();
     let mut found = Vec::new();
-    for item in walkdir::WalkDir::new(&root).follow_links(false).sort_by_file_name() {
+    for item in walkdir::WalkDir::new(&root).min_depth(1).follow_links(false).sort_by_file_name()
+        .into_iter().filter_entry(|item| !item.file_name().to_string_lossy().starts_with('.'))
+    {
         let item = item?;
-        if !item.file_type().is_file() { continue; }
+        if !item.file_type().is_file() && !item.file_type().is_dir() { continue; }
         let path = item.path().strip_prefix(&root)?.to_path_buf();
-        if path.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.')) || others.contains(path.as_path()) { continue; }
-        found.push(Choice { attached: mine.contains(path.as_path()), path });
+        let directory = item.file_type().is_dir();
+        if others.contains(path.as_path()) || (directory && others.iter().any(|other| other.starts_with(&path))) { continue; }
+        found.push(Choice { attached: mine.contains(path.as_path()), path, directory });
     }
+    let folders_with_files: HashSet<PathBuf> = found.iter().filter(|choice| !choice.directory)
+        .flat_map(|file| file.path.ancestors().skip(1).map(Path::to_path_buf)).collect();
+    found.retain(|choice| !choice.directory || folders_with_files.contains(&choice.path));
+    update_folders(&mut found);
     Ok(found)
 }
 
@@ -84,15 +122,25 @@ mod tests {
         let library = dir.path().join("mods");
         dir.write("mods/Rocks.ba2", b"BTDX");
         dir.write("mods/Data/MCM/Config/Rocks/settings.ini", b"[Main]\nbEnabled=1\n");
+        dir.write("mods/Data/MCM/Config/Rocks/widgets/layout.xml", b"<layout/>");
         dir.write("mods/Data/Rocks.json", b"{\"on\": true}");
         dir.write("mods/Data/Other.ini", b"[A]\n");
         let mut state = State { game_dir: Some(dir.path().join("game")), library_dir: Some(library.clone()), virtual_mode: true, ..State::default() };
         let entry = |name: &str, source: PathBuf| ModEntry { name: name.into(), source, enabled: true, load_order: 1, group: None, deploy_name: None, archive_list: ArchiveList::Index };
         state.mods = vec![entry("Rocks", library.join("Rocks.ba2")), ModEntry { load_order: 2, ..entry("Trees", library.join("Trees")) }];
         dir.write("mods/Trees/Meshes/tree.nif", b"tree");
-        let listed: Vec<PathBuf> = choices(&state, &state_file, 0).unwrap().into_iter().map(|choice| choice.path).collect();
-        assert_eq!(listed, [PathBuf::from("MCM/Config/Rocks/settings.ini"), PathBuf::from("Other.ini"), PathBuf::from("Rocks.json")], "files in subfolders are offered one by one");
-        set(&mut state, &state_file, 0, &[PathBuf::from("MCM/Config/Rocks/settings.ini"), PathBuf::from("Rocks.json")]).unwrap();
+        let mut picker = choices(&state, &state_file, 0).unwrap();
+        let listed: Vec<String> = picker.iter().map(Choice::label).collect();
+        assert_eq!(listed, ["MCM/", "MCM/Config/", "MCM/Config/Rocks/", "MCM/Config/Rocks/settings.ini", "MCM/Config/Rocks/widgets/", "MCM/Config/Rocks/widgets/layout.xml", "Other.ini", "Rocks.json"]);
+        toggle(&mut picker, 0);
+        assert!(picker[..6].iter().all(|choice| choice.attached));
+        toggle(&mut picker, 3);
+        assert!(picker[..4].iter().all(|choice| !choice.attached));
+        assert!(picker[4..6].iter().all(|choice| choice.attached));
+        toggle(&mut picker, 2);
+        toggle(&mut picker, 7);
+        set(&mut state, &state_file, 0, &selected_files(&picker)).unwrap();
+        assert!(choices(&state, &state_file, 0).unwrap()[..6].iter().all(|choice| choice.attached));
         assert!(state.deployment_pending);
         assert!(choices(&state, &state_file, 1).unwrap().iter().all(|choice| choice.path == Path::new("Other.ini")), "another mod's files are not offered");
         assert!(set(&mut state, &state_file, 1, &[PathBuf::from("Rocks.json")]).unwrap_err().to_string().contains("already belongs to Rocks"));
@@ -100,6 +148,8 @@ mod tests {
         let linked = dir.path().join("game/Data/MCM/Config/Rocks/settings.ini");
         assert!(std::fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&linked).unwrap(), "[Main]\nbEnabled=1\n");
+        let widget = dir.path().join("game/Data/MCM/Config/Rocks/widgets/layout.xml");
+        assert!(std::fs::symlink_metadata(&widget).unwrap().file_type().is_symlink());
         // editing the library copy shows in the game at once, and needs no deploy and raises no warning
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(library.join("Data/MCM/Config/Rocks/settings.ini"), "[Main]\nbEnabled=0\n").unwrap();
@@ -108,7 +158,7 @@ mod tests {
         assert!(!crate::health::check(&state, &state_file, crate::health::Scan::Cheap).iter().any(|finding| finding.title == "Library files"));
         state.mods[0].enabled = false;
         deploy::deploy(&mut state, &state_file).unwrap();
-        assert!(!linked.exists() && !dir.path().join("game/Data/Rocks.json").exists(), "disabling the mod removes its attached files");
+        assert!(!linked.exists() && !widget.exists() && !dir.path().join("game/Data/Rocks.json").exists(), "disabling the mod removes its attached files");
         assert!(dir.path().join("game/Data/Meshes/tree.nif").exists());
     }
 

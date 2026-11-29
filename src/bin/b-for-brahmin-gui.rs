@@ -345,16 +345,20 @@ impl GuiApp {
         let Some((index, mut choices)) = self.attach.take() else { return };
         let name = self.state.mods.get(index).map(|entry| entry.name.clone()).unwrap_or_default();
         let (mut keep, mut save, mut edit) = (true, false, None);
-        egui::Window::new(tr!("Attached files for {name}", name)).collapsible(false).default_width(560.0).show(ctx, |ui| {
-            ui.label(tr!("Files in {folder}, laid out like the game's Data folder. Ticked files are linked into the game while the mod is enabled.", folder = library::attached_root(&self.state, &self.state_file).display()));
+        egui::Window::new(tr!("Attachments for {name}", name)).collapsible(false).default_width(560.0).show(ctx, |ui| {
+            ui.label(tr!("Select files or folders from {folder}. Selecting a folder ticks all its listed files. Deploy keeps their paths under the game's Data folder.", folder = library::attached_root(&self.state, &self.state_file).display()));
             ui.separator();
-            if choices.is_empty() { ui.label(tr!("No free files there yet. Put the mod's config files in that folder, then open this again.")); }
+            if choices.is_empty() { ui.label(tr!("No files are available to attach. Copy the mod's files or folders into the library's Data folder, then reopen this picker.")); }
             egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                for choice in choices.iter_mut() {
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut choice.attached, choice.path.display().to_string());
-                        if configs::kind_of(&choice.path).is_some() && ui.small_button(tr!("Edit")).clicked() { edit = Some(choice.path.clone()); }
-                    });
+                for row in 0..choices.len() {
+                    let choice = &choices[row];
+                    let mut checked = choice.attached;
+                    let changed = ui.horizontal(|ui| {
+                        let changed = ui.checkbox(&mut checked, choice.label()).changed();
+                        if !choice.directory && configs::kind_of(&choice.path).is_some() && ui.small_button(tr!("Edit")).clicked() { edit = Some(choice.path.clone()); }
+                        changed
+                    }).inner;
+                    if changed { attached::toggle(&mut choices, row); }
                 }
             });
             ui.separator();
@@ -368,7 +372,7 @@ impl GuiApp {
             match (configs::kind_of(&path), configs::open(&path)) { (Some(kind), Ok(text)) => self.config_edit = Some((path, kind, text)), (_, Err(error)) => self.notice = format!("{error:#}"), _ => {} }
         }
         if save {
-            let chosen: Vec<PathBuf> = choices.iter().filter(|choice| choice.attached).map(|choice| choice.path.clone()).collect();
+            let chosen: Vec<PathBuf> = attached::selected_files(&choices);
             match attached::set(&mut self.state, &self.state_file, index, &chosen) { Ok(message) => { self.notice = message; self.refresh_health(health::Scan::Cheap); } Err(error) => { self.notice = format!("{error:#}"); self.attach = Some((index, choices)); } }
         } else if keep { self.attach = Some((index, choices)); }
     }
@@ -634,6 +638,17 @@ impl GuiApp {
             if ui.button(tr!("Rescan library")).clicked() { self.scan_mod_library(); }
             if ui.button(tr!("Refresh sizes")).clicked() { self.mod_sizes.clear(); }
             if ui.button(tr!("Import mod folder…")).clicked() { if let Some(path) = rfd::FileDialog::new().pick_folder() { if let Err(error) = self.import_folder(&path) { self.notice = tr!("Import failed: {error}", error = format!("{error:#}")); } } }
+            ui.menu_button(tr!("Import standalone…"), |ui| {
+                let mut path = None;
+                if ui.button(tr!("File…")).clicked() { ui.close_menu(); path = rfd::FileDialog::new().pick_file(); }
+                if ui.button(tr!("Folder…")).clicked() { ui.close_menu(); path = rfd::FileDialog::new().pick_folder(); }
+                if let Some(path) = path {
+                    match library::import_standalone(&mut self.state, &self.state_file, &path) {
+                        Ok(added) => self.after_add(added),
+                        Err(error) => self.notice = tr!("Import failed: {error}", error = format!("{error:#}")),
+                    }
+                }
+            });
             if ui.button(if self.state.deployment_pending { tr!("Apply queued changes / deploy") } else { tr!("Deploy enabled mods") }).clicked() { if let Err(error) = self.deploy() { self.notice = tr!("Deploy failed: {error}", error = format!("{error:#}")); } }
             if ui.button(tr!("Undeploy tracked files")).clicked() { if let Err(error) = self.undeploy() { self.notice = tr!("Undeploy failed: {error}", error = format!("{error:#}")); } }
             if ui.button(tr!("Export for sharing…")).on_hover_text(tr!("Write Fallout76Custom.ini with the real archive names instead of the short aliases, and an install guide, into a folder. Give both to another player with a zip of your mod library")).clicked() {
@@ -716,7 +731,7 @@ impl GuiApp {
                     let attached_count = attached::of(&self.state, &self.state.mods[index].name).len();
                     ui.horizontal(|ui| {
                         let label = if attached_count == 0 { tr!("Attach…").to_string() } else { tr!("Attached ({count})…", count = attached_count).to_string() };
-                        if ui.small_button(label).on_hover_text(tr!("Choose config and other loose files from the library's Data folder that this mod needs")).clicked() { attach_request = Some(index); }
+                        if ui.small_button(label).on_hover_text(tr!("Choose files or folders from the library's Data folder")).clicked() { attach_request = Some(index); }
                         if ui.checkbox(&mut may_replace, tr!("may replace")).on_hover_text(tr!("Let this mod replace files the game shipped. The game's file is backed up first (with the Steam build id) and put back when you undeploy or disable the mod")).changed() { replace_request = Some((index, may_replace)); }
                     });
                     ui.horizontal(|ui| {
@@ -1739,7 +1754,7 @@ mod gui_feature_tests {
         let file = sandbox.0.join("lib/Data/x.json");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "{\"a\": 1}").unwrap();
-        app.attach = Some((0, vec![attached::Choice { path: PathBuf::from("x.json"), attached: true }]));
+        app.attach = Some((0, vec![attached::Choice { path: PathBuf::from("x.json"), directory: false, attached: true }]));
         app.config_edit = Some((file.clone(), configs::Kind::Json, "{\"a\": }".into()));
         app.state.profiles.push(b_for_brahmin_tui::Profile { name: "No mods".into(), enabled: Vec::new(), order: Vec::new(), settings: None, branch: None });
         let ctx = egui::Context::default();

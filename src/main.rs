@@ -40,7 +40,7 @@ fn ui_theme(theme: &Theme, truecolor: bool) -> UiTheme {
 }
 /// The attach-files picker on the Mods page.
 struct Picker { index: usize, choices: Vec<attached::Choice>, selected: usize }
-#[derive(Clone, Copy)] enum InputMode { ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+#[derive(Clone, Copy)] enum InputMode { ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportStandalone, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
 struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<library::SizeCache>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
@@ -449,7 +449,7 @@ impl App {
     }
     fn save_picker(&mut self) -> Result<()> {
         let picker = self.picker.take().context(tr!("no files are being picked"))?;
-        let chosen: Vec<PathBuf> = picker.choices.iter().filter(|choice| choice.attached).map(|choice| choice.path.clone()).collect();
+        let chosen: Vec<PathBuf> = attached::selected_files(&picker.choices);
         self.notice = attached::set(&mut self.state, &self.state_file, picker.index, &chosen)?;
         self.refresh_health_quietly();
         Ok(())
@@ -781,7 +781,7 @@ fn edit_ini_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, te
 /// well formed; otherwise the edit is kept and the next `e` starts from it, so nothing typed is lost.
 fn edit_attached_external<B: ratatui::backend::Backend + io::Write>(app: &mut App, terminal: &mut Terminal<B>) -> Result<()> {
     let picker = app.picker.as_ref().context(tr!("no files are being picked"))?;
-    let relative = picker.choices.get(picker.selected).context(tr!("no file is selected"))?.path.clone();
+    let relative = picker.choices.get(picker.selected).filter(|choice| !choice.directory).context(tr!("no file is selected"))?.path.clone();
     let path = library::attached_root(&app.state, &app.state_file).join(&relative);
     let kind = configs::kind_of(&path).with_context(|| tr!("{path} is not an INI or JSON file", path = relative.display()))?;
     let text = match app.unsaved_edit.take() { Some((pending, text)) if pending == path => text, _ => configs::open(&path)? };
@@ -829,7 +829,7 @@ fn run(app: &mut App) -> Result<()> {
                     match key.code {
                         KeyCode::Down | KeyCode::Char('j') => picker.selected = (picker.selected + 1).min(count.saturating_sub(1)),
                         KeyCode::Up | KeyCode::Char('k') => picker.selected = picker.selected.saturating_sub(1),
-                        KeyCode::Char(' ') => if let Some(choice) = picker.choices.get_mut(picker.selected) { choice.attached = !choice.attached; },
+                        KeyCode::Char(' ') => attached::toggle(&mut picker.choices, picker.selected),
                         KeyCode::Esc => { app.notice = tr!("Attached files unchanged").into(); app.unsaved_edit = None; continue; }
                         KeyCode::Enter => { app.picker = Some(picker); let result = app.save_picker(); report(app, tr!("Could not attach the files"), result); continue; }
                         KeyCode::Char('e') => { app.picker = Some(picker); if let Err(error) = edit_attached_external(app, &mut terminal) { app.notice = format!("{error:#}"); } continue; }
@@ -929,6 +929,7 @@ fn run(app: &mut App) -> Result<()> {
                                 InputMode::SettingPath => app.setting_path(&value),
                                 InputMode::BundleName => app.bundle_assign(&value),
                                 InputMode::BundleFiles => app.bundle_add_files(&value),
+                                InputMode::ImportStandalone => library::import_standalone(&mut app.state, &app.state_file, &typed_path(&value)).map(|added| app.after_add(added)),
                                 InputMode::ImportFolder => app.import_folder(&typed_path(&value)),
                                 InputMode::ImportArchive => app.import_archive(&typed_path(&value)),
                                 InputMode::ImportBa2 => app.import_ba2(&typed_path(&value)),
@@ -1043,6 +1044,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Groups => app.selected = app.selected.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => app.selected = app.selected.saturating_add(1),
                     KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
+                    KeyCode::Char('l') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportStandalone; app.input = Some(String::new()); },
                     KeyCode::Char('i') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportFolder; app.input = Some(String::new()); app.notice = tr!("Enter path to a mod folder, then Enter (Esc cancels)").into(); },
                     KeyCode::Char('a') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportArchive; app.input = Some(String::new()); app.notice = tr!("Enter path to a .zip, .7z, or .rar mod archive, then Enter (Esc cancels)").into(); },
                     KeyCode::Char('b') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportBa2; app.input = Some(String::new()); app.notice = tr!("Enter path to a .ba2 archive, then Enter (Esc cancels)").into(); },
@@ -1259,7 +1261,7 @@ fn draw(f: &mut Frame, app: &App) {
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
     let keys = Line::from(tr!(" ? help • q quit ")).right_aligned();
     f.render_widget(Paragraph::new(footer).wrap(Wrap { trim: false }).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme).title_bottom(keys)), chunks[2]);
     if let Some(scroll) = app.help_scroll { draw_help(f, theme, app.page, scroll); }
@@ -1377,7 +1379,7 @@ fn draw_mods(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let pending = if app.downloads > 0 { format!("{pending}{}", tr!(" • {count} NEW DOWNLOAD(S) (I import, K skip)", count = app.downloads)) } else { pending.to_string() };
     let order = order_help();
     let block = themed_block(theme).title(tr!("Mods{pending} • {mode} deploy • sResourceIndexFileList {index_chars} chars", pending, mode, index_chars))
-        .title_bottom(tr!("Space toggle • Enter details • c attach files • {order} • d deploy • G launch • u undeploy • f add files • n bundle • w may replace game files • X/O export/import list • g group • L BA2 list • S sizes • R rescan", order));
+        .title_bottom(format!("l {} • {}", tr!("Import standalone…"), tr!("Space toggle • Enter details • c attach files • {order} • d deploy • G launch • u undeploy • f add files • n bundle • w may replace game files • X/O export/import list • g group • L BA2 list • S sizes • R rescan", order)));
     if app.state.mods.is_empty() {
         f.render_widget(Paragraph::new(tr!("No mods found. Put BA2 files in {new} and press r to rescan.", new = library::mods_dir(&app.state, &app.state_file).display())).style(plain(theme)).block(block).wrap(Wrap { trim: true }), area);
         return;
@@ -1408,7 +1410,7 @@ fn draw_mods(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     if let Some(picker) = &app.picker {
         // the files offered to the mod, in place of the table while picking
         let name = app.state.mods.get(picker.index).map(|entry| entry.name.as_str()).unwrap_or_default();
-        let items: Vec<ListItem> = picker.choices.iter().map(|choice| ListItem::new(format!("{} {}{}", if choice.attached { "[x]" } else { "[ ]" }, choice.path.display(), if configs::kind_of(&choice.path).is_some() { "  (e edit)" } else { "" }))).collect();
+        let items: Vec<ListItem> = picker.choices.iter().map(|choice| ListItem::new(format!("{} {}{}", if choice.attached { "[x]" } else { "[ ]" }, choice.label(), if !choice.directory && configs::kind_of(&choice.path).is_some() { "  (e edit)" } else { "" }))).collect();
         let list = List::new(items).style(plain(theme)).block(themed_block(theme).title(tr!("FILES FOR {name} • from {folder} • Space tick • e edit • Enter save • Esc cancel", name, folder = library::attached_root(&app.state, &app.state_file).display()))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
         let mut picked = ListState::default(); picked.select(Some(picker.selected)); f.render_stateful_widget(list, parts[0], &mut picked);
     } else {
@@ -2040,8 +2042,8 @@ mod tui_feature_tests {
         fs::write(dir.path().join("fo76mods/Data/MCM/Config/rocks.ini"), "[A]\n").unwrap();
         app.open_picker().unwrap();
         let screen = rendered(&app);
-        assert!(screen.contains("FILES FOR Rocks.ba2") && screen.contains("[ ] MCM/Config/rocks.ini  (e edit)"), "the picker replaces the list");
-        app.picker.as_mut().unwrap().choices[0].attached = true;
+        assert!(screen.contains("FILES FOR Rocks.ba2") && screen.contains("[ ] MCM/") && screen.contains("[ ] MCM/Config/rocks.ini  (e edit)"), "the picker replaces the list");
+        attached::toggle(&mut app.picker.as_mut().unwrap().choices, 0);
         app.save_picker().unwrap();
         assert_eq!(attached::of(&app.state, "Rocks.ba2")[0].path, PathBuf::from("MCM/Config/rocks.ini"));
         assert!(app.state.deployment_pending);

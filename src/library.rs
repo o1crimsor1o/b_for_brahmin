@@ -148,6 +148,39 @@ fn import_folder_unlogged(state: &mut State, state_file: &Path, source: &Path) -
     Ok(Added { names, message: tr!("Imported {name}. Deploy to apply it.", name) })
 }
 
+/// Import one independent file or folder. The library entry contains a Data tree with the original name intact.
+pub fn import_standalone(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
+    let result = import_standalone_unlogged(state, state_file, path);
+    crate::activity::logged(state_file, "Import", result, |value| value.message.clone())
+}
+
+fn import_standalone_unlogged(state: &mut State, state_file: &Path, path: &Path) -> Result<Added> {
+    let basename = path.file_name().context(tr!("the file has no name"))?;
+    let metadata = fs::symlink_metadata(path)?;
+    anyhow::ensure!(metadata.is_file() || metadata.is_dir(), "select a regular file or folder: {}", path.display());
+    let source = path.canonicalize()?;
+    let name = format!("{} - Loose", basename.to_string_lossy());
+    let library = mods_dir(state, state_file);
+    let target = library.join(&name);
+    ensure_free(&target, &name)?;
+    fs::create_dir_all(&library)?;
+    anyhow::ensure!(!library.canonicalize()?.starts_with(&source), "{}", tr!("{path} holds the mod library itself; choose the mod's own folder", path = source.display()));
+
+    let staging = Staging::new(&library, "import-loose")?;
+    let data = staging.0.join("Data");
+    fs::create_dir(&data)?;
+    let staged = data.join(basename);
+    if metadata.is_dir() {
+        fs::create_dir(&staged)?;
+        copy_without_links(&source, &staged)?;
+    } else {
+        fs::copy(&source, &staged)?;
+    }
+    fs::rename(&staging.0, &target)?;
+    let names = register(state, state_file, vec![(name.clone(), target, None)])?;
+    Ok(Added { names, message: tr!("Imported {name}. Deploy to apply it.", name) })
+}
+
 /// A mod package (an unpacked archive or a copied folder, already at `folder` in the library) that holds BA2 archives is split: each
 /// BA2 becomes an archive mod, and the other files (INI and JSON configs, loose assets) go to the library's `Data` folder, attached to
 /// the main archive (the first one not named for textures). A leading `Data/` in the package is dropped and `Root/` goes to the install
@@ -641,6 +674,36 @@ mod tests {
     fn saved(state_file: &Path) -> State { serde_json::from_slice(&fs::read(state_file).unwrap()).unwrap() }
     fn leftovers(state_file: &Path) -> Vec<String> {
         fs::read_dir(legacy_mods_dir(state_file)).map(|entries| entries.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with('.')).collect()).unwrap_or_default()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn standalone_files_and_folders_deploy_independently_with_their_original_paths() {
+        let (dir, mut state, state_file) = setup("lib-standalone");
+        dir.write("game/Data/.keep", b"");
+        dir.write("game/Fallout76.exe", b"MZ");
+        state.game_dir = Some(dir.path().join("game"));
+        state.virtual_mode = true;
+        let loose_file = dir.write("downloads/Settings.json", b"{}");
+        let loose_nested = dir.write("downloads/Root/presets/base.xml", b"<preset/>");
+        let folder = dir.path().join("downloads/Root");
+
+        import_standalone(&mut state, &state_file, &loose_file).unwrap();
+        import_standalone(&mut state, &state_file, &folder).unwrap();
+        let mut state = saved(&state_file);
+        assert!(state.attached_files.is_empty());
+        assert!(state.deployment_pending);
+        deploy::deploy(&mut state, &state_file).unwrap();
+        let data = dir.path().join("game/Data");
+        let linked_file = data.join("Settings.json");
+        let linked_nested = data.join("Root/presets/base.xml");
+        assert_eq!(fs::read_link(&linked_file).unwrap(), state.mods[0].source.join("Data/Settings.json").canonicalize().unwrap());
+        assert_eq!(fs::read_link(&linked_nested).unwrap(), state.mods[1].source.join("Data/Root/presets/base.xml").canonicalize().unwrap());
+
+        state.mods[1].enabled = false;
+        deploy::deploy(&mut state, &state_file).unwrap();
+        assert!(!linked_nested.exists());
+        assert!(linked_file.exists() && loose_file.exists() && loose_nested.exists());
     }
 
     #[test]
