@@ -1,16 +1,15 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen}};
-use directories::ProjectDirs;
 use fs2::FileExt;
-use f76manager_tui::tr;
-use f76manager_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars_for_prefix, is_ba2_file, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
-use f76manager_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, groups, bundles, ba2edit, health, launch, library, mesh, modlist, preview, search, settings::{self, Setting}, share, stats, about};
-use f76manager_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
+use b_for_brahmin_tui::tr;
+use b_for_brahmin_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars_for_prefix, is_ba2_file, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
+use b_for_brahmin_tui::{activity, anim, i18n, ba2, startup, downloads, details, attached, configs, deploy::{self, BackupEntry, BackupKind}, branches, groups, bundles, ba2edit, health, launch, library, mesh, modlist, preview, search, settings::{self, Setting}, share, stats, about};
+use b_for_brahmin_tui::{conflicts::ConflictBrowser, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, TweakSession}};
 use ratatui::{prelude::*, widgets::*};
 use std::{cell::RefCell, fs, io::{self}, path::{Path, PathBuf}, process::Command, time::{Duration, SystemTime, UNIX_EPOCH}};
 #[derive(Parser)]
-#[command(version, about = "Fallout 76 mod manager for Linux")]
+#[command(version, about = env!("CARGO_PKG_DESCRIPTION"))]
 struct Args {
     /// Fallout 76 install directory (the folder containing Fallout76.exe or Data/)
     #[arg(long)] game_dir: Option<PathBuf>,
@@ -66,7 +65,7 @@ struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, 
     ba2_anim: Option<(anim::Animation, mesh::Camera, std::time::Instant, Option<f32>)>, preview_view: preview::View, audio: preview::AudioPlayer, playing: Option<String> }
 fn main() -> Result<()> {
     let args = Args::parse();
-    let dirs = ProjectDirs::from("org", "F76Manager", "F76Manager").context(tr!("cannot determine data directory"))?;
+    let dirs = startup::project_dirs().context(tr!("cannot determine data directory"))?;
     fs::create_dir_all(dirs.data_dir())?;
     let state_file = dirs.data_dir().join("state.json");
     if args.check {
@@ -79,7 +78,7 @@ fn main() -> Result<()> {
         std::process::exit(status);
     }
     let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
-    lock_file.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
+    lock_file.try_lock_exclusive().context(tr!("B for brahmin is already open; close the other GUI/TUI instance before starting this one"))?;
     let (mut state, existed) = load_state(&state_file)?;
     let started = startup::prepare(&mut state, &state_file, existed, args.game_dir, args.prefix);
     let mut app = App::new(state, state_file);
@@ -90,7 +89,7 @@ fn main() -> Result<()> {
 impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
-        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("F76 Manager - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_file: None, ini_content: String::new(),
+        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("B for brahmin - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_file: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, ba2_filter: search::Filter::default(), bundle_filter: search::Filter::default(), conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(library::SizeCache::default()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
@@ -522,9 +521,9 @@ impl App {
         Ok(())
     }
     /// While the Tweaks or Pip-Boy page is open, re-read the INI files when they were edited outside the manager (at most once per
-    /// [`WATCH_INTERVAL`](f76manager_tui::ini_docs::WATCH_INTERVAL)).
+    /// [`WATCH_INTERVAL`](b_for_brahmin_tui::ini_docs::WATCH_INTERVAL)).
     fn watch_ini(&mut self) {
-        if self.ini_checked.elapsed() < f76manager_tui::ini_docs::WATCH_INTERVAL { return; }
+        if self.ini_checked.elapsed() < b_for_brahmin_tui::ini_docs::WATCH_INTERVAL { return; }
         self.ini_checked = std::time::Instant::now();
         let notice = match self.page {
             Feature::Tweaks => self.tweaks.as_mut().and_then(|session| session.sync_with_disk().notice("tweaks", tr!("press d"))),
@@ -750,7 +749,7 @@ fn edit_externally<B: ratatui::backend::Backend + io::Write>(app: &App, terminal
     let executable = parts.next().context(tr!("VISUAL/EDITOR is empty"))?;
     let args = parts.collect::<Vec<_>>();
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let temp = app.state_file.parent().context(tr!("state directory missing"))?.join(format!(".f76manager-edit-{nonce}.{extension}"));
+    let temp = app.state_file.parent().context(tr!("state directory missing"))?.join(format!(".b-for-brahmin-edit-{nonce}.{extension}"));
     fs::create_dir_all(temp.parent().context(tr!("state directory missing"))?)?;
     fs::write(&temp, text)?;
     disable_raw_mode()?;
@@ -1107,7 +1106,7 @@ fn draw(f: &mut Frame, app: &App) {
         [Span::styled(format!("[{}]{}", key_for_feature(feature), nav_text(feature)), style), Span::styled(" ", Style::default().bg(theme.panel))]
     }).collect::<Vec<_>>();
     let nav = Paragraph::new(Line::from(nav_spans)).style(Style::default().fg(theme.accent).bg(theme.panel))
-        .block(themed_block(theme).title(tr!("F76 Manager • Linux"))); f.render_widget(nav, chunks[0]);
+        .block(themed_block(theme).title(tr!("B for brahmin • Linux"))); f.render_widget(nav, chunks[0]);
     match app.page {
         Feature::Dashboard => {
             let quick = stats::quick_stats(&app.state, &app.health);
@@ -1445,7 +1444,7 @@ fn paint_image(f: &mut Frame, app: &App, theme: UiTheme, image: &preview::Image,
     f.render_widget(Paragraph::new(lines).style(Style::default().bg(theme.panel)), inner);
 }
 /// The app icon (the GUI's), 64×64 RGBA.
-const LOGO: &[u8] = include_bytes!("../share/icons/f76manager-tui-logo-64.rgba");
+const LOGO: &[u8] = include_bytes!("../share/icons/b-for-brahmin-tui-logo-64.rgba");
 /// The app logo in half blocks in the bottom-right corner of `inner`, at the largest size whose rows stay clear of the list text
 /// (`shown`: the width of each list row from `offset`); left out when none fits.
 fn paint_logo(f: &mut Frame, app: &App, theme: UiTheme, inner: Rect, offset: usize, shown: &[usize]) {
@@ -1488,7 +1487,7 @@ fn draw_about(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let inner = block.inner(area);
     f.render_widget(block.style(plain(theme)), area);
     let size = [64u16, 32, 16].into_iter().find(|size| inner.width >= size + 40 && inner.height >= size / 2 + 2).unwrap_or(0);
-    let mut lines = vec![Line::from(Span::styled(tr!("F76 Manager {version} for Linux", version = about::VERSION), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)))];
+    let mut lines = vec![Line::from(Span::styled(tr!("B for brahmin {version} for Linux", version = about::VERSION), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)))];
     let colors = if app.truecolor { tr!("24-bit color") } else { tr!("256 colors; set COLORTERM=truecolor for exact colors") };
     for section in about::sections(&app.state, &app.state_file, vec![(tr!("Interface"), tr!("Terminal (TUI)").into()), (tr!("Terminal colors"), colors.into())]) {
         lines.push(Line::raw(""));
@@ -1604,10 +1603,10 @@ fn themed_block(theme: UiTheme) -> Block<'static> {
 #[cfg(test)]
 mod virtual_deployment_tests {
     use super::*;
-    use f76manager_tui::validate_relative;
+    use b_for_brahmin_tui::validate_relative;
 
     fn temp_root(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("f76manager-{label}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let root = std::env::temp_dir().join(format!("b-for-brahmin-{label}-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&root).unwrap();
         root
     }
@@ -1635,7 +1634,7 @@ mod virtual_deployment_tests {
 #[cfg(test)]
 mod tui_feature_tests {
     use super::*;
-    use f76manager_tui::ModEntry;
+    use b_for_brahmin_tui::ModEntry;
     use ratatui::{backend::TestBackend, Terminal};
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1643,7 +1642,7 @@ mod tui_feature_tests {
     impl Scratch {
         fn new(label: &str) -> Self {
             static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!("f76manager-tui-{label}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            let path = std::env::temp_dir().join(format!("b-for-brahmin-tui-{label}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -1672,7 +1671,7 @@ mod tui_feature_tests {
             assert_eq!(feature_for_key(key), Some(feature));
             assert!(!nav_label(feature).is_empty());
         }
-        assert_eq!(keys.len(), Feature::ALL.len() - f76manager_tui::features::EXCEPTIONS.iter().filter(|(_, frontend, _)| *frontend == Frontend::Tui).count());
+        assert_eq!(keys.len(), Feature::ALL.len() - b_for_brahmin_tui::features::EXCEPTIONS.iter().filter(|(_, frontend, _)| *frontend == Frontend::Tui).count());
         assert_eq!(feature_for_key('q'), None, "q still quits");
         for old in ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] { assert!(feature_for_key(old).is_some(), "digit {old} still opens a page"); }
         assert_eq!(feature_for_key('8'), Some(Feature::Tweaks));
@@ -2418,13 +2417,13 @@ mod tui_feature_tests {
         dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nkeep=me\r\n");
         let mut app = app_in(&dir, true);
         app.open_feature(Feature::Tweaks);
-        app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
+        app.ini_checked -= b_for_brahmin_tui::ini_docs::WATCH_INTERVAL;
         app.watch_ini();
         assert!(!app.notice.contains("outside"), "nothing changed yet: {}", app.notice);
         dir.write(&format!("{INI_DIR}/Fallout76Prefs.ini"), "[Display]\r\nkeep=me\r\nbGodRays=0\r\n");
         app.watch_ini();
         assert!(!app.notice.contains("outside"), "checked at most once per interval");
-        app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
+        app.ini_checked -= b_for_brahmin_tui::ini_docs::WATCH_INTERVAL;
         app.watch_ini();
         assert!(app.notice.starts_with("The INI files changed outside the manager; tweaks were read again"), "{}", app.notice);
     }

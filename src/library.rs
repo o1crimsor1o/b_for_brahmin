@@ -260,7 +260,7 @@ fn move_library_unlogged(state: &mut State, state_file: &Path, to: &Path) -> Res
             let Some(new_source) = owned.symlink_target.as_deref().and_then(&moved) else { continue };
             let link = deploy::target_of(&data, &owned.path);
             if fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
-                let temporary = link.with_file_name(format!(".f76manager-relink-{}", nanos()));
+                let temporary = link.with_file_name(format!(".b-for-brahmin-relink-{}", nanos()));
                 #[cfg(unix)] std::os::unix::fs::symlink(&new_source, &temporary)?;
                 fs::rename(&temporary, &link)?;
                 relinked += 1;

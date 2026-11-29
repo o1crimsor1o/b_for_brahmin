@@ -22,10 +22,10 @@ build:
 	$(CARGO) build --release --bins
 
 build-tui:
-	$(CARGO) build --release --bin f76manager-tui
+	$(CARGO) build --release --bin b-for-brahmin-tui
 
 build-gui:
-	$(CARGO) build --release --bin f76manager-gui
+	$(CARGO) build --release --bin b-for-brahmin-gui
 
 test:
 	$(CARGO) test --all-targets
@@ -38,29 +38,26 @@ install: install-tui install-gui
 
 install-tui: build-tui
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(MANDIR)/man1"
-	$(INSTALL) -m 0755 target/release/f76manager-tui "$(DESTDIR)$(BINDIR)/f76manager-tui"
-	$(INSTALL) -m 0644 man/f76manager-tui.1 "$(DESTDIR)$(MANDIR)/man1/f76manager-tui.1"
+	$(INSTALL) -m 0755 target/release/b-for-brahmin-tui "$(DESTDIR)$(BINDIR)/b-for-brahmin-tui"
+	$(INSTALL) -m 0644 man/b-for-brahmin-tui.1 "$(DESTDIR)$(MANDIR)/man1/b-for-brahmin-tui.1"
 
 install-gui: build-gui
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(MANDIR)/man1" "$(DESTDIR)$(APPDIR)"
-	$(INSTALL) -m 0755 target/release/f76manager-gui "$(DESTDIR)$(BINDIR)/f76manager-gui"
-	$(INSTALL) -m 0644 man/f76manager-gui.1 "$(DESTDIR)$(MANDIR)/man1/f76manager-gui.1"
-	$(INSTALL) -m 0644 share/applications/f76manager-gui.desktop "$(DESTDIR)$(APPDIR)/f76manager-gui.desktop"
-	for size in $(ICON_SIZES); do $(INSTALL) -D -m 0644 "share/icons/f76manager-gui-$$size.png" "$(DESTDIR)$(ICONDIR)/$${size}x$${size}/apps/f76manager-gui.png"; done
-	# the old vault-cog icon shipped as scalable SVG, which desktops would keep preferring over the new PNGs
-	rm -f "$(DESTDIR)$(ICONDIR)/scalable/apps/f76manager-gui.svg"
+	$(INSTALL) -m 0755 target/release/b-for-brahmin-gui "$(DESTDIR)$(BINDIR)/b-for-brahmin-gui"
+	$(INSTALL) -m 0644 man/b-for-brahmin-gui.1 "$(DESTDIR)$(MANDIR)/man1/b-for-brahmin-gui.1"
+	$(INSTALL) -m 0644 share/applications/b-for-brahmin-gui.desktop "$(DESTDIR)$(APPDIR)/b-for-brahmin-gui.desktop"
+	for size in $(ICON_SIZES); do $(INSTALL) -D -m 0644 "share/icons/b-for-brahmin-gui-$$size.png" "$(DESTDIR)$(ICONDIR)/$${size}x$${size}/apps/b-for-brahmin-gui.png"; done
 	-if [ -z "$(DESTDIR)" ]; then gtk-update-icon-cache -q -t "$(ICONDIR)" 2>/dev/null; fi
 
 uninstall: uninstall-tui uninstall-gui
 
 uninstall-tui:
-	rm -f "$(DESTDIR)$(BINDIR)/f76manager-tui" "$(DESTDIR)$(MANDIR)/man1/f76manager-tui.1"
+	rm -f "$(DESTDIR)$(BINDIR)/b-for-brahmin-tui" "$(DESTDIR)$(MANDIR)/man1/b-for-brahmin-tui.1"
 
 uninstall-gui:
-	rm -f "$(DESTDIR)$(BINDIR)/f76manager-gui" "$(DESTDIR)$(MANDIR)/man1/f76manager-gui.1"
-	rm -f "$(DESTDIR)$(APPDIR)/f76manager-gui.desktop"
-	for size in $(ICON_SIZES); do rm -f "$(DESTDIR)$(ICONDIR)/$${size}x$${size}/apps/f76manager-gui.png"; done
-	rm -f "$(DESTDIR)$(ICONDIR)/scalable/apps/f76manager-gui.svg"
+	rm -f "$(DESTDIR)$(BINDIR)/b-for-brahmin-gui" "$(DESTDIR)$(MANDIR)/man1/b-for-brahmin-gui.1"
+	rm -f "$(DESTDIR)$(APPDIR)/b-for-brahmin-gui.desktop"
+	for size in $(ICON_SIZES); do rm -f "$(DESTDIR)$(ICONDIR)/$${size}x$${size}/apps/b-for-brahmin-gui.png"; done
 
 clean:
 	$(CARGO) clean

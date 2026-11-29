@@ -1,12 +1,12 @@
-.TH F76MANAGER-GUI 1 "2026-11-26" "f76manager-gui 0.36.2" "User Commands"
+.TH B-FOR-BRAHMIN-GUI 1 "2026-11-26" "b-for-brahmin-gui 0.36.3" "User Commands"
 .SH NAME
-f76manager-gui \- desktop Fallout 76 mod manager
+b-for-brahmin-gui \- B for brahmin desktop tools for Fallout 76 on Linux
 .SH SYNOPSIS
-.B f76manager-gui
+.B b-for-brahmin-gui
 .SH DESCRIPTION
-.B f76manager-gui
+.B b-for-brahmin-gui
 is the native desktop interface for the Linux Fallout 76 mod manager. It shares the manager state file and mod library with
-.BR f76manager-tui (1).
+.BR b-for-brahmin-tui (1).
 .PP
 The GUI supports choosing a game install and Proton/Wine prefix, importing mod folders, toggling mods and reordering them (by dragging a row's handle, with up, down, top and end buttons on each row, and a button that moves all enabled mods to the top), assigning mods to groups, enabling or disabling a group, saving, updating, renaming, deleting and loading profiles (enabled mods, load order, and the tweak and Pip-Boy settings in the INI files), deploying loose files and numbered BA2 symlinks, editing INI files, showing the same health check as the TUI, changing the original F76Manager's performance, graphics, network and mod tweaks with presets, setting true RGB Pip-Boy, Quick-Boy and Power Armor colors with sliders, and choosing, importing and editing interface themes. Existing INI files are backed up before saving. On first startup, BA2s named in both Fallout76Custom.ini lists are matched against f76manager-mods, retaining their list and load order. New archives default to sResourceIndexFileList. Each BA2 row can be switched to sResourceArchive2List. Enabled archives receive compact sequential aliases such as f76i1.ba2 or f76a1.ba2. The GUI displays each source archive name, shows the current character count of the sResourceIndexFileList line, and updates both INI lists when BA2 order, enabled state, or list assignment changes. Source archives remain in the f76manager-mods directory. Delete… and then Confirm delete on a mod row disables the mod, takes it out of the game and moves it, with its attached files, into one folder in f76-manager-trash; Empty the Trash in Settings frees the space. The lists for choosing a BA2 to inspect, a loose mod to pack or a mod for a bundle open with a search field on top, and search fields narrow the entries of an inspected archive and the list of bundles.
 .PP
@@ -46,7 +46,7 @@ On the Profiles page, Rename edits the name on the profile's row (Enter or Save 
 .SH SHARED DATA
 The GUI reads and writes the same XDG application state and mod library as the TUI. An advisory lock permits only one interface to access manager state at a time.
 .SH SEE ALSO
-.BR f76manager-tui (1),
+.BR b-for-brahmin-tui (1),
 .BR make (1)
 .SH AUTHORS
 Rust/Linux GUI and TUI port of F76Manager by Modded Wolf.

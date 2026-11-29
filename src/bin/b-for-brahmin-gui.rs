@@ -1,18 +1,18 @@
 use eframe::egui::{self, Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
-use f76manager_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
+use b_for_brahmin_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
 use std::{fs, path::{Path, PathBuf}};
-use f76manager_tui::tr;
-use f76manager_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, groups, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
-use f76manager_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
+use b_for_brahmin_tui::tr;
+use b_for_brahmin_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, groups, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
+use b_for_brahmin_tui::{conflicts::{ConflictBrowser, Tab as ConflictTab}, features::{Feature, Frontend}, pipboy::{self, Channel, PipboySession, Rgb, Target}, modorder::{self, OrderAction}, profiles::{self, Action, ActionKind}, theme::{self, Role, Theme}, tweaks::{self, Category, Kind, TweakSession, Value}};
 
 struct GuiApp {
     state: State, state_file: PathBuf, _state_lock: fs::File, page: Feature, notice: String,
     group_name: String, profile_name: String, confirm_delete_profile: Option<String>, /// The profile being renamed on its row, and the name typed.
     renaming_profile: Option<(String, String)>, health: Vec<health::Finding>, drag_mod: Option<usize>, row_handles: Vec<egui::Pos2>, ini_text: String,
     rename_text: String, editing_group: Option<String>, ini_is_custom: bool, /// The INI file the text box holds, once it was read.
-    ini_loaded: Option<f76manager_tui::ini_docs::OpenedIni>,
+    ini_loaded: Option<b_for_brahmin_tui::ini_docs::OpenedIni>,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -127,9 +127,9 @@ impl GuiApp {
         if !result.imported.is_empty() { self.page = Feature::Mods; self.refresh_health(health::Scan::Cheap); }
     }
     /// While the Tweaks or Pip-Boy page is open, re-read the INI files when they were edited outside the manager (at most once per
-    /// [`WATCH_INTERVAL`](f76manager_tui::ini_docs::WATCH_INTERVAL)).
+    /// [`WATCH_INTERVAL`](b_for_brahmin_tui::ini_docs::WATCH_INTERVAL)).
     fn watch_ini(&mut self) {
-        if self.ini_checked.elapsed() < f76manager_tui::ini_docs::WATCH_INTERVAL { return; }
+        if self.ini_checked.elapsed() < b_for_brahmin_tui::ini_docs::WATCH_INTERVAL { return; }
         self.ini_checked = std::time::Instant::now();
         let notice = match self.page {
             Feature::Tweaks => self.tweaks.as_mut().and_then(|session| session.sync_with_disk().notice("tweaks", tr!("use Reload from INI"))),
@@ -241,7 +241,7 @@ impl GuiApp {
     }
     fn load_ini(&mut self) {
         let Some(path) = self.ini_path() else { self.notice = tr!("Set the Proton/Wine prefix first").into(); return; };
-        match f76manager_tui::ini_docs::OpenedIni::open(&path) {
+        match b_for_brahmin_tui::ini_docs::OpenedIni::open(&path) {
             Ok((opened, text)) => { self.ini_text = text; self.ini_loaded = Some(opened); self.notice = tr!("Editing {path}", path = path.display()); }
             // an unreadable file is not shown as empty, and cannot be saved over
             Err(error) => { self.ini_text.clear(); self.ini_loaded = None; self.notice = format!("{error:#}"); }
@@ -268,12 +268,12 @@ impl eframe::App for GuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.fonts_for != Some(i18n::current()) { install_fonts(ctx, i18n::current()); ctx.style_mut(text_sizes); self.fonts_for = Some(i18n::current()); }
         self.handle_dropped_files(ctx);
-        if matches!(self.page, Feature::Tweaks | Feature::Pipboy) { self.watch_ini(); ctx.request_repaint_after(f76manager_tui::ini_docs::WATCH_INTERVAL); }
+        if matches!(self.page, Feature::Tweaks | Feature::Pipboy) { self.watch_ini(); ctx.request_repaint_after(b_for_brahmin_tui::ini_docs::WATCH_INTERVAL); }
         let active = self.active_theme();
         if self.applied_theme.as_ref() != Some(&active) { ctx.set_visuals(theme_visuals(&active)); self.applied_theme = Some(active); }
         egui::TopBottomPanel::top("nav").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.heading(tr!("F76 Manager")); ui.separator();
+                ui.heading(tr!("B for brahmin")); ui.separator();
                 for feature in nav_features() {
                     if ui.selectable_label(self.page == feature, feature.name()).on_hover_text(feature.summary()).clicked() { self.open(feature); }
                 }
@@ -533,8 +533,8 @@ fn gradient_bar(ui: &mut egui::Ui, left: Color32, right: Color32) {
 
 impl GuiApp {
     fn dashboard(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("Fallout 76 Manager"));
-        ui.label(tr!("Desktop interface - shares state with f76manager-tui."));
+        ui.heading(tr!("B for brahmin"));
+        ui.label(tr!("Desktop interface - shares state with b-for-brahmin-tui."));
         if let Some(update) = updates::pending(&self.state) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(update.message()).strong().color(self.warn_color()));
@@ -1047,8 +1047,8 @@ impl GuiApp {
             let icon = self.logo.get_or_insert_with(|| { let data = window_icon(); ui.ctx().load_texture("app-logo", egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba), egui::TextureOptions::LINEAR) });
             ui.add(egui::Image::new(&*icon).fit_to_exact_size(egui::vec2(128.0, 128.0)));
             ui.vertical(|ui| {
-                ui.heading(RichText::new("F76 Manager").size(28.0).color(accent));
-                ui.label(tr!("F76 Manager {version} for Linux", version = about::VERSION));
+                ui.heading(RichText::new(about::NAME).size(28.0).color(accent));
+                ui.label(tr!("B for brahmin {version} for Linux", version = about::VERSION));
                 ui.hyperlink_to(about::REPOSITORY, about::REPOSITORY);
             });
         });
@@ -1566,26 +1566,26 @@ fn text_sizes(style: &mut egui::Style) {
 }
 
 /// The app icon (share/icons), built into the binary for the window.
-fn window_icon() -> egui::IconData { eframe::icon_data::from_png_bytes(include_bytes!("../../share/icons/f76manager-gui-256.png")).unwrap_or_default() }
+fn window_icon() -> egui::IconData { eframe::icon_data::from_png_bytes(include_bytes!("../../share/icons/b-for-brahmin-gui-256.png")).unwrap_or_default() }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // started from a desktop menu nobody sees stderr, so a reason not to start is also shown in a dialog
     let started = (|| -> anyhow::Result<(directories::ProjectDirs, fs::File, State, bool)> {
-        let data_dir = directories::ProjectDirs::from("org", "F76Manager", "F76Manager").context(tr!("user data directory unavailable"))?;
+        let data_dir = startup::project_dirs().context(tr!("user data directory unavailable"))?;
         fs::create_dir_all(data_dir.data_dir())?;
         let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
-        state_lock.try_lock_exclusive().context(tr!("F76 Manager is already open; close the other GUI/TUI instance before starting this one"))?;
-        let (state, existed) = f76manager_tui::load_state(&data_dir.data_dir().join("state.json"))?;
+        state_lock.try_lock_exclusive().context(tr!("B for brahmin is already open; close the other GUI/TUI instance before starting this one"))?;
+        let (state, existed) = b_for_brahmin_tui::load_state(&data_dir.data_dir().join("state.json"))?;
         Ok((data_dir, state_lock, state, existed))
     })();
     let (data_dir, state_lock, state, existed) = match started {
         Ok(started) => started,
-        Err(error) => { rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("F76 Manager").set_description(format!("{error:#}")).show(); return Err(error.into()); }
+        Err(error) => { rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(about::NAME).set_description(format!("{error:#}")).show(); return Err(error.into()); }
     };
     let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 760.0]).with_min_inner_size([760.0, 520.0]).with_drag_and_drop(true)
         // the app id matches the .desktop file so Wayland compositors show its icon; X11 takes the icon from the window itself
-        .with_app_id("f76manager-gui").with_icon(window_icon()), ..Default::default() };
-    eframe::run_native("F76 Manager", options, Box::new(move |_cc| { let app = GuiApp::new(state_lock, &data_dir, state, existed); i18n::apply(&app.state); Ok(Box::new(app)) }))?;
+        .with_app_id("b-for-brahmin-gui").with_icon(window_icon()), ..Default::default() };
+    eframe::run_native(about::NAME, options, Box::new(move |_cc| { let app = GuiApp::new(state_lock, &data_dir, state, existed); i18n::apply(&app.state); Ok(Box::new(app)) }))?;
     Ok(())
 }
 #[cfg(test)]
@@ -1593,8 +1593,8 @@ fn stamp() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX
 #[cfg(test)]
 mod gui_feature_tests {
     use super::*;
-    use f76manager_tui::{archive, ModEntry};
-    use f76manager_tui::archive::validate_archive_path;
+    use b_for_brahmin_tui::{archive, ModEntry};
+    use b_for_brahmin_tui::archive::validate_archive_path;
     // ---- headless drag and drop: the real Mods page, driven with synthetic pointer events
 
     struct Headless { ctx: egui::Context, frame: u32 }
@@ -1617,7 +1617,7 @@ mod gui_feature_tests {
     struct Sandbox(PathBuf);
     impl Sandbox {
         fn new(label: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("f76manager-gui-{label}-{}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("b-for-brahmin-gui-{label}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(path.join("lib")).unwrap();
             Self(path)
@@ -1741,7 +1741,7 @@ mod gui_feature_tests {
         fs::write(&file, "{\"a\": 1}").unwrap();
         app.attach = Some((0, vec![attached::Choice { path: PathBuf::from("x.json"), attached: true }]));
         app.config_edit = Some((file.clone(), configs::Kind::Json, "{\"a\": }".into()));
-        app.state.profiles.push(f76manager_tui::Profile { name: "No mods".into(), enabled: Vec::new(), order: Vec::new(), settings: None, branch: None });
+        app.state.profiles.push(b_for_brahmin_tui::Profile { name: "No mods".into(), enabled: Vec::new(), order: Vec::new(), settings: None, branch: None });
         let ctx = egui::Context::default();
         for _ in 0..2 { let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::TopBottomPanel::top("nav").show(ctx, |ui| { let _ = &ui; }); app.attach_window(ctx); app.config_editor(ctx); }); }
         assert!(app.config_edit.is_some() && app.attach.is_some(), "both stay open until closed");
@@ -1855,7 +1855,7 @@ mod gui_feature_tests {
         app.state.prefix = Some(sandbox.0.join("prefix"));
         app.open(Feature::Tweaks);
         fs::write(&ini, "[Display]\r\nbGodRays=0\r\n").unwrap();
-        app.ini_checked -= f76manager_tui::ini_docs::WATCH_INTERVAL;
+        app.ini_checked -= b_for_brahmin_tui::ini_docs::WATCH_INTERVAL;
         app.watch_ini();
         assert!(app.notice.starts_with("The INI files changed outside the manager; tweaks were read again"), "{}", app.notice);
     }
@@ -2119,7 +2119,7 @@ mod gui_feature_tests {
     #[test]
     fn the_navigation_offers_every_feature_the_shared_list_requires() {
         assert_eq!(nav_features(), Feature::for_frontend(Frontend::Gui));
-        assert_eq!(nav_features().len() + f76manager_tui::features::EXCEPTIONS.iter().filter(|(_, frontend, _)| *frontend == Frontend::Gui).count(), Feature::ALL.len());
+        assert_eq!(nav_features().len() + b_for_brahmin_tui::features::EXCEPTIONS.iter().filter(|(_, frontend, _)| *frontend == Frontend::Gui).count(), Feature::ALL.len());
     }
 
     #[test]
@@ -2156,7 +2156,7 @@ mod gui_feature_tests {
         let ctx = egui::Context::default();
         install_fonts(&ctx, i18n::Language::English);
         let _ = ctx.run(egui::RawInput::default(), |_| {});
-        let source = include_str!("f76manager-gui.rs");
+        let source = include_str!("b-for-brahmin-gui.rs");
         let tests_start = source.find("#[cfg(test)]").unwrap_or(source.len());
         let mut missing: Vec<char> = source[..tests_start].chars().filter(|c| !c.is_ascii()).collect();
         missing.sort(); missing.dedup();
@@ -2199,7 +2199,7 @@ mod gui_feature_tests {
 
     #[test]
     fn conflict_browser_finds_case_insensitive_loose_file_overlaps() {
-        let root = std::env::temp_dir().join(format!("f76manager-gui-conflict-{}-{}", std::process::id(), stamp()));
+        let root = std::env::temp_dir().join(format!("b-for-brahmin-gui-conflict-{}-{}", std::process::id(), stamp()));
         let one = root.join("one"); let two = root.join("two");
         fs::create_dir_all(one.join("Meshes")).unwrap(); fs::create_dir_all(two.join("meshes")).unwrap();
         fs::write(one.join("Meshes/armor.nif"), b"one").unwrap(); fs::write(two.join("meshes/ARMOR.NIF"), b"two").unwrap();

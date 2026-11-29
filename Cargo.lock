@@ -1170,8 +1170,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "f76manager-tui"
-version = "0.36.2"
+name = "b-for-brahmin-tui"
+version = "0.36.3"
 dependencies = [
  "anyhow",
  "btdx",

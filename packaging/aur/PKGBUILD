@@ -1,13 +1,16 @@
 # Builds both programs from the release tag. After a new tag: set pkgver, run `updpkgsums`, then `makepkg --printsrcinfo > .SRCINFO`.
-pkgname=f76manager
-pkgver=0.36.2
+pkgname=b-for-brahmin
+pkgver=0.36.3
 pkgrel=1
-pkgdesc="Fallout 76 mod manager for Steam Proton: terminal and desktop interfaces"
+pkgdesc="B for brahmin utilities for Fallout 76 on Linux (terminal and desktop)"
 arch=('x86_64')
 url="https://github.com/o1crimsor1o/F76manager"
 license=('MIT')
 depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
+provides=('f76manager')
+conflicts=('f76manager')
+replaces=('f76manager')
 optdepends=('7zip: import .7z and .rar mod archives'
             'mpv: play sounds from archives (or ffmpeg)'
             'ffmpeg: play sounds from archives (or mpv)'

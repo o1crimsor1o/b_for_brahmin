@@ -102,7 +102,7 @@ fn guide(state: &State, state_file: &Path, index: &[String], archive2: &[String]
     }
     let loose = enabled.iter().filter(|entry| entry.source.is_dir()).count();
     let mut out = vec![
-        tr!("Fallout 76 mods shared with F76 Manager {version}", version = crate::about::VERSION),
+        tr!("Fallout 76 mods shared with B for brahmin {version}", version = crate::about::VERSION),
         String::new(),
         tr!("{archives} archive(s) and {loose} loose-file mod(s). The paths on the left are inside the zip of the mod library that came with this file. \"The game folder\" is where Fallout 76 is installed (with Steam: steamapps/common/Fallout76); Data is the folder inside it.", archives = index.len() + archive2.len(), loose),
         String::new(),
