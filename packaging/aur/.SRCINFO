@@ -11,6 +11,7 @@ pkgbase = b-for-brahmin
 	optdepends = 7zip: import .7z and .rar mod archives
 	optdepends = mpv: play sounds from archives (or ffmpeg)
 	optdepends = ffmpeg: play sounds from archives (or mpv)
+	optdepends = zenity: desktop message dialogs and fallback file pickers
 	optdepends = noto-fonts-cjk: Japanese, Korean and Chinese text in the desktop interface
 	provides = f76manager
 	conflicts = f76manager
