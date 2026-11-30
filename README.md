@@ -9,6 +9,8 @@ B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It
 Install rustup and make sure its `cargo` and `rustc` proxies are on your `PATH`. The repository selects the stable Rust toolchain through `rust-toolchain.toml`.
 
 ```sh
+git clone https://github.com/o1crimsor1o/b_for_brahmin.git
+cd b_for_brahmin
 make                                # build both apps
 sudo make install                   # into /usr/local (both apps, man pages, desktop entry, icon)
 make install PREFIX="$HOME/.local"  # or just for you

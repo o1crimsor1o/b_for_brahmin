@@ -4,7 +4,7 @@ version = "0.36.3"
 edition = "2021"
 description = "B for brahmin utilities for Fallout 76 on Linux"
 license = "MIT"
-repository = "https://github.com/o1crimsor1o/F76manager"
+repository = "https://github.com/o1crimsor1o/b_for_brahmin"
 
 [dependencies]
 anyhow = "1"
