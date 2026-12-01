@@ -7,6 +7,7 @@ two in step when the brand changes.
 
     share/icons/b-for-brahmin-gui-<size>.png   the app icon at each size the Makefile installs (the GUI embeds the 256)
     share/icons/b-for-brahmin-tui-logo-64.rgba the same icon as raw 64x64 RGBA for the TUI's Dashboard
+    share/icons/brahmin-walk.rgba            the About and status animation frames
     docs/banner.png                         the README's header
 """
 import math
@@ -92,7 +93,7 @@ def emblem(size):
     return im.resize((size, size), Image.LANCZOS)
 
 
-def logo(w=900, h=374):
+def logo(w=900, h=374, phase=None):
     """The side view of the two-headed brahmin, dark on white."""
     W, H = w * SS, h * SS
     im = Image.new("RGB", (W, H), PAPER)
@@ -104,9 +105,19 @@ def logo(w=900, h=374):
         d.polygon(ellipse_pts(gx, gy, 50 * u, 23 * u), fill=fill)
         d.polygon(ellipse_pts(gx + 30 * u, gy - 8 * u, 24 * u, 19 * u), fill=fill)
     body(INK)
-    for lx in (gx - 38 * u, gx - 24 * u, gx + 24 * u, gx + 38 * u):
-        d.rounded_rectangle((lx - 5.5 * u, gy + 10 * u, lx + 5.5 * u, 92 * u), radius=3 * u, fill=INK)
-        d.rounded_rectangle((lx - 6.5 * u, 88 * u, lx + 6.5 * u, 95 * u), radius=2 * u, fill=INK)
+    for index, lx in enumerate((gx - 38 * u, gx - 24 * u, gx + 24 * u, gx + 38 * u)):
+        step = None if phase is None else phase + math.tau * (0, 0.5, 0.75, 0.25)[index]
+        if step is None:
+            d.rounded_rectangle((lx - 5.5 * u, gy + 10 * u, lx + 5.5 * u, 92 * u), radius=3 * u, fill=INK)
+            d.rounded_rectangle((lx - 6.5 * u, 88 * u, lx + 6.5 * u, 95 * u), radius=2 * u, fill=INK)
+        else:
+            swing = math.cos(step) * 11 * u
+            lift = max(0, math.sin(step)) * 9 * u
+            knee = (lx + 0.45 * swing, 76 * u - 0.4 * lift)
+            hoof = (lx + swing, 91 * u - lift)
+            stroke(d, bezier((lx, gy + 10 * u), knee, hoof), 11 * u, 8.5 * u, INK)
+            x, y = hoof
+            d.rounded_rectangle((x - 6.5 * u, y - 3 * u, x + 6.5 * u, y + 4 * u), radius=2 * u, fill=INK)
     stroke(d, bezier((gx - 48 * u, gy - 10 * u), (gx - 62 * u, gy - 2 * u), (gx - 58 * u, gy + 24 * u)), 3.4 * u, 2.4 * u, INK)
     d.polygon(ellipse_pts(gx - 58 * u, gy + 28 * u, 3.8 * u, 6.5 * u), fill=INK)
 
@@ -138,9 +149,9 @@ def mask_of(mark):
     return mark.convert("L").point(lambda v: 255 if v < 128 else 0)
 
 
-def side_brahmin(width):
+def side_brahmin(width, phase=None):
     """The side view in colour: pink hide with darker patches, eyes see-through."""
-    m = mask_of(logo())
+    m = mask_of(logo(phase=phase))
     m = m.crop(m.getbbox())
     fig = Image.new("RGBA", m.size, PINK + (255,))
     fig.putalpha(m)
@@ -199,12 +210,23 @@ def banner(w=1280, h=320):
     return im
 
 
+def write_walk(root):
+    path = os.path.join(root, "share", "icons", "brahmin-walk.rgba")
+    with open(path, "wb") as out:
+        for frame in range(8):
+            sprite = side_brahmin(64, frame * math.tau / 8)
+            canvas = Image.new("RGBA", (64, 32))
+            canvas.alpha_composite(sprite, (0, 32 - sprite.height))
+            out.write(canvas.tobytes())
+
+
 def write_all(root):
     icons = os.path.join(root, "share", "icons")
     for size in ICON_SIZES:
         icon(size).save(os.path.join(icons, f"b-for-brahmin-gui-{size}.png"), optimize=True)
     with open(os.path.join(icons, "b-for-brahmin-tui-logo-64.rgba"), "wb") as out:
         out.write(icon(64).tobytes())
+    write_walk(root)
     os.makedirs(os.path.join(root, "docs"), exist_ok=True)
     banner().save(os.path.join(root, "docs", "banner.png"), optimize=True)
 

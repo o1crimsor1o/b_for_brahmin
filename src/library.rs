@@ -18,39 +18,73 @@ pub fn mods_dir(state: &State, state_file: &Path) -> PathBuf { state.library_dir
 pub fn legacy_mods_dir(state_file: &Path) -> PathBuf { state_dir(state_file).join("f76manager-mods") }
 /// The library for a new install: `~/fo76mods`.
 pub fn home_library() -> Option<PathBuf> { directories::BaseDirs::new().map(|dirs| dirs.home_dir().join("fo76mods")) }
-/// Loose files attached to mods live here, laid out like the game's `Data` folder. The library scan skips it.
-pub fn attached_root(state: &State, state_file: &Path) -> PathBuf { mods_dir(state, state_file).join("Data") }
+/// Root scanned by the config editor, with an optional override in Settings.
+pub fn mod_configs_dir(state: &State, state_file: &Path) -> PathBuf {
+    state.mod_configs_dir.clone().unwrap_or_else(|| mods_dir(state, state_file).join("MOD_CONFIGS"))
+}
+/// Attachments keep their game-relative paths. Older libraries continue to use their existing Data folder.
+pub fn attached_root(state: &State, state_file: &Path) -> PathBuf {
+    let library = mods_dir(state, state_file);
+    let legacy = library.join("Data");
+    if legacy.is_dir() { legacy } else { library.join("MOD_CONFIGS") }
+}
 /// Where removed mods go: `f76-manager-trash` next to the state file.
 pub fn trash_dir(state_file: &Path) -> PathBuf { state_dir(state_file).join("f76-manager-trash") }
 fn state_dir(state_file: &Path) -> &Path { state_file.parent().unwrap_or(Path::new(".")) }
 
 fn nanos() -> u128 { SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_nanos()).unwrap_or_default() }
 
-/// Bytes a mod takes in the library: the file's size for a BA2, the sum of its files for a folder (symlinks are not followed).
-pub fn size_on_disk(source: &Path) -> Result<u64> {
+/// Visit the regular files of a source without following links inside its folders.
+pub(crate) fn visit_files(source: &Path, mut visit: impl FnMut(&Path, u64) -> Result<()>) -> Result<()> {
     let metadata = fs::metadata(source)?;
-    if !metadata.is_dir() { return Ok(metadata.len()); }
-    let mut total = 0u64;
+    if metadata.is_file() { return visit(source, metadata.len()); }
+    anyhow::ensure!(metadata.is_dir(), "{} is not a regular file or directory", source.display());
     for item in walkdir::WalkDir::new(source).follow_links(false) {
         let item = item?;
-        if item.file_type().is_file() { total = total.saturating_add(item.metadata()?.len()); }
+        if item.file_type().is_file() { visit(item.path(), item.metadata()?.len())?; }
     }
+    Ok(())
+}
+
+/// Exact file lengths in bytes, summed for a loose-file directory.
+pub fn size_on_disk(source: &Path) -> Result<u64> {
+    let mut total = 0u64;
+    visit_files(source, |_, bytes| {
+        total = total.checked_add(bytes).context("file sizes overflow u64")?;
+        Ok(())
+    })?;
     Ok(total)
 }
 
-/// Sizes of library mods for the Mods page, measured once and kept until the mod's file or folder changes (its modification time:
-/// a repacked BA2, a file added at the top of a folder) or [`SizeCache::clear`] (a change deeper inside a folder).
+pub(crate) fn mod_sources<'a>(state: &'a State, entry: &'a ModEntry) -> impl Iterator<Item = &'a Path> {
+    std::iter::once(entry.source.as_path()).chain(crate::attached::of(state, &entry.name).iter().map(|file| file.source.as_path()))
+}
+
+pub const MOD_SIZE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Read file lengths directly. Briefly cache directory totals to avoid walking loose mods every frame.
 #[derive(Debug, Default)]
-pub struct SizeCache(std::collections::HashMap<PathBuf, (Option<SystemTime>, Option<u64>)>);
+pub struct SizeCache(std::collections::HashMap<PathBuf, (Option<SystemTime>, std::time::Instant, Option<u64>)>);
 impl SizeCache {
-    /// The size of `source` (see [`size_on_disk`]), `None` when it cannot be measured.
     pub fn get(&mut self, source: &Path) -> Option<u64> {
-        let modified = fs::symlink_metadata(source).and_then(|metadata| metadata.modified()).ok();
-        match self.0.get(source) {
-            Some((stamp, size)) if *stamp == modified => *size,
-            _ => { let size = size_on_disk(source).ok(); self.0.insert(source.to_path_buf(), (modified, size)); size }
+        let metadata = fs::metadata(source).ok()?;
+        if metadata.is_file() { return Some(metadata.len()); }
+        if !metadata.is_dir() { return None; }
+        let modified = metadata.modified().ok();
+        if let Some((stamp, measured, size)) = self.0.get(source) {
+            if *stamp == modified && measured.elapsed() < MOD_SIZE_REFRESH_INTERVAL {
+                return *size;
+            }
         }
+        let size = size_on_disk(source).ok();
+        self.0.insert(source.to_path_buf(), (modified, std::time::Instant::now(), size));
+        size
     }
+
+    pub fn mod_size(&mut self, state: &State, entry: &ModEntry) -> Option<u64> {
+        mod_sources(state, entry).try_fold(0u64, |total, source| total.checked_add(self.get(source)?))
+    }
+
     pub fn clear(&mut self) { self.0.clear(); }
 }
 
@@ -80,9 +114,9 @@ impl Staging {
 impl Drop for Staging { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
 /// Names a mod in the library cannot have: `Data` holds the attached files, and hidden names are the library's own staging folders.
-pub fn is_reserved_name(name: &str) -> bool { name.eq_ignore_ascii_case("Data") || name.starts_with('.') }
+pub fn is_reserved_name(name: &str) -> bool { (name.eq_ignore_ascii_case("Data") || name.eq_ignore_ascii_case("MOD_CONFIGS")) || name.starts_with('.') }
 fn ensure_free(target: &Path, name: &str) -> Result<()> {
-    anyhow::ensure!(!is_reserved_name(name), "{}", tr!("a mod cannot be called {name}: the library keeps attached files in its Data folder and its own work in hidden folders", name));
+    anyhow::ensure!(!is_reserved_name(name), "{}", tr!("a mod cannot be called {name}: the library keeps attached files in its attachment folder and its own work in hidden folders", name));
     anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
     Ok(())
 }
@@ -182,7 +216,7 @@ fn import_standalone_unlogged(state: &mut State, state_file: &Path, path: &Path)
 }
 
 /// A mod package (an unpacked archive or a copied folder, already at `folder` in the library) that holds BA2 archives is split: each
-/// BA2 becomes an archive mod, and the other files (INI and JSON configs, loose assets) go to the library's `Data` folder, attached to
+/// BA2 becomes an archive mod, and the other files (INI and JSON configs, loose assets) go to the library's attachment folder, attached to
 /// the main archive (the first one not named for textures). A leading `Data/` in the package is dropped and `Root/` goes to the install
 /// folder, as for loose mods; documents at the top of the package (readme, images) are left out. `None` when there is no BA2: the
 /// package stays a loose-file mod. Nothing is moved unless every piece has a free place.
@@ -214,7 +248,7 @@ fn split_package(state: &mut State, state_file: &Path, folder: &Path, package: &
         let path: PathBuf = parts.iter().collect();
         crate::validate_relative(&path)?;
         let destination = root.join(&path);
-        anyhow::ensure!(!destination.exists(), "{}", tr!("{path} is already in the library's Data folder; move it away or attach it by hand", path = path.display()));
+        anyhow::ensure!(!destination.exists(), "{}", tr!("{path} is already in the library's attachment folder; move it away or attach it by hand", path = path.display()));
         moves.push((folder.join(&relative), destination));
         files.push(crate::attached::Attached { source: root.join(&path), path });
     }
@@ -283,6 +317,7 @@ fn move_library_unlogged(state: &mut State, state_file: &Path, to: &Path) -> Res
     let before: State = serde_json::from_value(serde_json::to_value(&*state)?)?;
     for entry in &mut state.mods { if let Some(path) = moved(&entry.source) { entry.source = path; } }
     for file in state.attached_files.values_mut().flatten() { if let Some(path) = moved(&file.source) { file.source = path; } }
+    if let Some(path) = state.mod_configs_dir.as_deref().and_then(&moved) { state.mod_configs_dir = Some(path); }
     // the manager's links in the game, for the active install and the parked one
     let mut relinked = 0;
     let data_dirs: Vec<(Option<PathBuf>, usize)> = std::iter::once((state.data_dir().ok(), usize::MAX)).chain(state.parked_branches.iter().enumerate().map(|(at, parked)| (parked.game_dir.as_deref().and_then(crate::normalize_game_dir).map(|game| game.join("Data")), at))).collect();
@@ -566,13 +601,13 @@ fn remove_mod_unlogged(state: &mut State, state_file: &Path, index: usize) -> Re
     let library = mods_dir(state, state_file).canonicalize().context(tr!("the mod library is missing"))?;
     anyhow::ensure!(source.starts_with(&library) && source != library, "{}", tr!("refusing to move a file outside the manager library to the Trash"));
     let source_name = source.file_name().context(tr!("the mod's files are missing from the library"))?.to_owned();
-    // attached files that are gone are only forgotten; one that is a link or lies outside the library's Data folder stops the removal
+    // attached files that are gone are only forgotten; one that is a link or lies outside the library's attachment folder stops the removal
     let attached_root = attached_root(state, state_file).canonicalize().ok();
     let mut attached = Vec::new();
     for file in crate::attached::of(state, &entry.name) {
         let Ok(metadata) = fs::symlink_metadata(&file.source) else { continue };
         let inside = attached_root.as_ref().is_some_and(|root| file.source.canonicalize().is_ok_and(|path| path.starts_with(root)));
-        anyhow::ensure!(metadata.is_file() && inside && crate::validate_relative(&file.path).is_ok(), "{}", tr!("refusing to move the attached file {path} to the Trash: it is not a file in the library's Data folder", path = file.path.display()));
+        anyhow::ensure!(metadata.is_file() && inside && crate::validate_relative(&file.path).is_ok(), "{}", tr!("refusing to move the attached file {path} to the Trash: it is not a file in the library's attachment folder", path = file.path.display()));
         attached.push(file.clone());
     }
     let trash_root = trash_dir(state_file);
@@ -722,7 +757,7 @@ mod tests {
         assert!(added.message.contains("2 file(s) attached to Foo - Main.ba2") && added.message.contains("Left out: readme.txt"), "{}", added.message);
         let library = legacy_mods_dir(&state_file);
         assert!(library.join("Foo - Main.ba2").is_file() && !library.join("Foo").exists(), "the package folder is gone");
-        assert!(library.join("Data/MCM/Config/Foo/settings.ini").is_file() && library.join("Data/Foo.json").is_file(), "a leading Data/ is dropped");
+        assert!(library.join("MOD_CONFIGS/MCM/Config/Foo/settings.ini").is_file() && library.join("MOD_CONFIGS/Foo.json").is_file(), "a leading Data/ is dropped");
         let attached: Vec<PathBuf> = crate::attached::of(&state, "Foo - Main.ba2").iter().map(|file| file.path.clone()).collect();
         assert_eq!(attached, [PathBuf::from("MCM/Config/Foo/settings.ini"), PathBuf::from("Foo.json")]);
         assert!(state.mods.iter().all(|entry| entry.source.is_file()), "no loose-file mod was made of the package");
@@ -1007,7 +1042,7 @@ mod tests {
         let outside = dir.write("secret.ini", b"x");
         std::os::unix::fs::symlink(&outside, root.join("link.ini")).unwrap();
         state.attached_files.insert("A".into(), vec![crate::attached::Attached { source: root.join("link.ini"), path: PathBuf::from("link.ini") }]);
-        assert!(remove_mod(&mut state, &state_file, 0).unwrap_err().to_string().contains("not a file in the library's Data folder"));
+        assert!(remove_mod(&mut state, &state_file, 0).unwrap_err().to_string().contains("not a file in the library's attachment folder"));
         assert!(outside.is_file() && root.join("link.ini").exists() && legacy_mods_dir(&state_file).join("A/a.txt").is_file() && state.mods.len() == 1);
     }
 

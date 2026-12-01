@@ -36,7 +36,7 @@ pub fn import_archive_with(archive_path: &Path, mods_dir: &Path, limits: &Limits
     anyhow::ensure!(matches!(extension.as_str(), "zip" | "7z" | "rar"), "supported archive types are .zip, .7z, and .rar");
     let name = archive_path.file_stem().context("archive has no filename")?.to_string_lossy().trim().to_string();
     anyhow::ensure!(!name.is_empty(), "archive name is empty");
-    anyhow::ensure!(!crate::library::is_reserved_name(&name), "{}", crate::tr!("a mod cannot be called {name}: the library keeps attached files in its Data folder and its own work in hidden folders", name));
+    anyhow::ensure!(!crate::library::is_reserved_name(&name), "{}", crate::tr!("a mod cannot be called {name}: the library keeps attached files in its attachment folder and its own work in hidden folders", name));
     fs::create_dir_all(mods_dir)?;
     let target = mods_dir.join(&name);
     anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");

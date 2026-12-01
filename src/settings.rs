@@ -23,15 +23,15 @@ impl Group {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting { Branch, Redetect, GameDir, Prefix, PtsGameDir, PtsPrefix, Library, Downloads, DeployMode, SevenZip, Language, EmptyTrash, PruneBackups, ClearActivity, Reset }
+pub enum Setting { Branch, Redetect, GameDir, Prefix, PtsGameDir, PtsPrefix, Library, ModConfigs, Downloads, DeployMode, SevenZip, Language, EmptyTrash, PruneBackups, ClearActivity, Reset }
 
 impl Setting {
     /// Every setting, grouped (see [`Setting::group`]) in page order.
-    pub const ALL: [Setting; 15] = [Setting::Branch, Setting::Redetect, Setting::GameDir, Setting::Prefix, Setting::PtsGameDir, Setting::PtsPrefix, Setting::Library, Setting::Downloads, Setting::DeployMode, Setting::SevenZip, Setting::Language, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
+    pub const ALL: [Setting; 16] = [Setting::Branch, Setting::Redetect, Setting::GameDir, Setting::Prefix, Setting::PtsGameDir, Setting::PtsPrefix, Setting::Library, Setting::ModConfigs, Setting::Downloads, Setting::DeployMode, Setting::SevenZip, Setting::Language, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
     pub fn group(self) -> Group {
         match self {
             Self::Branch | Self::Redetect => Group::Game, Self::GameDir | Self::Prefix => Group::Live, Self::PtsGameDir | Self::PtsPrefix => Group::Pts,
-            Self::Library | Self::Downloads | Self::DeployMode | Self::SevenZip => Group::Mods, Self::Language => Group::Interface,
+            Self::Library | Self::ModConfigs | Self::Downloads | Self::DeployMode | Self::SevenZip => Group::Mods, Self::Language => Group::Interface,
             Self::EmptyTrash | Self::PruneBackups | Self::ClearActivity | Self::Reset => Group::Upkeep,
         }
     }
@@ -40,7 +40,7 @@ impl Setting {
     pub fn label(self) -> &'static str {
         match self {
             Self::Branch => tr!("Active install"), Self::GameDir => tr!("Live game folder"), Self::Prefix => tr!("Live Proton prefix"), Self::PtsGameDir => tr!("PTS game folder"), Self::PtsPrefix => tr!("PTS Proton prefix"), Self::Library => tr!("Mod library"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
-            Self::SevenZip => tr!("7-Zip program"), Self::Downloads => tr!("Downloads folder"), Self::EmptyTrash => tr!("Empty the Trash"), Self::PruneBackups => tr!("Remove old deployment backups"),
+            Self::ModConfigs => tr!("Mod configs folder"), Self::SevenZip => tr!("7-Zip program"), Self::Downloads => tr!("Downloads folder"), Self::EmptyTrash => tr!("Empty the Trash"), Self::PruneBackups => tr!("Remove old deployment backups"),
             Self::ClearActivity => tr!("Clear the activity log"), Self::Reset => tr!("Reset settings"),
         }
     }
@@ -51,11 +51,12 @@ impl Setting {
             Self::Prefix => tr!("Where the INI files live (Documents/My Games/Fallout 76). Cannot change while files are deployed"),
             Self::PtsGameDir => tr!("The Public Test Server's folder (Steam installs it as Fallout 76 Playtest). Blank finds it through Steam when you switch"),
             Self::PtsPrefix => tr!("The PTS Proton prefix (steamapps/compatdata/1836200/pfx), with its own INI files. Start the PTS once through Steam to create it"),
-            Self::Library => tr!("Where your mods are kept. Changing it moves them there and updates the game's links; files attached to mods go in its Data folder"),
+            Self::Library => tr!("Where your mods are kept. Changing it moves them there and updates the game's links; files attached to mods go in its attachment folder"),
             Self::Redetect => tr!("Find the game folder and prefix again through Steam and the other launchers"),
             Self::DeployMode => tr!("Symlinks into Data, or copies. Applies on the next deploy"),
             Self::Language => tr!("The interface language. Automatic follows LANG"),
             Self::SevenZip => tr!("Used to import .7z and .rar archives. Blank finds 7zz, 7z or 7za on PATH"),
+            Self::ModConfigs => tr!("Folder scanned by In-game config. Blank uses MOD_CONFIGS in the mod library"),
             Self::Downloads => tr!("New .zip, .7z, .rar and .ba2 files here are offered for import on the Dashboard and the Mods page. Blank turns this off"),
             Self::EmptyTrash => tr!("Permanently delete the mods you moved to the Trash"),
             Self::PruneBackups => tr!("Keep the 10 newest backups made by deploys, undeploys and restores; INI backups are not touched"),
@@ -64,7 +65,7 @@ impl Setting {
         }
     }
     /// A path is typed or picked for it.
-    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::PtsGameDir | Self::PtsPrefix | Self::Library | Self::SevenZip | Self::Downloads) }
+    pub fn takes_path(self) -> bool { matches!(self, Self::GameDir | Self::Prefix | Self::PtsGameDir | Self::PtsPrefix | Self::Library | Self::ModConfigs | Self::SevenZip | Self::Downloads) }
     /// It deletes something or undoes choices, so the interfaces ask first.
     pub fn needs_confirmation(self) -> bool { matches!(self, Self::EmptyTrash | Self::PruneBackups | Self::ClearActivity | Self::Reset) }
 }
@@ -72,7 +73,7 @@ impl Setting {
 /// Where the manager keeps its own files, for the Settings page.
 pub fn locations(state: &State, state_file: &Path) -> Vec<(&'static str, PathBuf)> {
     let dir = state_file.parent().unwrap_or(Path::new(".")).to_path_buf();
-    vec![(tr!("State file"), state_file.to_path_buf()), (tr!("Mod library"), library::mods_dir(state, state_file)), ("Trash", library::trash_dir(state_file)),
+    vec![(tr!("State file"), state_file.to_path_buf()), (tr!("Mod library"), library::mods_dir(state, state_file)), (Setting::ModConfigs.label(), library::mod_configs_dir(state, state_file)), ("Trash", library::trash_dir(state_file)),
         ("Backups", dir.join("Backups")), ("Activity log", activity::log_path(state_file)), ("Themes", theme::themes_dir(state_file))]
 }
 
@@ -105,6 +106,7 @@ pub fn values(state: &State, state_file: &Path) -> Vec<(Setting, String)> {
             if active { tr!("{path} (active)", path = shown) } else { shown }
         }
         Setting::Library => library::mods_dir(state, state_file).display().to_string(),
+        Setting::ModConfigs => library::mod_configs_dir(state, state_file).display().to_string(),
         Setting::Redetect => String::new(),
         Setting::DeployMode => if state.virtual_mode { "symlinks".into() } else { "copies".into() },
         Setting::Language => language_value(state.language.as_deref(), &|name| std::env::var_os(name)),
@@ -174,6 +176,13 @@ fn set_path_unlogged(state: &mut State, state_file: &Path, setting: Setting, pat
         Setting::Library => {
             let path = path.context(tr!("choose the folder for the mod library"))?;
             library::move_library(state, state_file, &path)
+        }
+        Setting::ModConfigs => {
+            let path = path.map(std::path::absolute).transpose()?;
+            if let Some(path) = &path { crate::safe_files::Folder::open(path, false)?; }
+            state.mod_configs_dir = path;
+            let folder = library::mod_configs_dir(state, state_file);
+            save(state, state_file, before, tr!("Mod configs folder set to {path}", path = folder.display()))
         }
         Setting::Downloads => {
             if let Some(path) = &path { anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display()); }
@@ -388,7 +397,7 @@ mod tests {
         let (dir, mut state, state_file) = setup("settings-reset");
         let found = game(&dir, "found");
         state.virtual_mode = false; state.theme_id = "amber".into(); state.groups = vec!["Keep".into()];
-        state.profiles.push(crate::Profile { name: "Mine".into(), enabled: vec![], order: vec![], settings: None, branch: None });
+        state.profiles.push(crate::Profile { name: "Mine".into(), enabled: vec![], groups: Vec::new(), order: vec![], settings: None, branch: None });
         let message = run_with(&mut state, &state_file, Setting::Reset, &|| (Some(found.clone()), None)).unwrap();
         assert!(message.starts_with("Settings reset:") && message.contains("prefix not found"), "{message}");
         assert!(state.virtual_mode && state.theme_id.is_empty() && state.game_dir == Some(found));

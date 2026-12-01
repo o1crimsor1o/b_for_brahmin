@@ -1,5 +1,6 @@
 //! In-game config controls backed by the same lossless document and validator as the TUI.
 
+use super::{control_group, navigation_tab, primary_button};
 use b_for_brahmin_tui::{
     about,
     in_game::{
@@ -11,9 +12,138 @@ use b_for_brahmin_tui::{
     tr, State,
 };
 use serde_json::Value;
-use std::{ops::Range, path::Path};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
-pub(super) struct InGameEditor {
+#[derive(Default)]
+pub(super) struct ConfigTabs {
+    pub(super) active: Option<usize>,
+    locations: [Option<PathBuf>; in_game::CONFIGS.len()],
+    editors: Vec<(PathBuf, InGameEditor)>,
+}
+
+impl ConfigTabs {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &mut State,
+        state_file: &Path,
+        notice: &mut String,
+        theme: &Theme,
+    ) {
+        let (entries, errors) = in_game::catalog(state, state_file);
+        for error in errors {
+            ui.label(error);
+        }
+        let ready = |index: usize| {
+            entries.iter().any(|entry| {
+                entry.selection.config == in_game::CONFIGS[index]
+                    && entry.availability.path().is_some()
+            })
+        };
+        let active = self.active.get_or_insert_with(|| {
+            (0..in_game::CONFIGS.len())
+                .find(|&index| ready(index))
+                .unwrap_or(0)
+        });
+        control_group(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for (index, config) in in_game::CONFIGS.iter().enumerate() {
+                    let available = ready(index);
+                    let response = ui.add_enabled(
+                        available,
+                        navigation_tab(*active == index, config.name),
+                    );
+                    let availability = entries
+                        .iter()
+                        .find(|entry| entry.selection.config == *config);
+                    let response = if let Some(entry) = availability {
+                        response.on_disabled_hover_text(entry.availability.label())
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        *active = index;
+                    }
+                }
+            });
+        });
+
+        let config = in_game::CONFIGS[*active];
+        let mut options = entries
+            .iter()
+            .filter(|entry| entry.selection.config == config)
+            .filter_map(|entry| {
+                entry
+                    .availability
+                    .path()
+                    .map(|path| (path, &entry.selection))
+            })
+            .peekable();
+        let Some((first_path, first_selection)) = options.next() else {
+            let status = entries
+                .iter()
+                .find(|entry| entry.selection.config == config)
+                .map_or(tr!("File missing"), |entry| entry.availability.label());
+            ui.label(status);
+            ui.monospace(config.file);
+            ui.hyperlink_to(tr!("Source"), config.source);
+            return;
+        };
+        let mut path = first_path;
+        let mut selection = first_selection;
+        if options.peek().is_some() {
+            let options: Vec<_> = std::iter::once((first_path, first_selection))
+                .chain(options)
+                .collect();
+            if let Some(selected) = &self.locations[*active] {
+                if let Some(&(chosen, entry)) =
+                    options.iter().find(|(candidate, _)| *candidate == selected)
+                {
+                    (path, selection) = (chosen, entry);
+                }
+            }
+            egui::ComboBox::from_id_salt(("config-location", *active))
+                .selected_text(path.display().to_string())
+                .show_ui(ui, |ui| {
+                    for (candidate, entry) in options {
+                        if ui
+                            .selectable_label(path == candidate, candidate.display().to_string())
+                            .clicked()
+                        {
+                            (path, selection) = (candidate, entry);
+                        }
+                    }
+                });
+            self.locations[*active] = Some(path.to_owned());
+        }
+
+        self.editors
+            .retain(|(key, editor)| key == path || editor.file.dirty());
+        let mut editor = match self.editors.iter().position(|(key, _)| key == path) {
+            Some(index) => self.editors.swap_remove(index).1,
+            None => match in_game::Editor::open_selection(state, state_file, selection) {
+                Ok(file) => InGameEditor::new(file),
+                Err(error) => {
+                    ui.monospace(path.display().to_string());
+                    ui.label(format!("{error:#}"));
+                    return;
+                }
+            },
+        };
+        if ui
+            .push_id(path, |ui| editor.show(ui, state, state_file, notice, theme))
+            .inner
+        {
+            self.editors.push((path.to_owned(), editor));
+        }
+    }
+}
+
+struct InGameEditor {
     file: in_game::Editor,
     raw: bool,
     filter: String,
@@ -44,7 +174,7 @@ enum Edit {
 }
 
 impl InGameEditor {
-    pub(super) fn new(file: in_game::Editor) -> Self {
+    fn new(file: in_game::Editor) -> Self {
         Self {
             file,
             raw: false,
@@ -54,7 +184,7 @@ impl InGameEditor {
         }
     }
 
-    pub(super) fn show(
+    fn show(
         &mut self,
         ui: &mut egui::Ui,
         state: &mut State,
@@ -62,25 +192,31 @@ impl InGameEditor {
         notice: &mut String,
         theme: &Theme,
     ) -> bool {
-        ui.heading(self.file.config.name);
-        ui.small(self.file.path().display().to_string());
+        ui.monospace(self.file.path().display().to_string());
         ui.horizontal_wrapped(|ui| {
-            ui.hyperlink_to(tr!("Source"), self.file.config.source);
+            if !self.file.config.source.is_empty() {
+                ui.hyperlink_to(tr!("Source"), self.file.config.source);
+            }
             if self.file.config.is_vats() {
                 ui.hyperlink_to(tr!("Body part reference"), in_game::LIMB_REFERENCE);
             }
-            ui.separator();
-            ui.selectable_value(&mut self.raw, false, tr!("Fields"));
-            ui.selectable_value(&mut self.raw, true, tr!("Full file"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(navigation_tab(!self.raw, tr!("Settings"))).clicked() {
+                self.raw = false;
+            }
+            if ui.add(navigation_tab(self.raw, tr!("Full file"))).clicked() {
+                self.raw = true;
+            }
         });
         ui.separator();
 
         let mut keep = true;
-        let problems = in_game::check(self.file.config, &self.file.text);
+        let problems = self.file.validate();
         ui.horizontal_wrapped(|ui| {
             let valid = !problems.iter().any(|problem| problem.error);
             if ui
-                .add_enabled(self.file.dirty() && valid, egui::Button::new(tr!("Save")))
+                .add_enabled(self.file.dirty() && valid, primary_button(ui, tr!("Save")))
                 .clicked()
             {
                 *notice = self
@@ -108,13 +244,14 @@ impl InGameEditor {
                 .button(if self.file.dirty() {
                     tr!("Discard changes")
                 } else {
-                    tr!("Close")
+                    tr!("Refresh")
                 })
                 .clicked()
             {
                 keep = false;
             }
         });
+        ui.separator();
         if !problems.is_empty() {
             egui::ScrollArea::vertical()
                 .id_salt("config-issues")
@@ -206,7 +343,7 @@ impl InGameEditor {
 
     fn fields(&mut self, ui: &mut egui::Ui, notice: &mut String) {
         let Some(root) = in_game::document(&self.file.text)
-            .filter(|node| matches!(node.value, NodeValue::Collection { array: false, .. }))
+            .filter(|node| matches!(node.value, NodeValue::Collection { .. }))
         else {
             ui.label(tr!("Use the full-file editor to fix the file."));
             return;
@@ -239,7 +376,7 @@ impl InGameEditor {
         let query = self.filter.trim().to_lowercase();
         let mut edits = Vec::new();
         egui::ScrollArea::vertical()
-            .id_salt(self.file.config.file)
+            .id_salt(self.file.path())
             .show(ui, |ui| {
                 self.render_children(ui, &root, &query, &mut edits);
             });
@@ -270,23 +407,48 @@ impl InGameEditor {
         query: &str,
         edits: &mut Vec<Edit>,
     ) {
-        let NodeValue::Collection { entries, .. } = &parent.value else {
+        let NodeValue::Collection {
+            array: parent_is_array,
+            entries,
+            ..
+        } = &parent.value
+        else {
             return;
         };
         for (index, entry) in entries.iter().enumerate() {
             let node = &entry.node;
             let definition = schema::definition(self.file.config, &node.path);
-            let label = definition.map_or(node.label(), |(_, label, _)| label);
+            let field_label = definition.map_or(node.label(), |(_, label, _)| label);
+            let vats = self.file.config.is_vats();
+            let target = vats.then(|| vats_rule_summary(node)).flatten();
+            let is_rule_row = vats && *parent_is_array && parent.is_priority();
+            let label = if is_rule_row {
+                target.as_deref().unwrap_or(field_label)
+            } else {
+                field_label
+            };
             let collection = matches!(node.value, NodeValue::Collection { .. });
             if !collection
                 && !node.path.join(" ").to_lowercase().contains(query)
                 && !label.to_lowercase().contains(query)
+                && !target
+                    .as_ref()
+                    .is_some_and(|target| target.to_lowercase().contains(query))
             {
                 continue;
             }
             ui.push_id(&node.path, |ui| match &node.value {
                 NodeValue::Collection { array, entries, .. } => {
-                    let title = format!("{label} ({})", entries.len());
+                    let title = if is_rule_row && target.is_some() {
+                        label.to_owned()
+                    } else if vats && !*array && node.is_priority() {
+                        target.as_deref().map_or_else(
+                            || label.to_owned(),
+                            |target| format!("{label} · {target}"),
+                        )
+                    } else {
+                        format!("{label} ({})", entries.len())
+                    };
                     egui::CollapsingHeader::new(title)
                         .id_salt("collection")
                         .show_background(true)
@@ -305,8 +467,7 @@ impl InGameEditor {
                                 }
                                 if self.file.config.is_vats()
                                     && !*array
-                                    && node.path.len() == 2
-                                    && node.path[0] == "priorities"
+                                    && node.is_priority()
                                     && ui.small_button(tr!("Make limb list")).clicked()
                                 {
                                     edits.push(Edit::Replace(
@@ -337,8 +498,7 @@ impl InGameEditor {
                                         edits.push(Edit::Replace(node.span.clone(), raw));
                                     }
                                 }
-                                if node.path.len() == 2
-                                    && node.path[0] == "priorities"
+                                if node.is_priority()
                                     && ui.small_button(tr!("Make limb list")).clicked()
                                 {
                                     edits.push(Edit::Replace(
@@ -363,13 +523,16 @@ impl InGameEditor {
             return;
         };
         let vats_rule = self.file.config.is_vats()
-            && parent.path.first().is_some_and(|key| key == "priorities");
+            && ((*array && parent.is_priority()) || parent.path == ["priorities"]);
         let rule_array =
             *array && matches!(parent.label(), "configs" | "subconfigs" | "transferConfig");
         let default = entries
             .last()
             .map(|entry| &self.file.text[entry.node.span.clone()]);
         let (format, draft) = if vats_rule {
+            // VATS rules are objects with a partName field. A bare string such
+            // as "HEAD" is accepted by some older configs, but is not useful
+            // as the default for creating a new editable rule.
             (AddFormat::Limb, "HEAD".into())
         } else if rule_array {
             (AddFormat::Value, safe_rule_default(default))
@@ -423,8 +586,7 @@ impl InGameEditor {
                     });
                 });
             }
-            let vats_rule = self.file.config.is_vats() && parent.path.first().is_some_and(|key| key == "priorities")
-                && (parent.path.len() == 1 || *array);
+            let vats_rule = self.file.config.is_vats() && ((*array && parent.is_priority()) || parent.path == ["priorities"]);
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut addition.format, AddFormat::Text, tr!("Text"));
                 ui.selectable_value(&mut addition.format, AddFormat::Value, if self.file.config.is_vats() { "JSON5" } else { "JSON" });
@@ -444,12 +606,7 @@ impl InGameEditor {
             }
             ui.horizontal(|ui| {
                 if ui.button(tr!("Add")).clicked() {
-                    let value = match addition.format {
-                        AddFormat::Text | AddFormat::Limb => Value::from(addition.draft.as_str()).to_string(),
-                        AddFormat::Value => addition.draft.clone(),
-                        AddFormat::ConditionalLimb => serde_json::json!({"partName": addition.draft, "notCrippled": false, "minHitChance": -1}).to_string(),
-                        AddFormat::LimbList => serde_json::json!([addition.draft]).to_string(),
-                    };
+                    let value = addition_value(addition.format, &addition.draft);
                     let update = parent.insert(&self.file.text, addition.key.trim(), &value);
                     keep = update.is_err();
                     result = Some(update);
@@ -458,6 +615,30 @@ impl InGameEditor {
             });
         });
         (keep, result)
+    }
+}
+
+fn addition_value(format: AddFormat, draft: &str) -> String {
+    match format {
+        AddFormat::Text => Value::from(draft).to_string(),
+        AddFormat::Limb => serde_json::json!({
+            "partName": draft,
+            "notCrippled": false,
+            "minHitChance": -1,
+            "hasCenterMasochist": null,
+            "hasTormentor": null
+        })
+        .to_string(),
+        AddFormat::Value => draft.to_owned(),
+        AddFormat::ConditionalLimb => serde_json::json!({
+            "partName": draft,
+            "notCrippled": false,
+            "minHitChance": -1,
+            "hasCenterMasochist": null,
+            "hasTormentor": null
+        })
+        .to_string(),
+        AddFormat::LimbList => serde_json::json!([draft]).to_string(),
     }
 }
 
@@ -633,6 +814,79 @@ fn edit_value(
     }
 }
 
+fn vats_rule_summary(node: &Node) -> Option<String> {
+    let (name, conditions) = match &node.value {
+        NodeValue::Scalar(value) => (value.as_str()?, &[][..]),
+        NodeValue::Collection {
+            array: false,
+            entries,
+            ..
+        } => {
+            let field = entries
+                .iter()
+                .find(|entry| entry.key.as_deref() == Some("partName"));
+            let name = match field.map(|entry| &entry.node.value) {
+                Some(NodeValue::Scalar(value)) => value.as_str()?,
+                Some(_) => return None,
+                None => "",
+            };
+            (name, entries.as_slice())
+        }
+        _ => return None,
+    };
+    let name = if name.is_empty() {
+        tr!("Any limb")
+    } else {
+        name
+    };
+    let details: Vec<_> = conditions
+        .iter()
+        .filter_map(|entry| {
+            let key = entry.key.as_deref()?;
+            if key == "partName" {
+                return None;
+            }
+            let NodeValue::Scalar(value) = &entry.node.value else {
+                return None;
+            };
+            let detail = match (key, value) {
+                ("minHitChance", Value::Number(number))
+                    if number.as_f64().is_some_and(|chance| chance < 0.0) =>
+                {
+                    tr!("No hit minimum").into()
+                }
+                ("minHitChance", Value::Number(number)) => {
+                    tr!("{chance}% min hit", chance = number)
+                }
+                ("notCrippled", Value::Bool(true)) => tr!("Skip crippled limbs").into(),
+                ("notCrippled", Value::Bool(false)) => tr!("Allow crippled limbs").into(),
+                ("hasCenterMasochist" | "hasTormentor", value)
+                    if value.is_boolean() || value.is_null() =>
+                {
+                    let perk = if key == "hasCenterMasochist" {
+                        "Center Masochist"
+                    } else {
+                        "Tormentor"
+                    };
+                    let condition = match value.as_bool() {
+                        Some(true) => tr!("Equipped"),
+                        Some(false) => tr!("Not equipped"),
+                        None => tr!("Any"),
+                    };
+                    format!("{perk}: {condition}")
+                }
+                _ => format!("{key}={value}"),
+            };
+            Some(detail)
+        })
+        .collect();
+    Some(if details.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} ({})", details.join(", "))
+    })
+}
+
 fn limb_dropdown(ui: &mut egui::Ui, filter: &mut String) -> Option<String> {
     let mut chosen = None;
     ui.menu_button(tr!("Choose limb"), |ui| {
@@ -707,5 +961,59 @@ mod tests {
             );
             output.drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn adding_a_vats_limb_creates_a_structured_rule() {
+        let text = r#"{ priorities: { "STORM GOLIATH": [] } }"#;
+        let root = in_game::document(text).unwrap();
+        let rules = root
+            .at(&["priorities".into(), "STORM GOLIATH".into()])
+            .unwrap();
+        let value = addition_value(AddFormat::Limb, "HEAD");
+        let updated = rules.insert(text, "", &value).unwrap();
+        let parsed = json5::from_str::<Value>(&updated).unwrap();
+        assert_eq!(
+            parsed["priorities"]["STORM GOLIATH"][0]["partName"],
+            "HEAD"
+        );
+        assert!(parsed["priorities"]["STORM GOLIATH"][0].is_object());
+        assert_eq!(
+            parsed["priorities"]["STORM GOLIATH"][0],
+            serde_json::json!({
+                "partName": "HEAD",
+                "notCrippled": false,
+                "minHitChance": -1,
+                "hasCenterMasochist": null,
+                "hasTormentor": null
+            })
+        );
+    }
+
+    #[test]
+    fn vats_rule_labels_use_the_target_names_and_keep_rule_order() {
+        let doc = in_game::document(r#"{priorities: {"STORM GOLIATH": [
+            {partName: "GLASS", minHitChance: 1, hasCenterMasochist: true}, "BACK PANEL", {partName: "LEFT ARM", notCrippled: true, hasTormentor: false}, {minHitChance: 80}, {partName: "", notCrippled: false, minHitChance: -1}
+        ]}}"#).unwrap();
+        let creature = doc
+            .at(&["priorities".into(), "STORM GOLIATH".into()])
+            .unwrap();
+        let NodeValue::Collection { entries, .. } = &creature.value else {
+            panic!("expected a rule list")
+        };
+        let labels: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| vats_rule_summary(&entry.node))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "GLASS (1% min hit, Center Masochist: Equipped)",
+                "BACK PANEL",
+                "LEFT ARM (Skip crippled limbs, Tormentor: Not equipped)",
+                "Any limb (80% min hit)",
+                "Any limb (Allow crippled limbs, No hit minimum)"
+            ]
+        );
     }
 }

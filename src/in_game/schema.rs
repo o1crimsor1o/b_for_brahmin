@@ -72,6 +72,7 @@ pub enum Kind {
     Object,
     Array,
     PerkCondition,
+    LimbPriority,
     Recheck,
     Text(&'static str),
     List,
@@ -102,6 +103,7 @@ impl Kind {
                 Value::Array(defaults.iter().map(|value| Value::from(*value)).collect())
             }
             Self::PerkCondition => Value::Null,
+            Self::LimbPriority => Value::from("HEAD"),
             Self::Array | Self::List | Self::OptionalList | Self::Alternatives | Self::Profiles => {
                 Value::Array(Vec::new())
             }
@@ -118,6 +120,13 @@ impl Kind {
             Self::Object => value.is_object(),
             Self::Array => value.is_array(),
             Self::PerkCondition => value.is_boolean() || value.is_null(),
+            Self::LimbPriority => {
+                let is_rule = |rule: &Value| rule.is_string() || rule.is_object();
+                is_rule(value)
+                    || value
+                        .as_array()
+                        .is_some_and(|rules| rules.iter().all(is_rule))
+            }
             Self::Recheck => value.is_boolean() || value.as_str() == Some("hasTormentor"),
             Self::Hotkey(_) => {
                 value
@@ -350,7 +359,7 @@ const VATS: &[Definition] = &[
     (
         "defaultPriority",
         "Default priority limb",
-        Kind::Text("HEAD"),
+        Kind::LimbPriority,
     ),
     (
         "recheckPrioritiesOnLimbCripple",
@@ -480,21 +489,30 @@ fn definition_scope(config: Config, path: &[String]) -> (Cow<'static, [Definitio
         );
     }
     if config.is_vats() {
-        if let [priorities, _, tail @ ..] = path {
-            if priorities == "priorities" {
-                let tail = if tail.first().is_some_and(|index| index.starts_with('[')) {
-                    &tail[1..]
-                } else {
-                    tail
-                };
-                return (Cow::Borrowed(VATS_RULE), tail);
-            }
+        let tail = match path {
+            [key, tail @ ..] if key == "defaultPriority" => Some(tail),
+            [key, _, tail @ ..] if key == "priorities" => Some(tail),
+            _ => None,
+        };
+        if let Some(tail) = tail {
+            let tail = if tail.first().is_some_and(|index| index.starts_with('[')) {
+                &tail[1..]
+            } else {
+                tail
+            };
+            return (Cow::Borrowed(VATS_RULE), tail);
         }
     }
     (Cow::Borrowed(definitions(config)), path)
 }
 
 pub fn definition(config: Config, path: &[String]) -> Option<Definition> {
+    if config.is_vats() && path == ["defaultPriority"] {
+        return VATS
+            .iter()
+            .copied()
+            .find(|(key, _, _)| *key == "defaultPriority");
+    }
     let (definitions, path) = definition_scope(config, path);
     definitions
         .iter()
@@ -569,7 +587,12 @@ pub fn validate(
     path: &mut Vec<String>,
     issues: &mut Vec<(Vec<String>, String)>,
 ) {
-    if let Some((_, _, kind)) = definition(config, path) {
+    let kind = if config.is_vats() && matches!(path.as_slice(), [key, _] if key == "priorities") {
+        Some(Kind::LimbPriority)
+    } else {
+        definition(config, path).map(|(_, _, kind)| kind)
+    };
+    if let Some(kind) = kind {
         if !kind.accepts(value) {
             issues.push((path.clone(), kind.expected()));
             return;
@@ -650,6 +673,9 @@ impl Kind {
             }
             Self::Alternatives => "expected names or lists of alternative names".into(),
             Self::PerkCondition => "expected true, false or null".into(),
+            Self::LimbPriority => {
+                "expected a limb name, a conditional limb rule, or a list of those rules".into()
+            }
             Self::Recheck => "expected true, false or hasTormentor".into(),
         }
     }

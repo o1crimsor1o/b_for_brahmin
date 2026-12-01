@@ -5,7 +5,7 @@
 //!   "put this file in Data". [`apply_game_ini`] sets them in the prefix's real INI files and records each key's previous value, so
 //!   the next deploy (or an undeploy) can put it back. A key changed by hand since is left alone. The archive lists stay the
 //!   manager's own.
-//! - **Config files inside Data** (`.ini`, `.json`, `.txt`). When a file is already there that the manager did not put there, or
+//! - **Config files inside Data** (`.ini`, `.json`, `.jsonc`, `.txt`). When a file is already there that the manager did not put there, or
 //!   several enabled mods ship the same one, the deployed file is [`merge`]d: the existing file (or the first mod's) is the base and
 //!   each mod is layered on in load order. INI keys are set, JSON objects merged key by key, and text files gain the lines they lack.
 
@@ -88,7 +88,7 @@ pub fn wanted_settings(snippets: &[Snippet]) -> Vec<(String, String, String, Str
 pub enum Format { Ini, Json, Text }
 
 pub fn format_of(path: &Path) -> Option<Format> {
-    match path.extension()?.to_string_lossy().to_ascii_lowercase().as_str() { "ini" => Some(Format::Ini), "json" => Some(Format::Json), "txt" => Some(Format::Text), _ => None }
+    match path.extension()?.to_string_lossy().to_ascii_lowercase().as_str() { "ini" => Some(Format::Ini), "json" | "jsonc" => Some(Format::Json), "txt" => Some(Format::Text), _ => None }
 }
 
 fn text_of(bytes: &[u8], what: &str) -> Result<String> { String::from_utf8(bytes.to_vec()).with_context(|| format!("{what} is not UTF-8 text, so it cannot be merged")) }
@@ -109,8 +109,8 @@ pub fn merge(format: Format, base: Option<&[u8]>, layers: &[(String, Vec<u8>)]) 
             out
         }
         Format::Json => {
-            let mut out: serde_json::Value = serde_json::from_str(first.trim_start_matches('\u{feff}')).with_context(|| format!("{first_owner} is not valid JSON"))?;
-            for (owner, text) in &texts { let layer: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| format!("{owner} is not valid JSON"))?; merge_json(&mut out, layer); }
+            let mut out: serde_json::Value = crate::configs::parse_jsonc(&first).map_err(|issue| anyhow::anyhow!("{first_owner} is not valid JSON: {}", issue.text()))?;
+            for (owner, text) in &texts { let layer: serde_json::Value = crate::configs::parse_jsonc(text).map_err(|issue| anyhow::anyhow!("{owner} is not valid JSON: {}", issue.text()))?; merge_json(&mut out, layer); }
             serde_json::to_string_pretty(&out)? + "\n"
         }
         Format::Text => {
@@ -170,6 +170,15 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&merged).unwrap();
         assert_eq!(value, serde_json::json!({"ui": {"scale": 2, "theme": "dark"}, "list": [3], "v": 1, "new": true}));
         assert!(merge(Format::Json, None, &[layer("Good", "{}"), layer("Broken", "{nope")]).unwrap_err().to_string().contains("Broken is not valid JSON"));
+    }
+
+    #[test]
+    fn commented_json_layers_merge_without_modifying_the_sources() {
+        let base = br#"{"base": true, /* annotation */ "replace": false,}"#;
+        let layers = [layer("Mod", "{\n// annotation\n\"replace\": true,\n}")];
+        assert_eq!(format_of(Path::new("settings.jsonc")), Some(Format::Json));
+        let merged = merge(Format::Json, Some(base), &layers).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&merged).unwrap(), serde_json::json!({"base": true, "replace": true}));
     }
 
     #[test]

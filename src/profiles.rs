@@ -30,7 +30,7 @@ fn clean_name(name: &str) -> Result<String> {
     anyhow::ensure!(!name.chars().any(char::is_control), "{}", tr!("profile names cannot contain control characters"));
     Ok(name.to_string())
 }
-fn position(state: &State, name: &str) -> Option<usize> { state.profiles.iter().position(|profile| profile.name.eq_ignore_ascii_case(name.trim())) }
+pub(crate) fn position(state: &State, name: &str) -> Option<usize> { state.profiles.iter().position(|profile| profile.name.eq_ignore_ascii_case(name.trim())) }
 /// "Profile 1", "Profile 2"... the first one not taken.
 pub fn next_default_name(state: &State) -> String { (1..).map(|n| format!("Profile {n}")).find(|name| position(state, name).is_none()).expect("unbounded range") }
 
@@ -61,10 +61,14 @@ pub fn save_profile(state: &mut State, name: &str, overwrite: bool) -> Result<Sa
     let existing = position(state, &name);
     anyhow::ensure!(existing.is_none() || overwrite, "a profile named '{}' already exists", state.profiles[existing.unwrap_or(0)].name);
     let settings = state.prefix.as_deref().map(capture_settings);
-    let name = existing.map_or(name, |index| state.profiles[index].name.clone());
+    let previous = existing.map(|index| &state.profiles[index]);
+    let name = previous.map_or(name, |profile| profile.name.clone());
     let profile = Profile {
         name: name.clone(),
-        enabled: state.mods.iter().filter(|entry| entry.enabled).map(|entry| entry.name.clone()).collect(),
+        enabled: state.mods.iter().filter(|entry| entry.enabled).filter(|entry| previous.is_none_or(|profile| {
+            profile.enabled.contains(&entry.name) || !group_includes(profile, entry)
+        })).map(|entry| entry.name.clone()).collect(),
+        groups: existing.map_or_else(Vec::new, |index| state.profiles[index].groups.clone()),
         order: state.mods.iter().map(|entry| entry.name.clone()).collect(),
         settings,
         // an update keeps the install the profile is for
@@ -118,6 +122,27 @@ pub fn switch_for(state: &mut State, state_file: &Path, name: &str) -> Result<Op
     Ok(Some(crate::branches::switch_here(state, state_file, wanted)?))
 }
 
+/// A profile enables its individually saved mods and the current membership of its groups.
+pub fn includes(profile: &Profile, entry: &crate::ModEntry) -> bool {
+    profile.enabled.contains(&entry.name) || group_includes(profile, entry)
+}
+
+fn group_includes(profile: &Profile, entry: &crate::ModEntry) -> bool {
+    entry.group.as_ref().is_some_and(|group| profile.groups.iter().any(|saved| saved.eq_ignore_ascii_case(group)))
+}
+
+pub fn set_groups(state: &mut State, state_file: &Path, profile: &str, groups: &std::collections::BTreeSet<String>) -> Result<String> {
+    let index = position(state, profile).context(tr!("that profile no longer exists"))?;
+    let selected: Vec<_> = state.groups.iter().filter(|group| groups.contains(*group)).cloned().collect();
+    anyhow::ensure!(selected.len() == groups.len(), "{}", tr!("that group no longer exists"));
+    let previous = std::mem::replace(&mut state.profiles[index].groups, selected);
+    if let Err(error) = state.save_to(state_file) {
+        state.profiles[index].groups = previous;
+        return Err(error);
+    }
+    Ok(tr!("Saved").into())
+}
+
 #[derive(Debug, Default)]
 pub struct ModsOutcome { pub enabled: usize, pub missing: Vec<String>, pub changed: bool }
 
@@ -126,7 +151,7 @@ pub struct ModsOutcome { pub enabled: usize, pub missing: Vec<String>, pub chang
 pub fn load_profile_mods(state: &mut State, name: &str) -> Result<ModsOutcome> {
     let profile = state.profiles[position(state, name).with_context(|| format!("no profile named '{name}'"))?].clone();
     let before = state.mods.iter().map(|entry| (entry.name.clone(), entry.enabled)).collect::<Vec<_>>();
-    for entry in &mut state.mods { entry.enabled = profile.enabled.contains(&entry.name); }
+    for entry in &mut state.mods { entry.enabled = includes(&profile, entry); }
     if !profile.order.is_empty() {
         // sort by the profile's saved order (stable, so unlisted mods keep their relative order at the end), then number 1..n
         state.mods.sort_by_key(|entry| profile.order.iter().position(|saved| saved == &entry.name).unwrap_or(usize::MAX));
@@ -455,7 +480,7 @@ mod tests {
         let dir = TempDir::new("profile-colors");
         let mut state = state(&[("a", true)]);
         with_prefix(&dir, &mut state);
-        state.profiles.push(Profile { name: "Amber".into(), enabled: vec![], order: vec![], settings: Some(ProfileSettings { tweaks: BTreeMap::new(), pipboy: [("quickboy".to_string(), "#FFB642".to_string())].into() }), branch: None });
+        state.profiles.push(Profile { name: "Amber".into(), enabled: vec![], groups: Vec::new(), order: vec![], settings: Some(ProfileSettings { tweaks: BTreeMap::new(), pipboy: [("quickboy".to_string(), "#FFB642".to_string())].into() }), branch: None });
         let report = load_profile(&mut state, "Amber", false, &dir.path().join("Backups")).unwrap();
         assert_eq!(report.settings.unwrap().colors, 1);
         for file in ["Fallout76Custom.ini", "Fallout76Prefs.ini"] { assert!(ini(&dir, file).contains("fQuickBoyEffectColorR=1.000"), "{file}"); }
@@ -496,7 +521,7 @@ mod tests {
             tweaks: [("godrays".to_string(), Value::Bool(false)), ("removed_option".to_string(), Value::Bool(true)), ("shadows".to_string(), Value::choice("Insane")), ("treedist".to_string(), Value::Number(1))].into(),
             pipboy: [("pipboy".to_string(), "#GGGGGG".to_string()), ("hud".to_string(), "#FFFFFF".to_string())].into(),
         };
-        state.profiles.push(Profile { name: "Old".into(), enabled: vec![], order: vec![], settings: Some(settings), branch: None });
+        state.profiles.push(Profile { name: "Old".into(), enabled: vec![], groups: Vec::new(), order: vec![], settings: Some(settings), branch: None });
         let report = load_profile(&mut state, "Old", false, &dir.path().join("Backups")).unwrap();
         let outcome = report.settings.as_ref().unwrap();
         assert_eq!(outcome.tweaks, 1, "the valid option was still applied");
@@ -508,8 +533,8 @@ mod tests {
     #[test]
     fn settings_without_a_prefix_are_reported_not_lost_and_old_profiles_load_fine() {
         let mut state = state(&[("a", true)]);
-        state.profiles.push(Profile { name: "Has".into(), enabled: vec!["a".into()], order: vec![], settings: Some(ProfileSettings { tweaks: [("godrays".to_string(), Value::Bool(false))].into(), pipboy: BTreeMap::new() }), branch: None });
-        state.profiles.push(Profile { name: "Old".into(), enabled: vec!["a".into()], order: vec![], settings: None, branch: None });
+        state.profiles.push(Profile { name: "Has".into(), enabled: vec!["a".into()], groups: Vec::new(), order: vec![], settings: Some(ProfileSettings { tweaks: [("godrays".to_string(), Value::Bool(false))].into(), pipboy: BTreeMap::new() }), branch: None });
+        state.profiles.push(Profile { name: "Old".into(), enabled: vec!["a".into()], groups: Vec::new(), order: vec![], settings: None, branch: None });
         let report = load_profile(&mut state, "Has", false, Path::new("/nonexistent")).unwrap();
         assert!(report.settings.is_none() && report.summary().contains("no Proton/Wine prefix"), "{}", report.summary());
         let old = load_profile(&mut state, "Old", false, Path::new("/nonexistent")).unwrap();

@@ -591,9 +591,9 @@ mod tests {
     fn profiles_naming_removed_mods_are_flagged() {
         let mut f = env();
         f.loose("A", &[("a.txt", "a")]);
-        f.state.profiles.push(crate::Profile { name: "Ok".into(), enabled: vec!["A".into()], order: vec![], settings: None, branch: None });
+        f.state.profiles.push(crate::Profile { name: "Ok".into(), enabled: vec!["A".into()], groups: Vec::new(), order: vec![], settings: None, branch: None });
         assert!(titled(&f.full(), "Profiles").is_empty());
-        f.state.profiles.push(crate::Profile { name: "Stale".into(), enabled: vec!["Removed".into()], order: vec![], settings: None, branch: None });
+        f.state.profiles.push(crate::Profile { name: "Stale".into(), enabled: vec!["Removed".into()], groups: Vec::new(), order: vec![], settings: None, branch: None });
         let findings = f.full();
         assert!(one(&findings, "Profiles").detail.starts_with("1 profile(s)"));
         assert_eq!(one(&findings, "Profiles").goto, Some(Feature::Profiles));
