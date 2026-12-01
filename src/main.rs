@@ -48,7 +48,7 @@ struct MembershipPicker {
     selected: usize,
 }
 
-#[derive(Clone, Copy)] enum InputMode { ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportStandalone, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+#[derive(Clone, Copy)] enum InputMode { PublisherProfile, ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportStandalone, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
 struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<library::SizeCache>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
@@ -1060,6 +1060,11 @@ fn run(app: &mut App) -> Result<()> {
                                 InputMode::ImportArchive => app.import_archive(&typed_path(&value)),
                                 InputMode::ImportBa2 => app.import_ba2(&typed_path(&value)),
                                 InputMode::AddFiles => app.add_files_from_input(&value),
+                                InputMode::PublisherProfile => {
+                                    let name = app.selected_profile_name().context(tr!("no profile selected"));
+                                    name.and_then(|name| b_for_brahmin_tui::publisher_export::export_to(&app.state, &app.state_file, &name, &typed_path(&value)))
+                                        .map(|notice| { app.notice = notice; })
+                                }
                                 InputMode::ExportList => app.export_list(&typed_path(&value)),
                                 InputMode::ShareExport => app.export_for_sharing(&typed_path(&value)),
                                 InputMode::ImportList => app.import_list(&typed_path(&value)),
@@ -1239,6 +1244,12 @@ fn run(app: &mut App) -> Result<()> {
                             } else { app.create_profile_group(&name); }
                         }
                     }
+                    KeyCode::Char('X') if app.page == Feature::Profiles && app.selected_profile_name().is_some() => {
+                        app.input_mode = InputMode::PublisherProfile;
+                        let output = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(b_for_brahmin_tui::publisher_export::FILENAME);
+                        app.input = Some(output.display().to_string());
+                        app.notice = tr!("Export profile for publisher…").into();
+                    },
                     KeyCode::Char('g') if app.page == Feature::Profiles => app.edit_profile_groups(),
                     KeyCode::Char(c) if app.page == Feature::Profiles && profile_kind_for_key(c).is_some() => { if let Some(kind) = profile_kind_for_key(c) { app.profile_key(kind); } },
                     _ => {}
@@ -1306,7 +1317,7 @@ fn draw(f: &mut Frame, app: &App) {
                 ListItem::new(if p.groups.is_empty() { description } else { format!("{description}  +  {}", p.groups.join(", ")) })
             }).collect::<Vec<_>>();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let list = list.block(themed_block(theme).title(tr!("Profiles - {actions}", actions = ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - "))).title_bottom(tr!("c create group • g profile groups • ? help")));
+            let list = list.block(themed_block(theme).title(tr!("Profiles - {actions}", actions = ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - "))).title_bottom(format!("{} • X {}", tr!("c create group • g profile groups • ? help"), tr!("Export profile for publisher…"))));
             let mut state = ListState::default(); if !app.state.profiles.is_empty() { state.select(Some(app.selected.min(app.state.profiles.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::IniEditor => {
@@ -1431,7 +1442,7 @@ fn draw(f: &mut Frame, app: &App) {
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else if app.editing_setting == Some(Setting::ModConfigs) { tr!(" {setting} (blank: use default): {s}_ ", s, setting = Setting::ModConfigs.label()) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else if app.editing_setting == Some(Setting::ModConfigs) { tr!(" {setting} (blank: use default): {s}_ ", s, setting = Setting::ModConfigs.label()) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::PublisherProfile | InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
     let keys = Line::from(tr!(" Tab / Shift-Tab switch pages • ? help • q quit ")).right_aligned();
     let status = Layout::horizontal([Constraint::Min(0), Constraint::Length(mascot_width)]).split(chunks[2]);
     f.render_widget(Paragraph::new(footer).wrap(Wrap { trim: false }).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme).title_bottom(keys)), status[0]);
@@ -1494,6 +1505,7 @@ fn page_help(feature: Feature) -> String {
             let mut actions = ActionKind::ALL.iter().map(|kind| format!("{:<18}{}", profile_key_for(*kind), kind.label())).collect::<Vec<_>>();
             actions.push(format!("{:<18}{}", 'c', tr!("Create group from profile")));
             actions.push(format!("{:<18}{}", 'g', tr!("Profile groups")));
+            actions.push(format!("{:<18}{}", 'X', tr!("Export profile for publisher…")));
             actions.push(tr!("Mods can belong to one group. Adding a mod here moves it from its previous group.").into());
             actions.join("\n")
         }

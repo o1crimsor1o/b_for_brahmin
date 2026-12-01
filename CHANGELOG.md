@@ -3,6 +3,11 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.37.0
+
+- Export a saved profile for the B-for-Brahmin publisher from the Profiles page.
+  The export records enabled mods, their saved load order, and library paths.
+
 ## 0.36.3
 
 - Renamed the app to B for brahmin. Launch it with `b-for-brahmin-tui` or

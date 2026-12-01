@@ -34,6 +34,7 @@ pub mod modorder;
 pub mod preview;
 pub mod pipboy;
 pub mod profiles;
+pub mod publisher_export;
 pub mod search;
 pub mod theme;
 pub mod tweaks;

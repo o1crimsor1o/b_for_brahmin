@@ -1534,7 +1534,7 @@ impl GuiApp {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        enum Act { Do(ActionKind, String), AskDelete(String), CancelDelete, Rename(String, String), Branch(String, Option<launch::Branch>), CreateGroup(String, bool), Groups(String, std::collections::BTreeSet<String>) }
+        enum Act { Export(String), Do(ActionKind, String), AskDelete(String), CancelDelete, Rename(String, String), Branch(String, Option<launch::Branch>), CreateGroup(String, bool), Groups(String, std::collections::BTreeSet<String>) }
         ui.heading(tr!("Profiles"));
         ui.label(RichText::new(tr!("A profile saves which mods are enabled and their load order, plus the tweak and Pip-Boy settings that are set in your INI files. Loading one applies all of it. Settings a profile does not list are left alone.")).weak());
         let mut act: Option<Act> = None;
@@ -1569,6 +1569,7 @@ impl GuiApp {
                     if ui.button(tr!("Profile groups")).clicked() {
                         self.profile_groups = Some((profile.name.clone(), profile.groups.iter().cloned().collect()));
                     }
+                    if ui.button(tr!("Export profile for publisher…")).clicked() { act = Some(Act::Export(profile.name.clone())); }
                     for kind in ActionKind::ALL {
                         match kind {
                             ActionKind::SaveNew => {} // the button next to the name box
@@ -1614,6 +1615,11 @@ impl GuiApp {
             if cancel { self.profile_groups = None; }
         }
         match act {
+            Some(Act::Export(name)) => {
+                if let Some(path) = rfd::FileDialog::new().set_file_name(b_for_brahmin_tui::publisher_export::FILENAME).save_file() {
+                    self.notice = b_for_brahmin_tui::publisher_export::export_to(&self.state, &self.state_file, &name, &path).unwrap_or_else(|error| format!("{error:#}"));
+                }
+            }
             Some(Act::CreateGroup(name, false)) if groups::profile_members_already_grouped(&self.state, &name) => {
                 self.confirm_profile_group = Some(name);
             }

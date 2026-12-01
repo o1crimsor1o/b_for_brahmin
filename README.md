@@ -85,6 +85,12 @@ The Mods attachment editor highlights and validates JSON, JSONC, and XML before 
 
 Open **Mods → Profiles** and choose **Create group from profile** to put the profile's enabled mods into a standalone group. Use **Profile groups** to link groups to a profile. Loading a profile enables the mods saved individually and the current members of every linked group.
 
+To send a profile to the downloader's publisher, choose **Export profile for
+publisher…** on the profile row, or highlight it and press **X** in the TUI.
+Import the resulting `b_for_brahmin_export.json` in the publisher. The
+export carries the mod list, enabled flags, and saved order. The publisher
+reads mod files from the same library or a copy with the same layout.
+
 ![Desktop Profiles page showing Create group from profile and Profile groups on the Daily play profile](docs/screenshots/profiles.png)
 
 Open **Mods → Groups** and choose **Edit members** to review the full mod list with current members already checked. Check or uncheck mods, then choose **Save**. Adding a mod to this group moves it out of its previous group. To change the group for a single mod, use its **Group** dropdown on the **Mods** page. In the TUI, use `c` and `g` on Profiles and `e` on Groups.
