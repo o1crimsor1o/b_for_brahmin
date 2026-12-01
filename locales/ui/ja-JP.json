@@ -307,8 +307,6 @@
  "Errors": "エラー",
  "Export failed: {error}": "エクスポートに失敗しました: {error}",
  "Export for sharing…": "共有用にエクスポート…",
- "Export JSON…": "JSON をエクスポート…",
- "Export enabled mods for the B-for-Brahmin downloader": "有効な MOD を B-for-Brahmin ダウンローダー用にエクスポート",
  "Export mod list…": "Mod リストをエクスポート…",
  "Exported {mods} mod(s) to {path}": "Mod {mods} 件を {path} にエクスポートしました",
  "Extract as loose mod": "ルーズ Mod として展開",

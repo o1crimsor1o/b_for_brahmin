@@ -307,8 +307,6 @@
  "Errors": "Errori",
  "Export failed: {error}": "Esportazione non riuscita: {error}",
  "Export for sharing…": "Esporta per condividere…",
- "Export JSON…": "Esporta JSON…",
- "Export enabled mods for the B-for-Brahmin downloader": "Esporta le mod abilitate per il downloader di B-for-Brahmin",
  "Export mod list…": "Esporta elenco mod…",
  "Exported {mods} mod(s) to {path}": "Esportate {mods} mod in {path}",
  "Extract as loose mod": "Estrai come mod sciolta",

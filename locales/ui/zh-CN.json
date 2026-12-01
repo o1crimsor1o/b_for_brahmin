@@ -307,8 +307,6 @@
  "Errors": "错误",
  "Export failed: {error}": "导出失败：{error}",
  "Export for sharing…": "导出以分享…",
- "Export JSON…": "导出 JSON…",
- "Export enabled mods for the B-for-Brahmin downloader": "导出已启用的模组供 B-for-Brahmin 下载器使用",
  "Export mod list…": "导出模组列表…",
  "Exported {mods} mod(s) to {path}": "已将 {mods} 个模组导出到 {path}",
  "Extract as loose mod": "解包为散装模组",

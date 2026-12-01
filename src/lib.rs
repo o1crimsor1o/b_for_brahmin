@@ -29,7 +29,6 @@ pub mod launch;
 pub mod library;
 pub mod merge;
 pub mod mesh;
-pub mod mod_export;
 pub mod modlist;
 pub mod modorder;
 pub mod preview;
