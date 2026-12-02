@@ -303,7 +303,11 @@ impl eframe::App for GuiApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 for section in Section::ALL {
-                    if ui.add(navigation_tab(self.page.section() == section, RichText::new(section.name()).strong())).clicked() && self.page.section() != section {
+                    // strong text keeps the normal text color, which can't be read on the selection fill, so the open section's name takes the selection text color
+                    let open = self.page.section() == section;
+                    let name = RichText::new(section.name()).strong();
+                    let name = if open { name.color(ui.visuals().selection.stroke.color) } else { name };
+                    if ui.add(navigation_tab(open, name)).clicked() && !open {
                         self.open(section.pages()[0]);
                     }
                 }

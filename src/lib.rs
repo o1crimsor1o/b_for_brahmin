@@ -148,7 +148,10 @@ impl State {
     /// True when a BA2 symlink or copy is currently deployed, which is when a change of enabled mods needs a re-deploy to take effect.
     pub fn has_deployed_ba2(&self) -> bool { self.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) }
     /// The selected theme id; state files written before shared themes carry only the old `theme` value, which maps to a built-in id.
-    pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
+    /// The old default (Classic) can't be told apart from no choice, so it gets today's default.
+    pub fn active_theme_id(&self) -> &str {
+        if !self.theme_id.is_empty() { &self.theme_id } else if matches!(self.theme, ThemeId::Classic) { theme::DEFAULT_THEME_ID } else { theme::legacy_id(self.theme) }
+    }
 }
 impl Default for State {
     fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), launch_setup: None } }
@@ -698,5 +701,10 @@ mod tests {
         chosen.theme_id = "vault-tec".into();
         assert_eq!(chosen.active_theme_id(), "vault-tec");
         assert_eq!(State::default().active_theme_id(), theme::DEFAULT_THEME_ID);
+        let unchosen: State = serde_json::from_str(r#"{"game_dir":null,"prefix":null,"theme":"classic"}"#).unwrap();
+        assert_eq!(unchosen.active_theme_id(), "brahmin");
+        let mut picked_classic = unchosen;
+        picked_classic.theme_id = "classic".into();
+        assert_eq!(picked_classic.active_theme_id(), "classic");
     }
 }

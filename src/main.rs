@@ -2258,7 +2258,7 @@ mod tui_feature_tests {
         let dir = Scratch::new("theme-choose");
         let mut app = app_in(&dir, false);
         app.open_feature(Feature::Themes);
-        assert_eq!(app.themes[app.selected].id, "classic", "the theme in use starts selected");
+        assert_eq!(app.themes[app.selected].id, "brahmin", "the theme in use starts selected");
         app.selected = app.themes.iter().position(|t| t.id == "vault-tec").unwrap();
         app.theme_apply_selected().unwrap();
         let saved: State = serde_json::from_slice(&fs::read(dir.path().join("state/state.json")).unwrap()).unwrap();
@@ -2288,7 +2288,7 @@ mod tui_feature_tests {
         assert_eq!(app.themes[app.selected].name, "My Ocean copy");
         let copy_id = app.themes[app.selected].id.clone();
         app.theme_delete("my-ocean").unwrap();
-        assert_eq!(app.state.active_theme_id(), "classic", "deleting the theme in use falls back to the default");
+        assert_eq!(app.state.active_theme_id(), theme::DEFAULT_THEME_ID, "deleting the theme in use falls back to the default");
         assert!(app.themes.iter().all(|t| t.id != "my-ocean") && app.themes.iter().any(|t| t.id == copy_id));
         assert!(app.theme_delete("classic").is_err());
     }
