@@ -3,7 +3,7 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
-## 0.38.0
+## 0.38.0 (2026-12-01)
 
 - New default theme: Brahmin, the look shared by every B for Brahmin app (the bot,
   the mod downloader and B for Item Search). Aubergine panels, bone text, a pink
