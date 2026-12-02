@@ -9,6 +9,8 @@ B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It
 Install rustup and make sure its `cargo` and `rustc` proxies are on your `PATH`. The repository selects the stable Rust toolchain through `rust-toolchain.toml`.
 
 ```sh
+git clone https://github.com/o1crimsor1o/b_for_brahmin.git
+cd b_for_brahmin
 make                                # build both apps
 sudo make install                   # into /usr/local (both apps, man pages, desktop entry, icon)
 make install PREFIX="$HOME/.local"  # or just for you
@@ -17,6 +19,8 @@ make uninstall                      # remove everything again
 ```
 
 Arch users can use `packaging/aur/PKGBUILD` (`makepkg -si`). ZIP import is built in; 7z and RAR import need `7zz`, `7z` or `7za` on `PATH`.
+
+The desktop app uses your XDG Desktop Portal for file pickers. Install Zenity for message dialogs and as a fallback when the portal is unavailable.
 
 If you installed F76 Manager with `make install`, run `make uninstall` from the old checkout with the same install prefix to remove its launchers and man pages. Use the new command names below in scripts and shortcuts. Existing settings, mods, backups and exported mod lists work with B for brahmin.
 
@@ -40,7 +44,7 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 - **Conflicts:** finds files that several mods provide and compares their contents. You can make any mod the winner.
 - **BA2 tools:** list, extract, build and edit archives. Preview textures, meshes, animations and sounds.
 - **Bundles:** pack several loose-file mods into one BA2.
-- **Config files:** attach loose INI/JSON files to a mod, merge config files that mods share, and apply game INI snippets that are undone when the mod goes.
+- **Config files:** attach loose INI, JSON, or XML files to a mod, merge config files that mods share, and apply game INI snippets that are undone when the mod goes.
 - **Tweaks and Pip-Boy colors:** the original app's 47 tweaks with presets, and exact RGB for the Pip-Boy, Quick-Boy and Power Armor screens.
 - **Health check:** checks paths, mods, deployed files, INI archive lists and game updates. The Dashboard links each problem to the page that fixes it.
 - **Sharing:** writes a `Fallout76Custom.ini` with the real archive names plus an install guide, for someone installing your mods by hand.
@@ -48,11 +52,13 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 
 ## Navigation
 
-**Mods** contains the mod library, Groups, Profiles, Archives, Bundles, and Conflicts. **Game config (system)** contains Tweaks, Pip-Boy colors, and the INI editor. **Settings** contains Themes and Backups. Open **About** to view Activity.
+**Mods** contains the mod library, Groups, Profiles, Archives, Bundles, and Conflicts. **Game config (system)** contains Tweaks, Pip-Boy colors, and the INI editor. **Settings** contains Themes and Backups. **About** shows recent activity and links to the full log.
 
 ## In-game config
 
-The **In-game config** tab checks the active Live or PTS installation for the following files under `Data`. Missing files stay on the list with editing disabled.
+The **In-game config** tab scans `MOD_CONFIGS` in the mod library and the library's attachment folder. Choose another scan folder under **Settings → Mod configs folder**. New libraries use `MOD_CONFIGS` for attachments. Libraries with an existing `Data` attachment folder continue to use it. The editor prefers regular library source files over the copies or links under the active installation's `Data` folder.
+
+The editor lists only the six supported JSON configs below. These files use mod-specific validation and controls. Missing configs stay visible with editing disabled. Discovery skips `UniMapBackupFiles`, `UniMap_Custom`, and `UniMap_MapBooks`.
 
 | Config file | Source |
 | --- | --- |
@@ -63,13 +69,33 @@ The **In-game config** tab checks the active Live or PTS installation for the fo
 | `inventOmaticStashConfig.json` | [Invent-O-Matic Stash defaults](https://github.com/MsZelia/Invent-O-Matic-Stash/blob/main/Config/inventOmaticStashConfig.json) |
 | `VATSPriorityConfig.json` | [VATS Priority 1.3.1 configuration reference](https://www.nexusmods.com/fallout76/mods/3297?tab=description), [body part reference](https://docs.google.com/spreadsheets/d/1nhyLhFYhvvrJJPaA43EuP9Rh2PksuIP_N6rOo4NZU7I/edit?gid=1464792946) |
 
-In the desktop app, **Fields** offers toggles, numeric controls, dropdowns, and add/remove actions for lists and rules. **Full file** offers syntax highlighting and validation. VATS limb choices can be filtered by creature, FormID, or limb. Enter limb names in the language used by your game. The editor flags names absent from the English reference for review.
+In the desktop app, choose a mod tab to see its file path. **Settings** offers toggles, numeric controls, dropdowns, and add/remove actions for lists and rules. **Full file** offers syntax highlighting and validation. VATS limb choices can be filtered by creature, FormID, or limb. Enter limb names in the language used by your game. The English reference provides suggestions. The editor accepts names used by the game, including aliases and translated names.
+
+![Desktop In-game config tab showing Better Inventory settings and its JSONC file in the sample mod library](docs/screenshots/in-game-config.png)
 
 In the terminal app, press `C` to open In-game config and `Enter` to edit the selected file in `$VISUAL` or `$EDITOR`. Press `r` to open its latest backup. Both editors check the syntax and known options before saving. The desktop Backups menu can load any saved revision into the editor.
 
-Saves back up the original and replace the config atomically. Files and paths reached through symbolic links are refused, including symlink deployments. Configs generated by merging several files are edited at their sources. A config changed elsewhere must be reopened before saving. Structured edits preserve comments and the order of rules.
+Saves back up the original and replace the config atomically. The editor opens regular library sources directly. It never follows a game symlink. Changes to a source take effect through existing links, while copy deployments are queued for redeploy. Configs generated by merging several files are edited at their sources. A config changed elsewhere must be reopened before saving. Structured edits preserve comments and the order of rules.
 
 Editor metadata for four mods comes from `b_for_item_search`. Its MIT license is in `LICENSE.item-search`. The backup and restore workflow also draws on [MsZelia’s JSONConfigManager](https://github.com/MsZelia/JSONConfigManager).
+
+The Mods attachment editor highlights and validates JSON, JSONC, and XML before saving. Both `.json` and `.jsonc` files can include comments and trailing commas. Full-file edits preserve them. Deployment merges read JSONC and emit standard JSON. The six supported mod configs can also use the `.jsonc` extension in the library.
+
+## Groups and profiles
+
+Open **Mods → Profiles** and choose **Create group from profile** to put the profile's enabled mods into a standalone group. Use **Profile groups** to link groups to a profile. Loading a profile enables the mods saved individually and the current members of every linked group.
+
+To send a profile to the downloader's publisher, choose **Export profile for
+publisher…** on the profile row, or highlight it and press **X** in the TUI.
+Import the resulting `b_for_brahmin_export.json` in the publisher. The
+export carries the mod list, enabled flags, and saved order. The publisher
+reads mod files from the same library or a copy with the same layout.
+
+![Desktop Profiles page showing Create group from profile and Profile groups on the Daily play profile](docs/screenshots/profiles.png)
+
+Open **Mods → Groups** and choose **Edit members** to review the full mod list with current members already checked. Check or uncheck mods, then choose **Save**. Adding a mod to this group moves it out of its previous group. To change the group for a single mod, use its **Group** dropdown on the **Mods** page. In the TUI, use `c` and `g` on Profiles and `e` on Groups.
+
+![Desktop Groups page editing the Interface group with Better Inventory and Improved Pipboy Stats checked](docs/screenshots/group-members.png)
 
 ## Load order
 

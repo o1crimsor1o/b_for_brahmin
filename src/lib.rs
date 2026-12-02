@@ -34,6 +34,7 @@ pub mod modorder;
 pub mod preview;
 pub mod pipboy;
 pub mod profiles;
+pub mod publisher_export;
 pub mod search;
 pub mod theme;
 pub mod tweaks;
@@ -65,6 +66,7 @@ pub enum ArchiveList { #[default] Index, Archive2 }
 pub struct Profile {
     pub name: String,
     pub enabled: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub groups: Vec<String>,
     #[serde(default)] pub order: Vec<String>,
     /// Tweak and Pip-Boy values saved with the profile. Absent in profiles made before settings were saved.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub settings: Option<profiles::ProfileSettings>,
@@ -132,6 +134,7 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub downloads_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub handled_downloads: Vec<String>,
     /// The mod library folder chosen in Settings; `None` is the old place next to the state file (see [`library::mods_dir`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub mod_configs_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub library_dir: Option<PathBuf>,
     /// Loose files attached to mods, by mod name (see [`attached`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub attached_files: std::collections::BTreeMap<String, Vec<attached::Attached>>,
@@ -145,10 +148,13 @@ impl State {
     /// True when a BA2 symlink or copy is currently deployed, which is when a change of enabled mods needs a re-deploy to take effect.
     pub fn has_deployed_ba2(&self) -> bool { self.deployed_files.iter().any(|file| file.path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"))) }
     /// The selected theme id; state files written before shared themes carry only the old `theme` value, which maps to a built-in id.
-    pub fn active_theme_id(&self) -> &str { if self.theme_id.is_empty() { theme::legacy_id(self.theme) } else { &self.theme_id } }
+    /// The old default (Classic) can't be told apart from no choice, so it gets today's default.
+    pub fn active_theme_id(&self) -> &str {
+        if !self.theme_id.is_empty() { &self.theme_id } else if matches!(self.theme, ThemeId::Classic) { theme::DEFAULT_THEME_ID } else { theme::legacy_id(self.theme) }
+    }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), library_dir: None, attached_files: Default::default(), launch_setup: None } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), launch_setup: None } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }
@@ -695,5 +701,10 @@ mod tests {
         chosen.theme_id = "vault-tec".into();
         assert_eq!(chosen.active_theme_id(), "vault-tec");
         assert_eq!(State::default().active_theme_id(), theme::DEFAULT_THEME_ID);
+        let unchosen: State = serde_json::from_str(r#"{"game_dir":null,"prefix":null,"theme":"classic"}"#).unwrap();
+        assert_eq!(unchosen.active_theme_id(), "brahmin");
+        let mut picked_classic = unchosen;
+        picked_classic.theme_id = "classic".into();
+        assert_eq!(picked_classic.active_theme_id(), "classic");
     }
 }

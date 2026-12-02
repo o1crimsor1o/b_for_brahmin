@@ -3,6 +3,26 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.38.0 (2026-12-01)
+
+- New default theme: Brahmin, the look shared by every B for Brahmin app (the bot,
+  the mod downloader and B for Item Search). Aubergine panels, bone text, a pink
+  selection bar with dark text, and box outlines that stand out at least 3:1 from
+  the panels they sit on. If you never picked a theme you get Brahmin; a theme you
+  picked stays. Classic and the other themes are still under Themes.
+- The open section tab in the desktop app shows its name in the selection text color,
+  so it stays readable on every theme.
+- Page and section titles in the desktop app are title strips like the other B for
+  Brahmin apps: a raised bar with an edge in the theme's primary color and the title
+  in capitals.
+- The terminal hints changed in 0.37.0 (Tab / Shift-Tab, full config, browse
+  configs) are translated into every language again.
+
+## 0.37.0
+
+- Export a saved profile for the B-for-Brahmin publisher from the Profiles page.
+  The export records enabled mods, their saved load order, and library paths.
+
 ## 0.36.3
 
 - Renamed the app to B for brahmin. Launch it with `b-for-brahmin-tui` or

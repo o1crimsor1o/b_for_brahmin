@@ -4,7 +4,7 @@ pkgver=0.36.3
 pkgrel=1
 pkgdesc="B for brahmin utilities for Fallout 76 on Linux (terminal and desktop)"
 arch=('x86_64')
-url="https://github.com/o1crimsor1o/F76manager"
+url="https://github.com/o1crimsor1o/b_for_brahmin"
 license=('MIT')
 depends=('gcc-libs' 'glibc')
 makedepends=('cargo')
@@ -14,29 +14,30 @@ replaces=('f76manager')
 optdepends=('7zip: import .7z and .rar mod archives'
             'mpv: play sounds from archives (or ffmpeg)'
             'ffmpeg: play sounds from archives (or mpv)'
+            'zenity: desktop message dialogs and fallback file pickers'
             'noto-fonts-cjk: Japanese, Korean and Chinese text in the desktop interface')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-  cd "F76manager-$pkgver"
+  cd "b_for_brahmin-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "F76manager-$pkgver"
+  cd "b_for_brahmin-$pkgver"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo build --frozen --release --bins
 }
 
 check() {
-  cd "F76manager-$pkgver"
+  cd "b_for_brahmin-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo test --frozen --all-targets
 }
 
 package() {
-  cd "F76manager-$pkgver"
+  cd "b_for_brahmin-$pkgver"
   make install DESTDIR="$pkgdir" PREFIX=/usr CARGO="cargo --frozen"
 }

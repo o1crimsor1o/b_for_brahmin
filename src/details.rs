@@ -47,28 +47,30 @@ impl Details {
     }
 }
 
-/// The files of a mod (paths as deployed under `Data`, or inside its archive) and its size.
-fn contents(source: &Path) -> Result<(String, Vec<PathBuf>, u64)> {
+/// The files of a mod as deployed under `Data`, or inside its archive.
+fn contents(source: &Path) -> Result<(String, Vec<PathBuf>)> {
     if source.is_file() && is_ba2_file(source) {
         let (kind, names) = ba2::list(source)?;
-        return Ok((tr!("BA2 archive ({kind})", kind), names.into_iter().map(|name| PathBuf::from(name.replace('\\', "/"))).collect(), std::fs::metadata(source)?.len()));
+        return Ok((tr!("BA2 archive ({kind})", kind), names.into_iter().map(|name| PathBuf::from(name.replace('\\', "/"))).collect()));
     }
     anyhow::ensure!(source.is_dir(), "{} is missing", source.display());
     let root = if source.join("Data").is_dir() { source.join("Data") } else { source.to_path_buf() };
-    let (mut files, mut bytes) = (Vec::new(), 0);
+    let mut files = Vec::new();
     for item in walkdir::WalkDir::new(&root).follow_links(false) {
         let item = item?;
         if !item.file_type().is_file() { continue; }
-        bytes += item.metadata()?.len();
         files.push(item.path().strip_prefix(&root)?.to_path_buf());
     }
-    Ok((tr!("Loose files").into(), files, bytes))
+    Ok((tr!("Loose files").into(), files))
 }
 
 /// Details of the mod at `index`. A disabled mod is compared with the enabled ones as if it were enabled.
 pub fn of(state: &State, index: usize) -> Result<Details> {
     let entry = state.mods.get(index).context(tr!("no mod is selected"))?;
-    let (kind, files, bytes) = contents(&entry.source)?;
+    let (kind, files) = contents(&entry.source)?;
+    let bytes = crate::library::mod_sources(state, entry).try_fold(0u64, |total, source| {
+        total.checked_add(crate::library::size_on_disk(source)?).context("file sizes overflow u64")
+    })?;
     let mut folders: BTreeMap<String, usize> = BTreeMap::new();
     for file in &files {
         let top = if file.components().count() > 1 { file.components().next().map(|first| first.as_os_str().to_string_lossy().into_owned()).unwrap_or_default() } else { tr!("(top level)").into() };

@@ -1,16 +1,16 @@
-//! Mod config files (INI and JSON) opened for editing: checking that they are well formed, coloring them for the GUI's editor, and
+//! Mod config files (INI, JSON/JSONC and XML) opened for editing: checking that they are well formed, coloring them for the GUI's editor, and
 //! saving them after a backup. A broken file is never saved: the editor keeps the text so it can be fixed.
 
-use crate::{activity, atomic_write, tr};
+use crate::{activity, safe_files::Folder, tr};
 use anyhow::{Context, Result};
-use std::{collections::HashSet, fs, ops::Range, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::HashSet, ops::Range, path::Path, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Ini, Json }
-/// The kind of a config file by its extension: `.ini` and `.cfg` are INI, `.json` is JSON; anything else is not edited here.
+pub enum Kind { Ini, Json, Xml }
+/// The kind of a config file by its extension: `.ini` and `.cfg` are INI, `.json` and `.jsonc` use JSON with optional comments, and `.xml` is XML; anything else is not edited here.
 pub fn kind_of(path: &Path) -> Option<Kind> {
     let extension = path.extension()?.to_string_lossy().to_ascii_lowercase();
-    match extension.as_str() { "ini" | "cfg" => Some(Kind::Ini), "json" => Some(Kind::Json), _ => None }
+    match extension.as_str() { "ini" | "cfg" => Some(Kind::Ini), "json" | "jsonc" => Some(Kind::Json), "xml" => Some(Kind::Xml), _ => None }
 }
 
 /// Something wrong in a config file: the line (from 1), what is wrong, and whether it is an error (the file is not saved) or a warning.
@@ -23,10 +23,17 @@ impl Problem {
 /// Everything wrong with `text` as a config file of `kind`.
 pub fn check(kind: Kind, text: &str) -> Vec<Problem> {
     match kind {
-        Kind::Json => match serde_json::from_str::<serde_json::Value>(text) {
+        Kind::Json => match parse_jsonc(text) {
             Ok(_) => Vec::new(),
-            Err(error) => vec![Problem { line: error.line().max(1), message: tr!("not valid JSON: {error}", error = error.to_string().split(" at line").next().unwrap_or_default()), error: true }],
+            Err(problem) => vec![problem],
         },
+        Kind::Xml => {
+            let options = roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: 100_000, ..Default::default() };
+            match roxmltree::Document::parse_with_options(text, options) {
+                Ok(_) => Vec::new(),
+                Err(error) => vec![Problem { line: error.pos().row as usize, message: tr!("not valid XML: {error}", error = error.to_string()), error: true }],
+            }
+        }
         Kind::Ini => {
             let mut problems = Vec::new();
             let mut sections: HashSet<String> = HashSet::new();
@@ -53,6 +60,58 @@ pub fn check(kind: Kind, text: &str) -> Vec<Problem> {
     }
 }
 
+/// Read JSON with comments and optional trailing commas. Masking keeps parser line
+/// numbers aligned with the original source, which is saved without reformatting.
+pub(crate) fn parse_jsonc(text: &str) -> std::result::Result<serde_json::Value, Problem> {
+    let source = text.as_bytes();
+    let mut masked = source.to_vec();
+    let mut at = if source.starts_with(b"\xef\xbb\xbf") { masked[..3].fill(b' '); 3 } else { 0 };
+    let mut previous = None;
+    let mut trailing = None;
+    while at < source.len() {
+        let start = at;
+        let comment_end = if source[start..].starts_with(b"//") {
+            Some(source[start + 2..].iter().position(|byte| matches!(byte, b'\r' | b'\n'))
+                .map_or(source.len(), |end| start + 2 + end))
+        } else if source[start..].starts_with(b"/*") {
+            let Some(end) = source[start + 2..].windows(2).position(|pair| pair == b"*/") else {
+                let line = source[..start].iter().filter(|byte| **byte == b'\n').count() + 1;
+                return Err(Problem { line, message: tr!("Unterminated block comment").into(), error: true });
+            };
+            Some(start + end + 4)
+        } else { None };
+        if let Some(end) = comment_end {
+            for byte in &mut masked[start..end] {
+                if !matches!(*byte, b'\r' | b'\n') { *byte = b' '; }
+            }
+            at = end;
+            continue;
+        }
+        let byte = source[at];
+        at += 1;
+        if byte.is_ascii_whitespace() { continue; }
+        if let Some(comma) = trailing.take() {
+            if matches!(byte, b'}' | b']') { masked[comma] = b' '; }
+        }
+        if byte == b',' && !matches!(previous, None | Some(b'{' | b'[' | b',' | b':')) {
+            trailing = Some(start);
+        } else if byte == b'"' {
+            while at < source.len() {
+                let each = source[at];
+                at += 1;
+                if each == b'"' { break; }
+                if each == b'\\' { at = (at + 1).min(source.len()); }
+            }
+        }
+        previous = Some(byte);
+    }
+    serde_json::from_slice(&masked).map_err(|error| Problem {
+        line: error.line().max(1),
+        message: tr!("not valid JSON: {error}", error = error.to_string().split(" at line").next().unwrap_or_default()),
+        error: true,
+    })
+}
+
 /// What a piece of a line is, for coloring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Token { Plain, Section, Key, Value, Comment, Text, Number, Literal, Punctuation }
@@ -61,6 +120,7 @@ pub enum Token { Plain, Section, Key, Value, Comment, Text, Number, Literal, Pun
 pub fn highlight(kind: Kind, line: &str) -> Vec<(Range<usize>, Token)> {
     let mut out = Vec::new();
     match kind {
+        Kind::Xml => return highlight_xml(line),
         Kind::Ini => {
             let start = line.len() - line.trim_start().len();
             let trimmed = line.trim_start();
@@ -98,9 +158,57 @@ pub fn highlight(kind: Kind, line: &str) -> Vec<(Range<usize>, Token)> {
     out
 }
 
+/// Byte ranges for a full document, retaining newlines and multiline XML tokens.
+pub fn highlight_document(kind: Kind, text: &str) -> Vec<(Range<usize>, Token)> {
+    if kind == Kind::Xml { return highlight_xml(text); }
+    if kind == Kind::Json { return crate::in_game::highlight(text); }
+    let mut offset = 0;
+    let mut tokens = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        tokens.extend(highlight(kind, body).into_iter().map(|(range, token)| ((range.start + offset)..(range.end + offset), token)));
+        if body.len() != line.len() { tokens.push((offset + body.len()..offset + line.len(), Token::Plain)); }
+        offset += line.len();
+    }
+    tokens
+}
+
+fn highlight_xml(text: &str) -> Vec<(Range<usize>, Token)> {
+    let mut cursor = 0;
+    let mut tokens = Vec::new();
+    while let Some(relative) = text[cursor..].find('<') {
+        let start = cursor + relative;
+        if start > cursor { tokens.push((cursor..start, Token::Plain)); }
+        let tail = &text[start..];
+        let (length, token) = if let Some(comment) = tail.strip_prefix("<!--") {
+            (comment.find("-->").map_or(tail.len(), |end| end + 7), Token::Comment)
+        } else if let Some(cdata) = tail.strip_prefix("<![CDATA[") {
+            (cdata.find("]]>").map_or(tail.len(), |end| end + 12), Token::Text)
+        } else {
+            let mut quote = None;
+            let end = tail.char_indices().find_map(|(offset, ch)| {
+                match quote {
+                    Some(active) if ch == active => quote = None,
+                    None if matches!(ch, '"' | '\'') => quote = Some(ch),
+                    None if ch == '>' => return Some(offset + 1),
+                    _ => {}
+                }
+                None
+            });
+            (end.unwrap_or(tail.len()), Token::Section)
+        };
+        cursor = start + length;
+        tokens.push((start..cursor, token));
+    }
+    if cursor < text.len() { tokens.push((cursor..text.len(), Token::Plain)); }
+    tokens
+}
+
 /// A config file's text, for editing. A file that is not UTF-8 is refused, so it is never rewritten wrongly.
 pub fn open(path: &Path) -> Result<String> {
-    let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let folder = Folder::open(path.parent().context(tr!("state directory missing"))?, false)?;
+    let bytes = folder.read(path.file_name().context(tr!("the file has no name"))?)
+        .with_context(|| format!("reading {}", path.display()))?;
     String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{}", tr!("{path} is not UTF-8 text; edit it with another program", path = path.display())))
 }
 
@@ -111,16 +219,21 @@ pub fn save(state_file: &Path, path: &Path, text: &str) -> Result<String> {
     activity::logged(state_file, "Edit config", result, |message| message.clone())
 }
 fn save_unlogged(state_file: &Path, path: &Path, text: &str) -> Result<String> {
-    let kind = kind_of(path).with_context(|| tr!("{path} is not an INI or JSON file", path = path.display()))?;
+    let kind = kind_of(path).with_context(|| tr!("{path} is not an INI, JSON or XML file", path = path.display()))?;
     let problems = check(kind, text);
     if let Some(error) = problems.iter().find(|problem| problem.error) { anyhow::bail!("{}", tr!("Not saved, {problem}", problem = error.text())); }
-    if path.is_file() {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let backup: PathBuf = state_file.parent().context(tr!("state directory missing"))?.join("Backups").join(format!("configs-{stamp}")).join(path.file_name().context(tr!("the file has no name"))?);
-        fs::create_dir_all(backup.parent().context(tr!("state directory missing"))?)?;
-        fs::copy(path, &backup)?;
+    let folder = Folder::open(path.parent().context(tr!("state directory missing"))?, true)?;
+    let name = path.file_name().context(tr!("the file has no name"))?;
+    match folder.read(name) {
+        Ok(original) => {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+            let backup = state_file.parent().context(tr!("state directory missing"))?.join("Backups").join(format!("configs-{stamp}"));
+            Folder::open(&backup, true)?.create(name, &original)?;
+            folder.replace(name, &original, text.as_bytes())?;
+        }
+        Err(error) if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) => folder.create(name, text.as_bytes())?,
+        Err(error) => return Err(error),
     }
-    atomic_write(path, text.as_bytes())?;
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(match problems.len() { 0 => tr!("Saved {name}", name), count => tr!("Saved {name} with {count} warning(s): {first}", name, count, first = problems[0].text()) })
 }
@@ -129,6 +242,7 @@ fn save_unlogged(state_file: &Path, path: &Path, text: &str) -> Result<String> {
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+    use std::fs;
 
     #[test]
     fn ini_and_json_problems_are_found_by_line_and_only_errors_block_saving() {
@@ -157,6 +271,55 @@ mod tests {
         assert!(save(&state_file, &ini, "[A]\nk=1\nk=2\n").unwrap().contains("1 warning(s): line 3"));
         fs::write(&ini, [0xff, 0xfe]).unwrap();
         assert!(open(&ini).is_err(), "not UTF-8");
+    }
+
+    #[test]
+    fn jsonc_preserves_comments_and_reports_errors_at_the_original_line() {
+        let text = "\u{feff}{\r\n // comment\r\n \"url\": \"https://example.com/*literal*/\",\r\n \"values\": [1, /* comment\r\n continued */ 2,],\r\n}";
+        let value = parse_jsonc(text).unwrap();
+        assert_eq!(value["url"], "https://example.com/*literal*/");
+        assert_eq!(value["values"], serde_json::json!([1, 2]));
+        assert_eq!(parse_jsonc("{\n /* unclosed").unwrap_err().line, 2);
+        for invalid in ["{,}", "[1,,]", "{\"a\":,}", "{unquoted: true}", "{\"a\": 'single'}", "[1/* comment */2]"] {
+            assert!(parse_jsonc(invalid).is_err(), "{invalid}");
+        }
+        let tokens = highlight_document(Kind::Json, text);
+        assert_eq!(tokens.iter().map(|(span, _)| &text[span.clone()]).collect::<String>(), text);
+        assert!(tokens.iter().any(|(span, token)| *token == Token::Comment && text[span.clone()].contains("continued")));
+        let dir = TempDir::new("jsonc-edit");
+        let state_file = dir.path().join("state/state.json");
+        let path = dir.write("rules.JSONC", b"{}");
+        assert_eq!(kind_of(&path), Some(Kind::Json));
+        save(&state_file, &path, text).unwrap();
+        assert_eq!(open(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn xml_is_highlighted_validated_and_backed_up_without_following_links() {
+        assert_eq!(kind_of(Path::new("rules.XML")), Some(Kind::Xml));
+        let valid = "<rules><!-- multiline\n comment --><rule name='>'/>text</rules>";
+        assert!(check(Kind::Xml, valid).is_empty());
+        let broken = check(Kind::Xml, "<rules>\n<rule></rules>");
+        assert_eq!((broken[0].line, broken[0].error), (2, true));
+        assert!(!check(Kind::Xml, r#"<!DOCTYPE rules [<!ENTITY test SYSTEM "file:///example">]><rules>&test;</rules>"#).is_empty());
+        let tokens = highlight_document(Kind::Xml, valid);
+        assert_eq!(tokens.iter().map(|(range, _)| &valid[range.clone()]).collect::<String>(), valid);
+        assert!(tokens.iter().any(|(span, token)| *token == Token::Comment && valid[span.clone()].contains('\n')));
+        assert!(tokens.iter().any(|(span, token)| *token == Token::Section && &valid[span.clone()] == "<rule name='>'/>"));
+        let dir = TempDir::new("xml-config");
+        let state_file = dir.path().join("state/state.json");
+        let path = dir.write("configs/rules.xml", valid.as_bytes());
+        assert!(save(&state_file, &path, "<rules>").is_err());
+        assert_eq!(open(&path).unwrap(), valid);
+        save(&state_file, &path, "<rules/>").unwrap();
+        assert_eq!(open(&path).unwrap(), "<rules/>");
+        let backup = walkdir::WalkDir::new(dir.path().join("state/Backups")).into_iter().flatten().find(|entry| entry.file_type().is_file()).unwrap();
+        assert_eq!(open(backup.path()).unwrap(), valid);
+        let link = dir.path().join("configs/link.xml");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(open(&link).is_err());
+        assert!(save(&state_file, &link, "<other/>").is_err());
+        assert_eq!(open(&path).unwrap(), "<rules/>");
     }
 
     #[test]

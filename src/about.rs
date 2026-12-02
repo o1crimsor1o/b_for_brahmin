@@ -72,10 +72,42 @@ pub fn sections(state: &State, state_file: &Path, extra: Vec<(&'static str, Stri
     ]
 }
 
+pub const BRAHMIN_WIDTH: usize = 64;
+pub const BRAHMIN_HEIGHT: usize = 32;
+pub const BRAHMIN_FRAMES: usize = 8;
+const BRAHMIN_FRAME_BYTES: usize = BRAHMIN_WIDTH * BRAHMIN_HEIGHT * 4;
+const BRAHMIN_WALK: &[u8; BRAHMIN_FRAME_BYTES * BRAHMIN_FRAMES] =
+    include_bytes!("../share/icons/brahmin-walk.rgba");
+
+pub fn brahmin_frame(index: usize) -> &'static [u8] {
+    let start = index % BRAHMIN_FRAMES * BRAHMIN_FRAME_BYTES;
+    &BRAHMIN_WALK[start..start + BRAHMIN_FRAME_BYTES]
+}
+
+/// Walk a path and turn back at its ends. The gait and the path advance independently.
+pub fn brahmin_step(seconds: f64, pace: f64, offset: f64) -> (usize, f32, bool) {
+    let stride = ((seconds / 0.14 + offset * BRAHMIN_FRAMES as f64) as usize) % BRAHMIN_FRAMES;
+    let along = (seconds * pace + offset).rem_euclid(2.0);
+    let facing_left = along >= 1.0;
+    let position = if facing_left { 2.0 - along } else { along };
+    (stride, position as f32, facing_left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+
+    #[test]
+    fn the_brahmin_changes_gait_and_reverses_at_the_end_of_the_track() {
+        let first = brahmin_step(0.0, 0.25, 0.0);
+        let walking = brahmin_step(0.20, 0.25, 0.0);
+        let turning = brahmin_step(4.0, 0.25, 0.0);
+        assert_ne!(brahmin_frame(first.0), brahmin_frame(walking.0));
+        assert!(walking.1 > first.1 && !walking.2);
+        assert_eq!((turning.1, turning.2), (1.0, true));
+        assert!(brahmin_step(5.0, 0.25, 0.0).1 < turning.1);
+    }
 
     #[test]
     fn utc_dates_come_out_right_across_leap_years_and_centuries() {

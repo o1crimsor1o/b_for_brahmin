@@ -92,8 +92,8 @@ pub fn bootstrap_ini_mods(state: &mut State, data_dir: &Path) -> Result<IniBoots
     let mut known = state.mods.iter().filter_map(|entry| entry.source.file_name().map(|name| name.to_string_lossy().to_lowercase())).collect::<HashSet<_>>();
     for item in entries {
         let name = item.file_name().to_string_lossy().to_string();
-        // hidden staging folders, and `Data`: loose files attached to mods, not a mod itself
-        if name.starts_with('.') || name.eq_ignore_ascii_case("Data") { continue; }
+        // Skip staging and shared attachment/config folders.
+        if crate::library::is_reserved_name(&name) || state.mod_configs_dir.as_deref() == Some(item.path().as_path()) { continue; }
         let kind = item.metadata()?;
         let is_ba2 = kind.is_file() && Path::new(&name).extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("ba2"));
         if !is_ba2 && !kind.is_dir() { continue; }

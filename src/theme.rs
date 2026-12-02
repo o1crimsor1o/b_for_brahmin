@@ -153,10 +153,14 @@ fn classic_style(id: &str, name: &str, background: Color, panel: Color, accent: 
     theme(id, name, [background, panel, blend(panel, text, 8), accent, accent, text, blend(panel, text, 55), border, c(0xFF, 0x52, 0x52), c(0x4C, 0xAF, 0x50), c(0xFF, 0xB7, 0x4D), on_primary])
 }
 
-pub const DEFAULT_THEME_ID: &str = "classic";
+/// The Brahmin family look shared with B for Brahmin Bot (its `src/theme.py` is the reference), the mod downloader and
+/// B for Item Search: aubergine panels, bone text, a brahmin-pink selection bar with dark ink text, and box outlines that
+/// stand out at least 3:1 from every panel they sit on.
+pub const DEFAULT_THEME_ID: &str = "brahmin";
 
 pub fn builtin_themes() -> Vec<Theme> {
     vec![
+        theme("brahmin", "Brahmin", [c(0x19, 0x12, 0x16), c(0x22, 0x1A, 0x1E), c(0x2C, 0x22, 0x28), c(0xF4, 0xA3, 0xBE), c(0xF4, 0xA3, 0xBE), c(0xF7, 0xE8, 0xEC), c(0xBD, 0xA3, 0xAD), c(0x9A, 0x5C, 0x72), c(0xFF, 0x7A, 0x4D), c(0xA6, 0xDB, 0x7E), c(0xFF, 0xC4, 0x6B), c(0x2B, 0x0F, 0x1C)]),
         classic_style("classic", "Classic", c(12, 18, 24), c(20, 31, 38), c(63, 220, 176), c(90, 123, 132), c(0, 0, 0)),
         classic_style("amber", "Amber", c(25, 17, 8), c(42, 28, 13), c(255, 184, 77), c(151, 104, 47), c(0, 0, 0)),
         classic_style("ocean", "Ocean", c(7, 17, 31), c(12, 32, 55), c(80, 190, 255), c(59, 112, 155), c(0, 0, 0)),
@@ -358,8 +362,8 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), themes.len());
-        assert_eq!(themes.len(), 10);
-        for id in ["classic", "amber", "ocean", "forest", "rose", "mono", "fallout", "vault-tec", "red-black", "black-white"] { assert!(themes.iter().any(|t| t.id == id), "{id}"); }
+        assert_eq!(themes.len(), 11);
+        for id in ["brahmin", "classic", "amber", "ocean", "forest", "rose", "mono", "fallout", "vault-tec", "red-black", "black-white"] { assert!(themes.iter().any(|t| t.id == id), "{id}"); }
         for theme in &themes { assert_eq!(theme.problems(), Vec::<String>::new(), "{} has readability problems", theme.name); assert_eq!(theme.id, slug(&theme.id)); }
     }
 
@@ -408,7 +412,7 @@ mod tests {
         save_user_theme(&themes_dir, &mine).unwrap();
         let (all, warnings) = load_all(&themes_dir);
         assert!(warnings.is_empty());
-        assert_eq!(all.len(), 11);
+        assert_eq!(all.len(), 12);
         assert_eq!(find_or_default(&all, "my-ocean").primary, c(1, 2, 3));
         assert_eq!(unique_id(&themes_dir, "My Ocean"), "my-ocean-2");
         assert_eq!(unique_id(&themes_dir, "Classic"), "classic-2", "built-in ids are reserved");
@@ -417,7 +421,7 @@ mod tests {
         assert!(save_user_theme(&themes_dir, &clash).is_err());
         assert!(delete_user_theme(&themes_dir, "classic").is_err());
         delete_user_theme(&themes_dir, "my-ocean").unwrap();
-        assert_eq!(load_all(&themes_dir).0.len(), 10);
+        assert_eq!(load_all(&themes_dir).0.len(), 11);
         assert!(delete_user_theme(&themes_dir, "my-ocean").is_err());
     }
 
@@ -431,7 +435,7 @@ mod tests {
         clash.name = "Dup".into();
         dir.write("themes/dup.json", serde_json::to_string(&clash).unwrap().as_bytes());
         let (all, warnings) = load_all(&themes_dir);
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), 11);
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(warnings.iter().any(|w| w.contains("already taken")));
     }

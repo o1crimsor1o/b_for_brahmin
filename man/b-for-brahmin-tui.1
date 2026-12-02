@@ -1,4 +1,4 @@
-.TH B-FOR-BRAHMIN-TUI 1 "2026-11-26" "b-for-brahmin-tui 0.36.3" "User Commands"
+.TH B-FOR-BRAHMIN-TUI 1 "2026-12-01" "b-for-brahmin-tui 0.38.0" "User Commands"
 .SH NAME
 b-for-brahmin-tui \- B for brahmin tools for Fallout 76 in a Linux terminal
 .SH SYNOPSIS
@@ -68,13 +68,13 @@ Open the Bundles page. A bundle packs several loose-file mods into one shared BA
 Open the Settings page, grouped into the game install, Live, PTS, mods and deployment, interface and upkeep. Enter changes the selected setting: the active install (switches between Live and PTS), the Live or PTS game folder and Proton prefix (the inactive install's can be set without switching), or the 7-Zip program (type a path; blank 7-Zip uses PATH), detecting paths again, the deployment mode, the language (Enter goes from automatic through each language in turn; automatic follows LC_ALL, LC_MESSAGES or LANG), and, after y, emptying the Trash, removing all but the 10 newest deployment backups, clearing the activity log or resetting the settings (mods, groups and profiles are kept). Paths cannot change while files are deployed. The page lists where the manager keeps its files. Pages, prompts, key help and status messages are translated; tweak texts come from the original F76Manager. Only low-level file-format errors stay English.
 .TP
 .B V
-Open the About page: the app logo beside the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, bundles, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits. j/k scroll it.
+Open About for recent activity, the app logo beside the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, bundles, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits. j/k scroll it.
 .TP
 .B A
 Open Activity under About. The log shows every deploy, undeploy, import, Trash move, BA2 build, file add, backup restore, tweak, Pip-Boy and INI save, profile action, mod list import, launch and branch switch, newest first, with failures marked and the first few specifics of each (files a deploy added, updated or removed, mods a profile turned on or off) indented under it. r refreshes it. The log is activity.jsonl next to the state file and keeps the newest 1000 entries.
 .TP
 .B C
-Open In-game config. The page lists the six supported mod configs under the active installation's Data folder. Missing or unsafe files cannot be edited. Enter or e edits the selected file in the configured external editor. r opens the latest backup for review. Saves validate the file, check for outside changes, and back up the original. Symlink deployments must use copies for this editor.
+Open In-game config. The page lists only the six supported mod configs. Set the scan folder in Settings. Known configs can also be found under the active installation's Data folder. Missing or unsafe files cannot be edited. Enter or e edits the selected file in the configured external editor. r opens the latest backup for review. Saves validate the file, check for outside changes, and back up the original. Edit the regular library source for linked deployments.
 .TP
 .B Tab, Shift-Tab
 Move to the next or previous page. The navigation shows the main sections on the first row and the current section's pages beneath it.
@@ -158,7 +158,7 @@ Open backup management. The list includes INI backups and files saved during dep
 Open INI tweak presets. Select with j/k and press a to apply the selected preset to Fallout76Custom.ini. Each change creates a backup.
 .TP
 .B 9
-Open Mod Groups. Press c to create a group, e to rename it, Space to enable all member mods or disable them when all are enabled, and r to delete the group and unassign its mods. Use g on the Mods page to assign the selected mod to a group; entering an empty name clears its group.
+Open Mod Groups. Press c to create a group, e to edit members, R to rename it, Space to enable all member mods or disable them when all are enabled, and r to delete the group and unassign its mods. In the member picker Space changes a check mark, Enter saves, and Esc cancels. Use g on the Mods page to assign the selected mod to a group; entering an empty name clears its group.
 .TP
 .B 0
 Open Pip-Boy color editing. j and k pick the Red, Green or Blue channel, h and l change it by 1, H and L by 10, [ and ] switch between the Pip-Boy, Quick-Boy and Power Armor screens, p cycles the presets, x types a hex code, y syncs all three screens, s saves and d discards. Colors are written as fPipboyEffectColorR/G/B, fQuickBoyEffectColorR/G/B and fPAEffectColorR/G/B under [Pipboy] in both Fallout76Custom.ini and Fallout76Prefs.ini, and the current INI files are backed up before changes.
@@ -240,6 +240,12 @@ On the Profiles page, delete the selected profile after a confirmation (y or n).
 .TP
 .B b
 On the Profiles page, cycle the install the selected profile is for: either, Live or PTS. Loading or launching a profile for one install switches to it first.
+.TP
+.B c, g
+On the Profiles page, c creates a standalone group from the selected profile's enabled mods. g chooses the groups linked to that profile. Loading enables the individually saved mods and the current members of every linked group.
+.TP
+.B X
+On the Profiles page, export the selected profile for the B-for-Brahmin publisher. Enter the output path and press Enter to save.
 .TP
 .B ?
 Open a box with the keys of the open page and the keys that work everywhere; j/k scroll it and Esc, ? or q close it. The status line at the bottom keeps "? help" in its border and grows to show a long message in full.

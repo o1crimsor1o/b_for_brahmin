@@ -1,6 +1,6 @@
 //! Loose files attached to a mod: config files and the like that a mod needs in the game's `Data` folder but that are not inside it
-//! (an INI or JSON shipped beside a BA2, or your own settings for it). They live in the library's `Data` folder, laid out like the
-//! game's (`<library>/Data/MCM/Settings/x.ini` goes to `Data/MCM/Settings/x.ini`; a path under `@game/` goes to the install folder),
+//! (an INI or JSON shipped beside a BA2, or your own settings for it). They live in the library's attachment folder, laid out like the
+//! game's (`<library>/MOD_CONFIGS/MCM/Settings/x.ini` goes to `Data/MCM/Settings/x.ini`; a path under `@game/` goes to the install folder),
 //! and are deployed with their mod: linked while it is enabled, removed when it is disabled. Each file belongs to one mod.
 
 use crate::{library, tr, validate_relative, State};
@@ -12,7 +12,7 @@ use std::{collections::HashSet, path::{Path, PathBuf}};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attached { pub source: PathBuf, pub path: PathBuf }
 
-/// A file or a folder of files the selected mod can attach from the library's `Data` folder.
+/// A file or a folder of files the selected mod can attach from the library's attachment folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice { pub path: PathBuf, pub directory: bool, pub attached: bool }
 
@@ -53,7 +53,7 @@ pub fn of<'a>(state: &'a State, name: &str) -> &'a [Attached] { state.attached_f
 pub fn is_attached(state: &State, source: &Path) -> bool { state.attached_files.values().flatten().any(|file| file.source == source) }
 
 /// List unclaimed files and folders that can be selected as a unit, with current attachments ticked.
-/// The library's `Data` folder is created if needed so users can copy files into it.
+/// The library's attachment folder is created if needed so users can copy files into it.
 pub fn choices(state: &State, state_file: &Path, index: usize) -> Result<Vec<Choice>> {
     let name = &state.mods.get(index).context(tr!("no mod is selected"))?.name;
     let root = library::attached_root(state, state_file);
@@ -78,7 +78,7 @@ pub fn choices(state: &State, state_file: &Path, index: usize) -> Result<Vec<Cho
     Ok(found)
 }
 
-/// Give the mod at `index` exactly the `chosen` files (paths under the library's `Data` folder). A deploy applies it.
+/// Give the mod at `index` exactly the `chosen` files (paths under the library's attachment folder). A deploy applies it.
 pub fn set(state: &mut State, state_file: &Path, index: usize, chosen: &[PathBuf]) -> Result<String> {
     let result = set_unlogged(state, state_file, index, chosen);
     crate::activity::logged_with(state_file, "Attach files", result, |message| (message.clone(), chosen.iter().map(|path| path.display().to_string()).collect()))
@@ -90,7 +90,7 @@ fn set_unlogged(state: &mut State, state_file: &Path, index: usize, chosen: &[Pa
     for path in chosen {
         validate_relative(path)?;
         let source = root.join(path);
-        anyhow::ensure!(source.is_file(), "{}", tr!("{path} is not a file in the library's Data folder", path = path.display()));
+        anyhow::ensure!(source.is_file(), "{}", tr!("{path} is not a file in the library's attachment folder", path = path.display()));
         if let Some((owner, _)) = state.attached_files.iter().find(|(owner, files)| **owner != name && files.iter().any(|file| file.path == *path)) {
             anyhow::bail!("{}", tr!("{path} already belongs to {owner}", path = path.display(), owner));
         }

@@ -109,6 +109,146 @@ pub fn installed(state: &State) -> Result<Vec<(Config, Availability)>> {
         .collect())
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub config: Config,
+    pub library: Option<PathBuf>,
+}
+
+pub struct ListedConfig {
+    pub selection: Selection,
+    pub availability: Availability,
+    pub label: String,
+}
+
+fn source_roots(state: &State, state_file: &Path) -> [PathBuf; 2] {
+    [
+        crate::library::mod_configs_dir(state, state_file),
+        crate::library::attached_root(state, state_file),
+    ]
+}
+
+pub fn prepare_library(state: &State, state_file: &Path) -> Result<()> {
+    Folder::open(&crate::library::mod_configs_dir(state, state_file), true)?;
+    Ok(())
+}
+
+fn config_for_path(path: &Path) -> Option<Config> {
+    let name = path.file_name()?;
+    CONFIGS.into_iter().find(|config| {
+        name.eq_ignore_ascii_case(config.file)
+            || (path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc"))
+                && path.file_stem().is_some_and(|stem| {
+                    stem.eq_ignore_ascii_case(config.file.trim_end_matches(".json"))
+                }))
+    })
+}
+
+fn ignored_directory(name: &OsStr) -> bool {
+    ["UniMapBackupFiles", "UniMap_Custom", "UniMap_MapBooks"]
+        .into_iter()
+        .any(|ignored| name.eq_ignore_ascii_case(ignored))
+}
+
+pub fn catalog(state: &State, state_file: &Path) -> (Vec<ListedConfig>, Vec<String>) {
+    let mut errors = Vec::new();
+    let installed = installed(state).unwrap_or_else(|error| {
+        if state.game_dir.is_some() {
+            errors.push(format!("{error:#}"));
+        }
+        CONFIGS
+            .into_iter()
+            .map(|config| (config, Availability::Missing))
+            .collect()
+    });
+    let mut rows: Vec<_> = installed
+        .into_iter()
+        .map(|(config, availability)| ListedConfig {
+            selection: Selection {
+                config,
+                library: None,
+            },
+            availability,
+            label: config.name.into(),
+        })
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    for root in source_roots(state, state_file) {
+        let found = scan_library(&root);
+        let paths = match found {
+            Ok(paths) => paths,
+            Err(error)
+                if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::NOENT) =>
+            {
+                continue
+            }
+            Err(error) => {
+                errors.push(format!("{error:#}"));
+                continue;
+            }
+        };
+        for (config, path) in paths {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let entry = ListedConfig {
+                label: config.name.into(),
+                selection: Selection {
+                    config,
+                    library: Some(path.clone()),
+                },
+                availability: Availability::Ready(path),
+            };
+            if let Some(row) = rows
+                .iter_mut()
+                .find(|row| row.selection.config == config && row.selection.library.is_none())
+            {
+                *row = entry;
+            } else {
+                rows.push(entry);
+            }
+        }
+    }
+    (rows, errors)
+}
+
+fn scan_library(root: &Path) -> Result<Vec<(Config, PathBuf)>> {
+    let root = std::path::absolute(root)?;
+    if root
+        .components()
+        .any(|part| ignored_directory(part.as_os_str()))
+    {
+        return Ok(Vec::new());
+    }
+    Folder::open(&root, false)?;
+    let mut files = Vec::new();
+    for item in walkdir::WalkDir::new(&root)
+        .min_depth(1)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|item| {
+            !item.file_name().as_encoded_bytes().starts_with(b".")
+                && !ignored_directory(item.file_name())
+        })
+    {
+        let item = item?;
+        if !item.file_type().is_file() {
+            continue;
+        }
+        let Some(config) = config_for_path(item.path()) else {
+            continue;
+        };
+        let (folder, name) = split(item.path())?;
+        if folder.regular(name)? {
+            files.push((config, item.into_path()));
+        }
+    }
+    Ok(files)
+}
+
 #[derive(PartialEq, Eq)]
 struct Target {
     game: PathBuf,
@@ -182,6 +322,7 @@ fn text(bytes: Vec<u8>) -> Result<String> {
 pub struct Editor {
     pub config: Config,
     target: Target,
+    library: bool,
     original: String,
     pub text: String,
 }
@@ -197,10 +338,42 @@ impl Editor {
         Ok(Self {
             config,
             target,
+            library: false,
             text: original.clone(),
             original,
         })
     }
+    pub fn open_selection(state: &State, state_file: &Path, selection: &Selection) -> Result<Self> {
+        let Some(source) = &selection.library else {
+            return Self::open(state, selection.config);
+        };
+        validate_library_source(state, state_file, source, selection.config)?;
+        let original = text(read(source)?)?;
+        let target = Target {
+            game: source.clone(),
+            source: source.clone(),
+            copy_index: None,
+        };
+        Ok(Self {
+            config: selection.config,
+            target,
+            library: true,
+            text: original.clone(),
+            original,
+        })
+    }
+
+    pub fn selection(&self) -> Selection {
+        Selection {
+            config: self.config,
+            library: self.library.then(|| self.target.source.clone()),
+        }
+    }
+
+    pub fn validate(&self) -> Vec<configs::Problem> {
+        check(self.config, &self.text)
+    }
+
     pub fn path(&self) -> &Path {
         &self.target.game
     }
@@ -258,15 +431,22 @@ impl Editor {
     }
 
     fn save_checked(&mut self, state: &mut State, state_file: &Path) -> Result<String> {
-        let problems = check(self.config, &self.text);
+        let problems = self.validate();
         if let Some(problem) = problems.iter().find(|problem| problem.error) {
             anyhow::bail!("{}", tr!("Not saved, {problem}", problem = problem.text()));
         }
-        let current = target(state, self.config)?;
+        let library_target;
+        let current = if self.library {
+            validate_library_source(state, state_file, &self.target.source, self.config)?;
+            &self.target
+        } else {
+            library_target = target(state, self.config)?;
+            &library_target
+        };
         let original = self.original.as_bytes();
         let updated = self.text.as_bytes();
         anyhow::ensure!(
-            current == self.target && fs_matches(&current.source, original)?,
+            current == &self.target && fs_matches(&current.source, original)?,
             "The config changed outside the editor. Reopen it before saving."
         );
         if current.copy_index.is_some() {
@@ -309,10 +489,104 @@ impl Editor {
             }
         } else {
             source.replace(source_name, original, updated)?;
+            if self.library {
+                if let Err(error) = queue_config_copies(state, state_file, &current.source) {
+                    source
+                        .replace(source_name, updated, original)
+                        .context("Could not roll back the library config")?;
+                    return Err(error);
+                }
+            }
         }
         self.original.clone_from(&self.text);
-        Ok(tr!("Saved {name}", name = self.config.file))
+        Ok(tr!(
+            "Saved {name}",
+            name = self
+                .path()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        ))
     }
+}
+
+fn queue_config_copies(state: &mut State, state_file: &Path, source: &Path) -> Result<()> {
+    let matches_source = |path: &Path| std::path::absolute(path).is_ok_and(|path| path == source);
+    let attached_paths: Vec<_> = state
+        .attached_files
+        .values()
+        .flatten()
+        .filter(|attached| matches_source(&attached.source))
+        .map(|attached| fold_path(&attached.path))
+        .collect();
+    let needs_deploy = |files: &[crate::DeployedFile]| {
+        files.iter().any(|file| {
+            file.symlink_target.is_none()
+                && (file.source_path.as_deref().is_some_and(matches_source)
+                    || (file.source_path.is_none()
+                        && attached_paths.contains(&fold_path(&file.path))))
+        })
+    };
+    let active = !state.deployment_pending && needs_deploy(&state.deployed_files);
+    let parked: Vec<_> = state
+        .parked_branches
+        .iter()
+        .enumerate()
+        .filter(|(_, branch)| !branch.deployment_pending && needs_deploy(&branch.deployed_files))
+        .map(|(index, _)| index)
+        .collect();
+    if !active && parked.is_empty() {
+        return Ok(());
+    }
+    let (folder, name) = split(state_file)?;
+    let original = folder.read(name)?;
+    if active {
+        state.deployment_pending = true;
+    }
+    for &index in &parked {
+        state.parked_branches[index].deployment_pending = true;
+    }
+    let saved = serde_json::to_vec_pretty(state)
+        .map_err(anyhow::Error::from)
+        .and_then(|text| folder.replace(name, &original, &text));
+    if saved.is_err() {
+        if active {
+            state.deployment_pending = false;
+        }
+        for index in parked {
+            state.parked_branches[index].deployment_pending = false;
+        }
+    }
+    saved
+}
+
+fn validate_library_source(
+    state: &State,
+    state_file: &Path,
+    path: &Path,
+    config: Config,
+) -> Result<()> {
+    anyhow::ensure!(
+        config_for_path(path) == Some(config)
+            && !path
+                .components()
+                .any(|part| ignored_directory(part.as_os_str())),
+        "Choose a supported config outside the ignored UniMap directories"
+    );
+    anyhow::ensure!(
+        source_roots(state, state_file).into_iter().any(|root| {
+            std::path::absolute(root)
+                .ok()
+                .and_then(|root| path.strip_prefix(root).ok())
+                .is_some_and(|relative| {
+                    relative
+                        .components()
+                        .all(|component| matches!(component, std::path::Component::Normal(_)))
+                })
+        }),
+        "The config is outside the current library config folders"
+    );
+    Ok(())
 }
 
 fn fs_matches(path: &Path, expected: &[u8]) -> Result<bool> {
@@ -391,9 +665,9 @@ pub fn check(config: Config, text: &str) -> Vec<configs::Problem> {
             return vec![issue];
         }
     }
-    let Some(root) = value.as_object() else {
+    if !value.is_object() {
         return vec![problem("The config must be a JSON object", true)];
-    };
+    }
     let Some(tree) = parse_node(text, &mut Tokens { rest: text }, Vec::new()) else {
         return vec![problem("Could not verify the JSON5 field structure", true)];
     };
@@ -419,39 +693,6 @@ pub fn check(config: Config, text: &str) -> Vec<configs::Problem> {
         .into_iter()
         .map(|(path, issue)| located(&path, issue, true))
         .collect();
-    if !config.is_vats() {
-        return problems;
-    }
-    if let Some(default) = root.get("defaultPriority") {
-        if let Some((message, error)) = limb_issue(default) {
-            problems.push(located(&["defaultPriority".into()], message, error));
-        }
-    }
-    if let Some(priorities) = root.get("priorities").and_then(Value::as_object) {
-        for (target, rule) in priorities {
-            let mut report = |mut path: Vec<String>, rule: &Value| {
-                let value = if let Some(rule) = rule.as_object() {
-                    path.push("partName".into());
-                    rule.get("partName")
-                } else {
-                    Some(rule)
-                };
-                if let Some((message, error)) = value.and_then(limb_issue) {
-                    problems.push(located(&path, message, error));
-                }
-            };
-            let path = vec!["priorities".into(), target.clone()];
-            if let Some(rules) = rule.as_array() {
-                for (index, rule) in rules.iter().enumerate() {
-                    let mut path = path.clone();
-                    path.push(format!("[{}]", index + 1));
-                    report(path, rule);
-                }
-            } else {
-                report(path, rule);
-            }
-        }
-    }
     problems.sort_by_key(|problem| (problem.line, !problem.error));
     problems
 }
@@ -461,16 +702,6 @@ fn problem(message: impl Into<String>, error: bool) -> configs::Problem {
         line: 1,
         message: message.into(),
         error,
-    }
-}
-
-fn limb_issue(value: &Value) -> Option<(String, bool)> {
-    match value.as_str() {
-        None => Some(("expected a limb name".into(), true)),
-        Some(name) if !name.is_empty() && !limbs().any(|(_, _, limb, _, _)| limb.eq_ignore_ascii_case(name)) => {
-            Some((format!("{name:?} is absent from the English limb reference. Check the name in your game language."), false))
-        }
-        _ => None,
     }
 }
 
@@ -501,10 +732,21 @@ impl Node {
     pub fn label(&self) -> &str {
         self.path.last().map_or("", String::as_str)
     }
+    pub fn is_priority(&self) -> bool {
+        matches!(self.path.as_slice(), [key] if key == "defaultPriority")
+            || matches!(self.path.as_slice(), [key, _] if key == "priorities")
+    }
+
     pub fn is_limb(&self) -> bool {
         match self.path.as_slice() {
             [key] => key == "defaultPriority",
-            [key, _] => key == "priorities",
+            [key, last] => {
+                key == "priorities"
+                    || (key == "defaultPriority" && (last == "partName" || last.starts_with('[')))
+            }
+            [key, index, last] if key == "defaultPriority" => {
+                index.starts_with('[') && last == "partName"
+            }
             [key, _, last] => key == "priorities" && (last == "partName" || last.starts_with('[')),
             [key, _, index, last] => {
                 key == "priorities" && index.starts_with('[') && last == "partName"
@@ -852,14 +1094,48 @@ mod tests {
             CONFIGS[5],
             r#"{defaultPriority:'Cabeza',priorities:{Alien:['Head',{partName:'',hasTormentor:null}]}}"#,
         );
-        assert_eq!(localized.len(), 1);
-        assert!(!localized[0].error && localized[0].message.contains("Cabeza"));
+        assert!(localized.is_empty());
         assert!(
             limbs().any(|(_, creature, limb, _, _)| creature.contains("Assaultron")
                 && limb == "Combat Inhibitor")
         );
         let deep = format!("{}0{}", "[".repeat(200), "]".repeat(200));
         assert!(check(CONFIGS[5], &deep)[0].message.contains("64 levels"));
+    }
+
+    #[test]
+    fn vats_accepts_conditional_defaults_and_in_game_limb_names() {
+        let config = CONFIGS[5];
+        let text = r#"{
+          defaultPriority: [{partName: 'HEAD', minHitChance: 1}, 'TORSO', {minHitChance: 80}],
+          priorities: {
+            'SENTRY BOT': [{partName: 'ARM'}],
+            'STORM GOLIATH': ['LEFT', 'RIGHT'],
+            CARGOBOT: 'BOOSTER',
+            'EN06 GUARDIAN': {partName: 'ULTRAGENETIC SHIELD'},
+            'GRAFTON MONSTER': 'BLOWHOLE',
+            'SCORCHBEAST QUEEN': 'WING',
+            'MIRELURK QUEEN': 'LEG',
+          },
+        }"#;
+        assert!(check(config, text).is_empty());
+        let root = document(text).unwrap();
+        let default = root.at(&["defaultPriority".into()]).unwrap();
+        assert!(default.is_priority());
+        assert!(default
+            .at(&["[1]".into(), "partName".into()])
+            .unwrap()
+            .is_limb());
+        assert!(default.at(&["[2]".into()]).unwrap().is_limb());
+        for text in [
+            "{defaultPriority: 7}",
+            "{defaultPriority:[false]}",
+            "{defaultPriority:[{partName: 7}]}",
+            "{priorities:{BOT: 7}}",
+        ] {
+            assert_eq!(check(config, text).len(), 1, "{text}");
+            assert!(check(config, text)[0].error);
+        }
     }
 
     #[test]
@@ -973,6 +1249,134 @@ mod tests {
         assert!(editor.save(&mut state, &state_file).is_err());
         assert_eq!(fs::read_dir(&remote).unwrap().count(), 0);
         assert_eq!(fs::read(&path).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn a_game_link_is_edited_through_the_regular_library_source_only() {
+        let dir = TempDir::new("library-config-link");
+        let config = CONFIGS[0];
+        let source = dir.write(&format!("mods/Data/{}", config.file), b"{}");
+        let game = dir.path().join("game");
+        fs::create_dir_all(game.join("Data")).unwrap();
+        let game_link = game.join("Data").join(config.file);
+        symlink(&source, &game_link).unwrap();
+        let state_file = dir.path().join("state/state.json");
+        let mut state = State {
+            game_dir: Some(game),
+            library_dir: Some(dir.path().join("mods")),
+            ..State::default()
+        };
+        let (entries, errors) = catalog(&state, &state_file);
+        assert!(errors.is_empty());
+        assert_eq!(entries[0].availability.path(), Some(source.as_path()));
+        let mut editor =
+            Editor::open_selection(&state, &state_file, &entries[0].selection).unwrap();
+        editor.text = "{\"debug\":true}".into();
+        editor.save(&mut state, &state_file).unwrap();
+        assert_eq!(fs::read_link(&game_link).unwrap(), source);
+        assert_eq!(fs::read_to_string(game_link).unwrap(), editor.text);
+
+        let outside = dir.write("outside.json", b"{}");
+        fs::remove_file(&source).unwrap();
+        symlink(&outside, &source).unwrap();
+        editor.text = "{\"debug\":false}".into();
+        assert!(editor.save(&mut state, &state_file).is_err());
+        assert_eq!(fs::read(outside).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn custom_folder_lists_only_supported_configs_outside_unimap_directories() {
+        let dir = TempDir::new("library-config-custom");
+        let state_file = dir.path().join("state/state.json");
+        let source = dir.write("custom/nested/betterinventoryconfig.JSONC", b"{}");
+        dir.write("custom/nested/setup.xml", b"<setup/>");
+        dir.write("custom/values.json", b"[1, 2]");
+        let mut ignored_paths = Vec::new();
+        for folder in ["UniMapBackupFiles", "UniMap_Custom", "unimap_mapbooks"] {
+            ignored_paths.push(dir.write(
+                &format!("custom/{folder}/nested/{}", CONFIGS[1].file),
+                b"{}",
+            ));
+        }
+        let mut state = State::default();
+        crate::settings::set_path(
+            &mut state,
+            &state_file,
+            crate::settings::Setting::ModConfigs,
+            Some(dir.path().join("custom")),
+        )
+        .unwrap();
+        let (entries, errors) = catalog(&state, &state_file);
+        assert!(errors.is_empty());
+        assert_eq!(entries.len(), CONFIGS.len());
+        assert_eq!(
+            entries
+                .iter()
+                .filter_map(|entry| entry.availability.path())
+                .collect::<Vec<_>>(),
+            [source.as_path()]
+        );
+        for path in ignored_paths {
+            let selection = Selection {
+                config: CONFIGS[1],
+                library: Some(path),
+            };
+            assert!(Editor::open_selection(&state, &state_file, &selection).is_err());
+        }
+        let mut editor =
+            Editor::open_selection(&state, &state_file, &entries[0].selection).unwrap();
+        editor.text = "{\"debug\":true}".into();
+        editor.save(&mut state, &state_file).unwrap();
+        assert_eq!(fs::read_to_string(&source).unwrap(), editor.text);
+        crate::settings::set_path(
+            &mut state,
+            &state_file,
+            crate::settings::Setting::ModConfigs,
+            None,
+        )
+        .unwrap();
+        editor.text = "{}".into();
+        assert!(editor.save(&mut state, &state_file).is_err());
+    }
+
+    #[test]
+    fn saving_a_library_source_queues_existing_copies_for_redeploy() {
+        let dir = TempDir::new("library-config-copy");
+        let config = CONFIGS[0];
+        let source = dir.write(&format!("mods/MOD_CONFIGS/{}", config.file), b"{}");
+        let game = dir.path().join("game");
+        fs::create_dir_all(game.join("Data")).unwrap();
+        fs::create_dir_all(dir.path().join("mods/Example")).unwrap();
+        let state_file = dir.path().join("state/state.json");
+        let mut state = State {
+            game_dir: Some(game.clone()),
+            library_dir: Some(dir.path().join("mods")),
+            virtual_mode: false,
+            mods: vec![ModEntry {
+                name: "Example".into(),
+                source: dir.path().join("mods/Example"),
+                enabled: true,
+                load_order: 0,
+                group: None,
+                deploy_name: None,
+                archive_list: Default::default(),
+            }],
+            ..State::default()
+        };
+        crate::attached::set(&mut state, &state_file, 0, &[PathBuf::from(config.file)]).unwrap();
+        deploy::deploy(&mut state, &state_file).unwrap();
+        assert!(!state.deployment_pending);
+        let (entries, _) = catalog(&state, &state_file);
+        let mut editor =
+            Editor::open_selection(&state, &state_file, &entries[0].selection).unwrap();
+        editor.text = "{\"debug\":true}".into();
+        editor.save(&mut state, &state_file).unwrap();
+        assert!(state.deployment_pending);
+        assert!(crate::load_state(&state_file).unwrap().0.deployment_pending);
+        let deployed = game.join("Data").join(config.file);
+        assert_eq!(fs::read(&deployed).unwrap(), b"{}");
+        deploy::deploy(&mut state, &state_file).unwrap();
+        assert_eq!(fs::read(deployed).unwrap(), fs::read(source).unwrap());
     }
 
     #[test]
