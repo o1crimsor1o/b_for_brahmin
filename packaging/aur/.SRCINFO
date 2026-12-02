@@ -1,6 +1,6 @@
 pkgbase = b-for-brahmin
 	pkgdesc = B for brahmin utilities for Fallout 76 on Linux (terminal and desktop)
-	pkgver = 0.36.3
+	pkgver = 0.38.0
 	pkgrel = 1
 	url = https://github.com/o1crimsor1o/b_for_brahmin
 	arch = x86_64
@@ -16,7 +16,7 @@ pkgbase = b-for-brahmin
 	provides = f76manager
 	conflicts = f76manager
 	replaces = f76manager
-	source = b-for-brahmin-0.36.3.tar.gz::https://github.com/o1crimsor1o/b_for_brahmin/archive/refs/tags/v0.36.3.tar.gz
+	source = b-for-brahmin-0.38.0.tar.gz::https://github.com/o1crimsor1o/b_for_brahmin/archive/refs/tags/v0.38.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = b-for-brahmin

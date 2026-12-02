@@ -1,6 +1,6 @@
 # Builds both programs from the release tag. After a new tag: set pkgver, run `updpkgsums`, then `makepkg --printsrcinfo > .SRCINFO`.
 pkgname=b-for-brahmin
-pkgver=0.36.3
+pkgver=0.38.0
 pkgrel=1
 pkgdesc="B for brahmin utilities for Fallout 76 on Linux (terminal and desktop)"
 arch=('x86_64')
