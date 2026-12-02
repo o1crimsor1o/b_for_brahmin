@@ -18,7 +18,6 @@
  " (custom)": " (사용자)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (이 터미널은 24비트 색을 지원하지 않아 색이 근사치입니다)",
  " (staged)": " (준비됨)",
- " ? help • q quit ": " ? 도움말 • q 종료",
  " Archive path: {s}_ ": " 아카이브 경로: {s}_ ",
  " BA2 path: {s}_ ": " BA2 경로: {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " 묶음 이름 (비우면 빼냄): {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "저장할 변경 사항 없음",
  "No backups yet": "백업 없음",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "최신 설정 백업을 복원할까요? y로 확인하거나 Esc로 취소하세요.",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               모드 선택\nEnter/e           외부 편집기에서 설정 편집\nr                 최신 백업을 편집기에서 열기",
  "Body part reference": "신체 부위 참조",
- "Enter edit • r open latest backup • ? help": "Enter 편집 • r 최신 백업 열기 • ? 도움말",
  "Full file": "전체 파일",
  "Check format and values": "형식 및 값 검사",
  "Discard changes": "변경 사항 버리기",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "최소 명중률 없음",
  "{chance}% min hit": "최소 명중률 {chance}%",
  "Skip crippled limbs": "불구가 된 부위 건너뛰기",
- "Allow crippled limbs": "불구가 된 부위 허용"
+ "Allow crippled limbs": "불구가 된 부위 허용",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Shift-Tab 페이지 전환 • ? 도움말 • q 종료 ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               모드 선택\nEnter/e           전체 설정을 편집기에서 열어 항목 보기, 변경, 추가\nr                 최신 백업을 편집기에서 열기",
+ "Enter opens the full config in your editor to view or add entries.": "Enter를 누르면 전체 설정을 편집기에서 열어 항목을 보거나 추가할 수 있습니다.",
+ "Enter open full config • r open latest backup": "Enter 전체 설정 열기 • r 최신 백업 열기",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ 또는 j/k로 설정 탐색"
 }

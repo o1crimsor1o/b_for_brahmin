@@ -12,6 +12,11 @@ is bumped together with every entry here.
   picked stays. Classic and the other themes are still under Themes.
 - The open section tab in the desktop app shows its name in the selection text color,
   so it stays readable on every theme.
+- Page and section titles in the desktop app are title strips like the other B for
+  Brahmin apps: a raised bar with an edge in the theme's primary color and the title
+  in capitals.
+- The terminal hints changed in 0.37.0 (Tab / Shift-Tab, full config, browse
+  configs) are translated into every language again.
 
 ## 0.37.0
 

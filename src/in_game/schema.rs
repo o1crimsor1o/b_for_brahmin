@@ -454,10 +454,10 @@ pub const VATS_RULE: &[Definition] = &[
     ("hasTormentor", "Tormentor equipped", Kind::PerkCondition),
 ];
 
-fn pipboy_profile<'a>(
+fn pipboy_profile(
     config: Config,
-    path: &'a [String],
-) -> Option<(pipboy_rules::Action, bool, &'a [String])> {
+    path: &[String],
+) -> Option<(pipboy_rules::Action, bool, &[String])> {
     if config.file != "inventOmaticPipboyConfig.json" {
         return None;
     }

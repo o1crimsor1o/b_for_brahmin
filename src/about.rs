@@ -72,6 +72,27 @@ pub fn sections(state: &State, state_file: &Path, extra: Vec<(&'static str, Stri
     ]
 }
 
+pub const BRAHMIN_WIDTH: usize = 64;
+pub const BRAHMIN_HEIGHT: usize = 32;
+pub const BRAHMIN_FRAMES: usize = 8;
+const BRAHMIN_FRAME_BYTES: usize = BRAHMIN_WIDTH * BRAHMIN_HEIGHT * 4;
+const BRAHMIN_WALK: &[u8; BRAHMIN_FRAME_BYTES * BRAHMIN_FRAMES] =
+    include_bytes!("../share/icons/brahmin-walk.rgba");
+
+pub fn brahmin_frame(index: usize) -> &'static [u8] {
+    let start = index % BRAHMIN_FRAMES * BRAHMIN_FRAME_BYTES;
+    &BRAHMIN_WALK[start..start + BRAHMIN_FRAME_BYTES]
+}
+
+/// Walk a path and turn back at its ends. The gait and the path advance independently.
+pub fn brahmin_step(seconds: f64, pace: f64, offset: f64) -> (usize, f32, bool) {
+    let stride = ((seconds / 0.14 + offset * BRAHMIN_FRAMES as f64) as usize) % BRAHMIN_FRAMES;
+    let along = (seconds * pace + offset).rem_euclid(2.0);
+    let facing_left = along >= 1.0;
+    let position = if facing_left { 2.0 - along } else { along };
+    (stride, position as f32, facing_left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,25 +129,4 @@ mod tests {
         assert_eq!(build.last().unwrap().0, "Terminal", "a frontend's own rows end the build section");
         assert!(sections.iter().any(|section| section.rows.iter().any(|(_, value)| value == &state_file.display().to_string())));
     }
-}
-
-pub const BRAHMIN_WIDTH: usize = 64;
-pub const BRAHMIN_HEIGHT: usize = 32;
-pub const BRAHMIN_FRAMES: usize = 8;
-const BRAHMIN_FRAME_BYTES: usize = BRAHMIN_WIDTH * BRAHMIN_HEIGHT * 4;
-const BRAHMIN_WALK: &[u8; BRAHMIN_FRAME_BYTES * BRAHMIN_FRAMES] =
-    include_bytes!("../share/icons/brahmin-walk.rgba");
-
-pub fn brahmin_frame(index: usize) -> &'static [u8] {
-    let start = index % BRAHMIN_FRAMES * BRAHMIN_FRAME_BYTES;
-    &BRAHMIN_WALK[start..start + BRAHMIN_FRAME_BYTES]
-}
-
-/// Walk a path and turn back at its ends. The gait and the path advance independently.
-pub fn brahmin_step(seconds: f64, pace: f64, offset: f64) -> (usize, f32, bool) {
-    let stride = ((seconds / 0.14 + offset * BRAHMIN_FRAMES as f64) as usize) % BRAHMIN_FRAMES;
-    let along = (seconds * pace + offset).rem_euclid(2.0);
-    let facing_left = along >= 1.0;
-    let position = if facing_left { 2.0 - along } else { along };
-    (stride, position as f32, facing_left)
 }

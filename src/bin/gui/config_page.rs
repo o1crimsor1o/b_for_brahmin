@@ -758,7 +758,7 @@ fn edit_value(
             let mut checked = *value;
             ui.checkbox(&mut checked, "")
                 .changed()
-                .then(|| Value::Bool(checked))
+                .then_some(Value::Bool(checked))
         }
         Value::String(value) => {
             let mut draft = value.clone();

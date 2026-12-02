@@ -18,7 +18,6 @@
  " (custom)": " (personnalisé)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (ce terminal n'a pas de couleurs 24 bits, les couleurs sont donc approximatives)",
  " (staged)": " (en attente)",
- " ? help • q quit ": " ? aide • q quitter",
  " Archive path: {s}_ ": " Chemin de l'archive : {s}_ ",
  " BA2 path: {s}_ ": " Chemin de la BA2 : {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " Nom du lot (vide : l'en retirer) : {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "Aucune modification à enregistrer",
  "No backups yet": "Aucune sauvegarde",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "Restaurer la dernière sauvegarde de configuration ? Appuyez sur y pour confirmer ou Échap pour annuler.",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               Sélectionner un mod\nEnter/e           Modifier la configuration dans un éditeur externe\nr                 Ouvrir la dernière sauvegarde dans l’éditeur",
  "Body part reference": "Référence des parties du corps",
- "Enter edit • r open latest backup • ? help": "Entrée modifier • r ouvrir la dernière sauvegarde • ? aide",
  "Full file": "Fichier complet",
  "Check format and values": "Vérifier le format et les valeurs",
  "Discard changes": "Abandonner les modifications",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "Aucun seuil de précision",
  "{chance}% min hit": "{chance}% de précision minimale",
  "Skip crippled limbs": "Ignorer les membres estropiés",
- "Allow crippled limbs": "Autoriser les membres estropiés"
+ "Allow crippled limbs": "Autoriser les membres estropiés",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Maj-Tab changer de page • ? aide • q quitter ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Sélectionner un mod\nEnter/e           Ouvrir la configuration complète dans l’éditeur pour consulter, modifier ou ajouter des entrées\nr                 Ouvrir la dernière sauvegarde dans l’éditeur",
+ "Enter opens the full config in your editor to view or add entries.": "Entrée ouvre la configuration complète dans l’éditeur pour consulter ou ajouter des entrées.",
+ "Enter open full config • r open latest backup": "Entrée ouvrir la configuration complète • r ouvrir la dernière sauvegarde",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • flèches ou j/k parcourir les configurations"
 }

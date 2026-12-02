@@ -18,7 +18,6 @@
  " (custom)": " (カスタム)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (この端末は 24 ビットカラーに対応していないため、色は近似です)",
  " (staged)": " (準備済み)",
- " ? help • q quit ": " ? ヘルプ • q 終了",
  " Archive path: {s}_ ": " アーカイブのパス: {s}_ ",
  " BA2 path: {s}_ ": " BA2 のパス: {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " バンドル名 (空欄で外す): {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "保存する変更がありません",
  "No backups yet": "バックアップがありません",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "最新の設定バックアップを復元しますか？ y で確定、Esc でキャンセル。",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               MOD を選択\nEnter/e           外部エディターで設定を編集\nr                 最新のバックアップをエディターで開く",
  "Body part reference": "部位の参照表",
- "Enter edit • r open latest backup • ? help": "Enter 編集 • r 最新バックアップを開く • ? ヘルプ",
  "Full file": "ファイル全体",
  "Check format and values": "形式と値を確認",
  "Discard changes": "変更を破棄",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "命中率の下限なし",
  "{chance}% min hit": "最低命中率 {chance}%",
  "Skip crippled limbs": "重傷部位を飛ばす",
- "Allow crippled limbs": "重傷部位を許可"
+ "Allow crippled limbs": "重傷部位を許可",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Shift-Tab ページ切替 • ? ヘルプ • q 終了 ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               MOD を選択\nEnter/e           設定ファイル全体をエディターで開き、項目を確認・変更・追加\nr                 最新のバックアップをエディターで開く",
+ "Enter opens the full config in your editor to view or add entries.": "Enter で設定ファイル全体をエディターで開き、項目を確認・追加できます。",
+ "Enter open full config • r open latest backup": "Enter 設定全体を開く • r 最新バックアップを開く",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ または j/k で設定を切り替え"
 }

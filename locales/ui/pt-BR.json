@@ -18,7 +18,6 @@
  " (custom)": " (personalizado)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (este terminal não tem cores de 24 bits, então as cores são aproximadas)",
  " (staged)": " (preparado)",
- " ? help • q quit ": " ? ajuda • q sair",
  " Archive path: {s}_ ": " Caminho do arquivo compactado: {s}_ ",
  " BA2 path: {s}_ ": " Caminho do BA2: {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " Nome do pacote (vazio: retirar): {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "Nenhuma alteração para salvar",
  "No backups yet": "Ainda não há backups",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "Restaurar o último backup da configuração? Pressione y para confirmar ou Esc para cancelar.",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               Selecionar um mod\nEnter/e           Editar a configuração no editor externo\nr                 Abrir o último backup no editor",
  "Body part reference": "Referência de partes do corpo",
- "Enter edit • r open latest backup • ? help": "Enter editar • r abrir último backup • ? ajuda",
  "Full file": "Arquivo completo",
  "Check format and values": "Verificar formato e valores",
  "Discard changes": "Descartar alterações",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "Sem chance mínima",
  "{chance}% min hit": "{chance}% de acerto mínimo",
  "Skip crippled limbs": "Ignorar membros debilitados",
- "Allow crippled limbs": "Aceitar membros debilitados"
+ "Allow crippled limbs": "Aceitar membros debilitados",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Shift-Tab trocar de página • ? ajuda • q sair ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Selecionar um mod\nEnter/e           Abrir a configuração completa no editor para ver, alterar ou adicionar entradas\nr                 Abrir o último backup no editor",
+ "Enter opens the full config in your editor to view or add entries.": "Enter abre a configuração completa no editor para ver ou adicionar entradas.",
+ "Enter open full config • r open latest backup": "Enter abrir configuração completa • r abrir último backup",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • setas ou j/k navegar pelas configurações"
 }

@@ -18,7 +18,6 @@
  " (custom)": " (własny)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (ten terminal nie obsługuje 24-bitowych kolorów, więc kolory są przybliżone)",
  " (staged)": " (przygotowane)",
- " ? help • q quit ": " ? pomoc • q wyjście",
  " Archive path: {s}_ ": " Ścieżka archiwum: {s}_ ",
  " BA2 path: {s}_ ": " Ścieżka BA2: {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " Nazwa pakietu (puste: wyjmij): {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "Brak zmian do zapisania",
  "No backups yet": "Brak kopii zapasowych",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "Przywrócić ostatnią kopię konfiguracji? Naciśnij y, aby potwierdzić, lub Esc, aby anulować.",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               Wybierz mod\nEnter/e           Edytuj konfigurację w zewnętrznym edytorze\nr                 Otwórz ostatnią kopię w edytorze",
  "Body part reference": "Wykaz części ciała",
- "Enter edit • r open latest backup • ? help": "Enter edytuj • r otwórz ostatnią kopię • ? pomoc",
  "Full file": "Cały plik",
  "Check format and values": "Sprawdź format i wartości",
  "Discard changes": "Odrzuć zmiany",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "Brak progu trafienia",
  "{chance}% min hit": "{chance}% szansy na trafienie",
  "Skip crippled limbs": "Pomiń okaleczone kończyny",
- "Allow crippled limbs": "Uwzględnij okaleczone kończyny"
+ "Allow crippled limbs": "Uwzględnij okaleczone kończyny",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Shift-Tab zmiana strony • ? pomoc • q wyjście ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Wybierz mod\nEnter/e           Otwórz pełną konfigurację w edytorze, aby przeglądać, zmieniać lub dodawać wpisy\nr                 Otwórz ostatnią kopię w edytorze",
+ "Enter opens the full config in your editor to view or add entries.": "Enter otwiera pełną konfigurację w edytorze, aby przeglądać lub dodawać wpisy.",
+ "Enter open full config • r open latest backup": "Enter otwórz pełną konfigurację • r otwórz ostatnią kopię",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • strzałki lub j/k przeglądaj konfiguracje"
 }

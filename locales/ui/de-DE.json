@@ -18,7 +18,6 @@
  " (custom)": " (eigenes)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (dieses Terminal hat keine 24-Bit-Farben, daher sind die Farben ungefähr)",
  " (staged)": " (vorgemerkt)",
- " ? help • q quit ": " ? Hilfe • q beenden",
  " Archive path: {s}_ ": " Archivpfad: {s}_ ",
  " BA2 path: {s}_ ": " BA2-Pfad: {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " Bundle-Name (leer: herausnehmen): {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "Keine Änderungen zum Speichern",
  "No backups yet": "Noch keine Sicherungen",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "Letzte Konfigurationssicherung wiederherstellen? Mit y bestätigen oder mit Esc abbrechen.",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               Mod auswählen\nEnter/e           Konfiguration im externen Editor bearbeiten\nr                 Letzte Sicherung im Editor öffnen",
  "Body part reference": "Körperteilreferenz",
- "Enter edit • r open latest backup • ? help": "Enter bearbeiten • r letzte Sicherung öffnen • ? Hilfe",
  "Full file": "Ganze Datei",
  "Check format and values": "Format und Werte prüfen",
  "Discard changes": "Änderungen verwerfen",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "Kein Mindestwert für Trefferchance",
  "{chance}% min hit": "{chance}% Mindesttrefferchance",
  "Skip crippled limbs": "Verkrüppelte Körperteile überspringen",
- "Allow crippled limbs": "Verkrüppelte Körperteile zulassen"
+ "Allow crippled limbs": "Verkrüppelte Körperteile zulassen",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Shift-Tab Seiten wechseln • ? Hilfe • q beenden ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Mod auswählen\nEnter/e           Vollständige Konfiguration im Editor öffnen, um Einträge anzusehen, zu ändern oder hinzuzufügen\nr                 Letzte Sicherung im Editor öffnen",
+ "Enter opens the full config in your editor to view or add entries.": "Enter öffnet die vollständige Konfiguration im Editor, um Einträge anzusehen oder hinzuzufügen.",
+ "Enter open full config • r open latest backup": "Enter vollständige Konfiguration öffnen • r letzte Sicherung öffnen",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • Pfeiltasten oder j/k Konfigurationen durchblättern"
 }

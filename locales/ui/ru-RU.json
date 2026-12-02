@@ -18,7 +18,6 @@
  " (custom)": " (своя)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (этот терминал не поддерживает 24-битный цвет, поэтому цвета приблизительные)",
  " (staged)": " (подготовлено)",
- " ? help • q quit ": " ? справка • q выход",
  " Archive path: {s}_ ": " Путь к архиву: {s}_ ",
  " BA2 path: {s}_ ": " Путь к BA2: {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " Имя набора (пусто: убрать из набора): {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "Нет изменений для сохранения",
  "No backups yet": "Резервных копий пока нет",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "Восстановить последнюю копию настроек? Нажмите y для подтверждения или Esc для отмены.",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               Выбрать мод\nEnter/e           Изменить настройки во внешнем редакторе\nr                 Открыть последнюю копию в редакторе",
  "Body part reference": "Справочник частей тела",
- "Enter edit • r open latest backup • ? help": "Enter править • r открыть последнюю копию • ? справка",
  "Full file": "Весь файл",
  "Check format and values": "Проверить формат и значения",
  "Discard changes": "Отменить изменения",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "Без порога попадания",
  "{chance}% min hit": "{chance}% минимум попадания",
  "Skip crippled limbs": "Пропускать покалеченные конечности",
- "Allow crippled limbs": "Допускать покалеченные конечности"
+ "Allow crippled limbs": "Допускать покалеченные конечности",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Shift-Tab переключить страницу • ? справка • q выход ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Выбрать мод\nEnter/e           Открыть полную конфигурацию в редакторе, чтобы просмотреть, изменить или добавить записи\nr                 Открыть последнюю копию в редакторе",
+ "Enter opens the full config in your editor to view or add entries.": "Enter открывает полную конфигурацию в редакторе, чтобы просмотреть или добавить записи.",
+ "Enter open full config • r open latest backup": "Enter открыть полную конфигурацию • r открыть последнюю копию",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • стрелки или j/k листать конфигурации"
 }

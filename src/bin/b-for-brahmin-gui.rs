@@ -286,7 +286,7 @@ impl eframe::App for GuiApp {
         egui::Panel::top("nav").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.heading(tr!("B for brahmin"));
+                ui.heading(RichText::new(tr!("B for brahmin").to_uppercase()).strong());
                 ui.separator();
                 if !self.state.profiles.is_empty() {
                     let current = self.state.launch_setup.clone();
@@ -600,6 +600,19 @@ fn theme_visuals(theme: &Theme) -> egui::Visuals {
     visuals
 }
 
+/// A box title in the family look shared by every B for Brahmin app: a strip in the raised panel color with a primary
+/// edge and the title in capitals. `extra` adds controls to the strip's row.
+fn section_heading<R>(ui: &mut egui::Ui, title: impl AsRef<str>, extra: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let (fill, edge, text) = (ui.visuals().extreme_bg_color, ui.visuals().selection.bg_fill, ui.visuals().strong_text_color());
+    let shown = egui::Frame::NONE.fill(fill).inner_margin(egui::Margin { left: 11, right: 8, top: 4, bottom: 4 }).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| { ui.label(RichText::new(title.as_ref().to_uppercase()).heading().strong().color(text)); extra(ui) }).inner
+    });
+    let rect = shown.response.rect;
+    ui.painter().rect_filled(egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + 3.0, rect.max.y)), 0.0, edge);
+    shown.inner
+}
+
 fn control_group<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::group(ui.style())
         .fill(ui.visuals().faint_bg_color)
@@ -694,7 +707,7 @@ fn gradient_bar(ui: &mut egui::Ui, left: Color32, right: Color32) {
 
 impl GuiApp {
     fn dashboard(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("B for brahmin"));
+        section_heading(ui, tr!("B for brahmin"), |_| ());
         ui.label(tr!("Desktop interface - shares state with b-for-brahmin-tui."));
         if let Some(update) = updates::pending(&self.state) {
             ui.horizontal_wrapped(|ui| {
@@ -755,8 +768,7 @@ impl GuiApp {
         ui.separator();
         let theme = self.active_theme();
         let (mut refresh, mut open) = (false, None);
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(tr!("Health check"));
+        section_heading(ui, tr!("Health check"), |ui| {
             ui.label(RichText::new(health::summary(&self.health)).weak());
             if ui.button(tr!("Refresh")).on_hover_text(tr!("Run every check, including reading each BA2 and comparing archive contents")).clicked() { refresh = true; }
         });
@@ -776,7 +788,7 @@ impl GuiApp {
     }
     fn mods(&mut self, ui: &mut egui::Ui) {
         enum Request { Action(OrderAction, usize), Drop { from: usize, to: usize } }
-        ui.heading(tr!("Mods"));
+        section_heading(ui, tr!("Mods"), |_| ());
         ui.ctx().request_repaint_after(library::MOD_SIZE_REFRESH_INTERVAL);
         if !self.downloads.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -965,7 +977,7 @@ impl GuiApp {
         if self.state.deployment_pending { ui.colored_label(self.warn_color(), tr!("Deployment changes are queued. Reorder as many mods as needed, then apply once above.")); }
     }
     fn archives(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("Archive and BA2 tools"));
+        section_heading(ui, tr!("Archive and BA2 tools"), |_| ());
         ui.horizontal_wrapped(|ui| {
             if ui.button(tr!("Import ZIP / 7z / RAR…")).clicked() {
                 if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod archives"), &["zip","7z","rar"]).pick_file() {
@@ -1140,7 +1152,7 @@ impl GuiApp {
         }
     }
     fn conflicts(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("Mod conflicts"));
+        section_heading(ui, tr!("Mod conflicts"), |_| ());
         let (real, harmless) = self.conflicts.counts();
         let mut promote: Option<(String, String)> = None;
         ui.horizontal_wrapped(|ui| {
@@ -1193,7 +1205,7 @@ impl GuiApp {
     fn bundles_page(&mut self, ui: &mut egui::Ui) {
         enum Do { Add(String, usize), TakeOut(String), Build(String), Files(String, Vec<PathBuf>), AskDissolve(String), Dissolve(String), Cancel }
         let mut todo = None;
-        ui.heading(tr!("Bundles"));
+        section_heading(ui, tr!("Bundles"), |_| ());
         ui.label(RichText::new(tr!("A bundle packs several loose-file mods into one shared BA2. Members are packed in load order, so a later one wins a file both have; building disables them so only the archive is deployed. Dissolving moves the archives to the Trash and turns the members back on.")).weak());
         let free: Vec<(usize, String)> = self.state.mods.iter().enumerate().filter(|(_, entry)| entry.source.is_dir() && bundles::bundle_of(&self.state, &entry.name).is_none()).map(|(index, entry)| (index, entry.name.clone())).collect();
         if self.bundle_pick.is_some_and(|pick| !free.iter().any(|(index, _)| *index == pick)) { self.bundle_pick = None; }
@@ -1294,8 +1306,7 @@ impl GuiApp {
         });
         if ui.available_width() >= 115.0 { self.walking_brahmins(ui, ui.available_width(), 64.0, true); }
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.heading(tr!("Activity"));
+        section_heading(ui, tr!("Activity"), |ui| {
             if ui.button(tr!("Activity log")).clicked() { self.open(Feature::Activity); }
         });
         if self.activity.is_empty() {
@@ -1323,7 +1334,7 @@ impl GuiApp {
         });
     }
     fn settings_page(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("Settings"));
+        section_heading(ui, tr!("Settings"), |_| ());
         if self.settings.is_empty() { self.settings = settings::values(&self.state, &self.state_file); }
         enum Do { Path(Setting, Option<PathBuf>), Run(Setting), Ask(Setting), Language(Option<i18n::Language>), Cancel }
         let mut todo = None;
@@ -1388,7 +1399,7 @@ impl GuiApp {
         }
     }
     fn activity_page(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("Activity"));
+        section_heading(ui, tr!("Activity"), |_| ());
         ui.horizontal(|ui| {
             if ui.button(tr!("Refresh")).clicked() { self.activity = activity::recent(&self.state_file, 500); }
             ui.label(RichText::new(tr!("{activity} entries, newest first. Times are UTC.", activity = self.activity.len())).weak());
@@ -1414,7 +1425,7 @@ impl GuiApp {
         });
     }
     fn backups(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr!("Backups"));
+        section_heading(ui, tr!("Backups"), |_| ());
         ui.horizontal_wrapped(|ui| {
             if ui.button(tr!("Refresh")).clicked() { if let Err(error) = self.load_backups() { self.notice = tr!("Could not list backups: {error}", error = format!("{error:#}")); } }
             if !self.backup_entries.is_empty() && self.pending_restore.is_none() && ui.button(tr!("Restore selected…")).clicked() { self.pending_restore = Some(self.backup_index.min(self.backup_entries.len()-1)); }
@@ -1459,7 +1470,7 @@ impl GuiApp {
     fn groups(&mut self, ui: &mut egui::Ui) {
         enum Do { Create(String), Toggle(String), Rename(String, String), Delete(String), Members(String, std::collections::BTreeSet<String>) }
         let mut todo = None;
-        ui.heading(tr!("Mod groups"));
+        section_heading(ui, tr!("Mod groups"), |_| ());
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.group_name).desired_width(toolbar_field_width(ui)));
             if ui.button(tr!("Create")).clicked() { todo = Some(Do::Create(self.group_name.clone())); }
@@ -1482,8 +1493,7 @@ impl GuiApp {
             ui.separator();
         }
         if let Some((group, selected)) = &mut self.group_members {
-            ui.separator();
-            ui.heading(group.as_str());
+            section_heading(ui, group.as_str(), |_| ());
             ui.label(tr!("Mods can belong to one group. Adding a mod here moves it from its previous group."));
             ui.add(egui::TextEdit::singleline(&mut self.group_member_filter).hint_text(tr!("Search")).desired_width(f32::INFINITY));
             let query = self.group_member_filter.trim().to_lowercase();
@@ -1539,7 +1549,7 @@ impl GuiApp {
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
         enum Act { Export(String), Do(ActionKind, String), AskDelete(String), CancelDelete, Rename(String, String), Branch(String, Option<launch::Branch>), CreateGroup(String, bool), Groups(String, std::collections::BTreeSet<String>) }
-        ui.heading(tr!("Profiles"));
+        section_heading(ui, tr!("Profiles"), |_| ());
         ui.label(RichText::new(tr!("A profile saves which mods are enabled and their load order, plus the tweak and Pip-Boy settings that are set in your INI files. Loading one applies all of it. Settings a profile does not list are left alone.")).weak());
         let mut act: Option<Act> = None;
         ui.horizontal_wrapped(|ui| {
@@ -1602,8 +1612,7 @@ impl GuiApp {
             ui.separator();
         }
         if let Some((profile, selected)) = &mut self.profile_groups {
-            ui.separator();
-            ui.heading(profile.as_str());
+            section_heading(ui, profile.as_str(), |_| ());
             egui::ScrollArea::vertical().id_salt("profile-groups").max_height(260.0).show(ui, |ui| {
                 for group in &self.state.groups {
                     let mut checked = selected.contains(group);
@@ -1770,7 +1779,7 @@ impl GuiApp {
         let mut save = false;
         let mut discard = false;
         let Some(session) = self.pipboy.as_mut() else { return };
-        ui.heading(tr!("Pip-Boy colors"));
+        section_heading(ui, tr!("Pip-Boy colors"), |_| ());
         ui.horizontal_wrapped(|ui| { for each in Target::ALL { let label = if session.is_pending(each) { format!("{} *", each.name()) } else { each.name().to_string() }; if ui.add(navigation_tab(target == each, label)).clicked() { target = each; } } });
         ui.separator();
         let color = session.color(target);
@@ -1845,7 +1854,7 @@ impl GuiApp {
         let mut delete = false;
         let mut import = false;
         let warn = self.warn_color();
-        ui.heading(tr!("Themes"));
+        section_heading(ui, tr!("Themes"), |_| ());
         ui.label(tr!("Pick a theme, or change any color below to make your own. Changes preview live and are only kept when you save them."));
         // the list takes the page's height and a good share of its width, so every theme can be seen and picked at once
         let list_height = if ui.available_width() < 560.0 {
@@ -2453,7 +2462,7 @@ mod gui_feature_tests {
         let ctx = egui::Context::default();
         let output = run_test_frame(&ctx, egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1400.0))), ..Default::default() }, |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::About)); });
         let texts: Vec<String> = output.shapes.iter().filter_map(|clipped| match &clipped.shape { egui::Shape::Text(text) => Some(text.galley.text().to_string()), _ => None }).collect();
-        for expected in ["Activity", "Activity log", "This build", "Version", "Built", "Where the manager keeps its files", "Credits", "Desktop (GUI)", about::UPSTREAM] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
+        for expected in ["ACTIVITY", "Activity log", "This build", "Version", "Built", "Where the manager keeps its files", "Credits", "Desktop (GUI)", about::UPSTREAM] { assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}"); }
         assert!(app.logo.is_some(), "the logo texture is loaded");
         assert_eq!(app.brahmin_walk.len(), about::BRAHMIN_FRAMES);
         assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill_texture_id() != egui::TextureId::default())), "the logo is drawn");

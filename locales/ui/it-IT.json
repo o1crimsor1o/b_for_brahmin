@@ -18,7 +18,6 @@
  " (custom)": " (personalizzato)",
  " (no 24-bit color in this terminal, so colors are approximate)": " (questo terminale non ha colori a 24 bit, quindi i colori sono approssimati)",
  " (staged)": " (in sospeso)",
- " ? help • q quit ": " ? aiuto • q esci",
  " Archive path: {s}_ ": " Percorso dell'archivio: {s}_ ",
  " BA2 path: {s}_ ": " Percorso del BA2: {s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " Nome del pacchetto (vuoto: toglila): {s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "Nessuna modifica da salvare",
  "No backups yet": "Nessun backup",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "Ripristinare l’ultimo backup della configurazione? Premi y per confermare o Esc per annullare.",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               Seleziona una mod\nEnter/e           Modifica la configurazione nell’editor esterno\nr                 Apri l’ultimo backup nell’editor",
  "Body part reference": "Riferimento delle parti del corpo",
- "Enter edit • r open latest backup • ? help": "Invio modifica • r apri l’ultimo backup • ? aiuto",
  "Full file": "File completo",
  "Check format and values": "Verifica formato e valori",
  "Discard changes": "Scarta le modifiche",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "Nessuna soglia di precisione",
  "{chance}% min hit": "{chance}% precisione minima",
  "Skip crippled limbs": "Salta arti menomati",
- "Allow crippled limbs": "Consenti arti menomati"
+ "Allow crippled limbs": "Consenti arti menomati",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Maiusc-Tab cambia pagina • ? aiuto • q esci ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Seleziona una mod\nEnter/e           Apri la configurazione completa nell’editor per vedere, modificare o aggiungere voci\nr                 Apri l’ultimo backup nell’editor",
+ "Enter opens the full config in your editor to view or add entries.": "Invio apre la configurazione completa nell’editor per vedere o aggiungere voci.",
+ "Enter open full config • r open latest backup": "Invio apri la configurazione completa • r apri l’ultimo backup",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • frecce o j/k scorri le configurazioni"
 }

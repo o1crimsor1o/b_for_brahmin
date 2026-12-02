@@ -18,7 +18,6 @@
  " (custom)": "（自訂）",
  " (no 24-bit color in this terminal, so colors are approximate)": "（此終端機不支援 24 位元色彩，顏色為近似值）",
  " (staged)": "（已暫存）",
- " ? help • q quit ": " ? 說明 • q 結束",
  " Archive path: {s}_ ": " 封存檔路徑：{s}_ ",
  " BA2 path: {s}_ ": " BA2 路徑：{s}_ ",
  " Bundle name (blank: take it out): {s}_ ": " 合輯名稱（留空：移出）：{s}_ ",
@@ -1065,9 +1064,7 @@
  "No changes to save": "沒有需要儲存的變更",
  "No backups yet": "尚無備份",
  "Restore the latest config backup? Press y to confirm or Esc to cancel.": "還原最新設定備份？按 y 確認或 Esc 取消。",
- "j/k               select a mod\nEnter/e           edit its config in the external editor\nr                 open the latest backup in the editor": "j/k               選擇模組\nEnter/e           在外部編輯器中編輯設定\nr                 在編輯器中開啟最新備份",
  "Body part reference": "身體部位參考",
- "Enter edit • r open latest backup • ? help": "Enter 編輯 • r 開啟最新備份 • ? 說明",
  "Full file": "完整檔案",
  "Check format and values": "檢查格式和值",
  "Discard changes": "捨棄變更",
@@ -1111,5 +1108,10 @@
  "No hit minimum": "無最低命中率",
  "{chance}% min hit": "最低命中率 {chance}%",
  "Skip crippled limbs": "略過重傷部位",
- "Allow crippled limbs": "允許重傷部位"
+ "Allow crippled limbs": "允許重傷部位",
+ " Tab / Shift-Tab switch pages • ? help • q quit ": " Tab / Shift-Tab 切換頁面 • ? 說明 • q 結束 ",
+ "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               選擇模組\nEnter/e           在編輯器中開啟完整設定，檢視、變更或新增項目\nr                 在編輯器中開啟最新備份",
+ "Enter opens the full config in your editor to view or add entries.": "按 Enter 在編輯器中開啟完整設定，檢視或新增項目。",
+ "Enter open full config • r open latest backup": "Enter 開啟完整設定 • r 開啟最新備份",
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ 或 j/k 瀏覽設定"
 }
