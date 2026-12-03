@@ -35,6 +35,7 @@ pub mod preview;
 pub mod pipboy;
 pub mod profiles;
 pub mod publisher_export;
+pub mod pack_dependencies;
 pub mod search;
 pub mod theme;
 pub mod tweaks;
@@ -137,6 +138,8 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub mod_configs_dir: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub library_dir: Option<PathBuf>,
     /// Loose files attached to mods, by mod name (see [`attached`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub pack_dependencies: Vec<pack_dependencies::Bundle>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")] pub nsfw_mods: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub attached_files: std::collections::BTreeMap<String, Vec<attached::Attached>>,
     /// The launch setup (a profile name) chosen last; `None` launches the current setup (see [`launch::launch_setup`]).
     #[serde(default, skip_serializing_if = "Option::is_none")] pub launch_setup: Option<String>,
@@ -154,7 +157,7 @@ impl State {
     }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), launch_setup: None } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), nsfw_mods: Default::default(), pack_dependencies: Vec::new(), launch_setup: None } }
 }
 
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }

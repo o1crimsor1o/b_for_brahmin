@@ -1683,7 +1683,7 @@ fn paint_image(f: &mut Frame, app: &App, theme: UiTheme, image: &preview::Image,
     f.render_widget(Paragraph::new(lines).style(Style::default().bg(theme.panel)), inner);
 }
 /// The app icon (the GUI's), 64×64 RGBA.
-const LOGO: &[u8] = include_bytes!("../share/icons/b-for-brahmin-tui-logo-64.rgba");
+const LOGO: &[u8] = include_bytes!("../share/icons/brahmin-terminal-badge-64.rgba");
 /// The app logo in half blocks in the bottom-right corner of `inner`, at the largest size whose rows stay clear of the list text
 /// (`shown`: the width of each list row from `offset`); left out when none fits.
 fn paint_logo(f: &mut Frame, app: &App, theme: UiTheme, inner: Rect, offset: usize, shown: &[usize]) {
@@ -1701,13 +1701,15 @@ fn logo_lines(app: &App, theme: UiTheme, size: u16) -> Vec<Line<'static>> {
     let panel = match theme.panel { Color::Rgb(r, g, b) => Some([r, g, b]), _ => None };
     // a pixel of the logo scaled to `size`: the box average of the source, blended over the panel (or, off true color, shown when mostly opaque)
     let pixel = |x: u16, y: u16| -> Option<Color> {
-        let step = 64 / usize::from(size);
+        let scaled = |value: u16| usize::from(value) * 64 / usize::from(size);
+        let (left, right) = (scaled(x), scaled(x + 1));
+        let (top, bottom) = (scaled(y), scaled(y + 1));
         let (mut sum, mut alpha) = ([0u32; 3], 0u32);
-        for sy in usize::from(y) * step..(usize::from(y) + 1) * step { for sx in usize::from(x) * step..(usize::from(x) + 1) * step {
+        for sy in top..bottom { for sx in left..right {
             let at = (sy * 64 + sx) * 4; let a = u32::from(LOGO[at + 3]);
             for channel in 0..3 { sum[channel] += u32::from(LOGO[at + channel]) * a; } alpha += a;
         } }
-        let count = (step * step) as u32;
+        let count = ((right - left) * (bottom - top)) as u32;
         if alpha < 128 * count / 2 { return None; }
         let color = sum.map(|total| (total / alpha.max(1)) as u8);
         let coverage = (alpha / count) as f32 / 255.0;

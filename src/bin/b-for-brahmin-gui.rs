@@ -48,6 +48,9 @@ struct GuiApp {
     /// What a mod contains and overrides, after its name is clicked on the Mods page.
     mod_details: Option<details::Details>,
     /// The app icon as a texture, for the Settings page.
+    pack_review: Option<PackReview>,
+    pack_dependencies: Option<Vec<b_for_brahmin_tui::pack_dependencies::Bundle>>,
+    pack_publish: Option<std::sync::mpsc::Receiver<anyhow::Result<String>>>,
     logo: Option<egui::TextureHandle>,
     /// The attach-files window: the mod and the files offered to it, with ticks.
     attach: Option<(usize, Vec<attached::Choice>)>,
@@ -87,7 +90,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), group_member_filter: String::new(), group_members: None, confirm_profile_group: None, profile_groups: None, editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_review: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -786,6 +789,142 @@ impl GuiApp {
         if refresh { self.refresh_health(health::Scan::Full); self.notice = tr!("Health refreshed: {health}", health = health::summary(&self.health)); }
         if let Some(feature) = open { self.open(feature); }
     }
+    fn dependency_bundles(&mut self, ui: &mut egui::Ui) {
+        use b_for_brahmin_tui::pack_dependencies::{self, Bundle, BundleFile};
+        if ui.button("Dependency bundles…").clicked() {
+            self.pack_dependencies = Some(self.state.pack_dependencies.clone());
+        }
+        let Some(draft) = &mut self.pack_dependencies else { return };
+        let mut save = false;
+        let mut open = true;
+        egui::Window::new("Mod pack dependency bundles").open(&mut open).default_width(580.0).show(ui.ctx(), |ui| {
+            ui.label("Add files once, then link the bundle to the mods that need it.");
+            egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                let mut remove_bundle = None;
+                for (index, bundle) in draft.iter_mut().enumerate() {
+                    ui.push_id(index, |ui| {
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label("Bundle name");
+                            ui.text_edit_singleline(&mut bundle.name);
+                            if ui.button("Remove bundle").clicked() { remove_bundle = Some(index); }
+                        });
+                        let mut remove_file = None;
+                        for (file_index, file) in bundle.files.iter_mut().enumerate() {
+                            ui.push_id(file_index, |ui| {
+                                ui.label(file.source.display().to_string());
+                                ui.horizontal(|ui| {
+                                    ui.label("Install as");
+                                    ui.text_edit_singleline(&mut file.destination);
+                                    if ui.small_button("Remove file").clicked() { remove_file = Some(file_index); }
+                                });
+                            });
+                        }
+                        if let Some(index) = remove_file { bundle.files.remove(index); }
+                        let picked = ui.button("Add files…").clicked().then(|| rfd::FileDialog::new().pick_files()).flatten();
+                        if let Some(paths) = picked {
+                            for source in paths {
+                                let default = self.state.game_dir.as_deref()
+                                    .and_then(|root| source.strip_prefix(root).ok())
+                                    .map(|path| path.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| {
+                                        let name = source.file_name().unwrap_or_default().to_string_lossy();
+                                        if name.eq_ignore_ascii_case("dxgi.dll") || name.eq_ignore_ascii_case("xscal.ini") {
+                                            name.into_owned()
+                                        } else {
+                                            format!("Data/{name}")
+                                        }
+                                    });
+                                bundle.files.push(BundleFile { source, destination: default });
+                            }
+                        }
+                        ui.collapsing(format!("Required by {} mod(s)", bundle.consumers.len()), |ui| {
+                            for entry in &self.state.mods {
+                                let mut linked = bundle.consumers.contains(&entry.name);
+                                if ui.checkbox(&mut linked, &entry.name).changed() {
+                                    if linked { bundle.consumers.insert(entry.name.clone()); }
+                                    else { bundle.consumers.remove(&entry.name); }
+                                }
+                            }
+                        });
+                    });
+                }
+                if let Some(index) = remove_bundle { draft.remove(index); }
+                if ui.button("New dependency bundle").clicked() { draft.push(Bundle::default()); }
+            });
+            save = ui.button("Save dependency bundles").clicked();
+        });
+        if save {
+            match pack_dependencies::validate(draft) {
+                Err(error) => self.notice = format!("{error:#}"),
+                Ok(()) => {
+                    let previous = std::mem::replace(&mut self.state.pack_dependencies, draft.clone());
+                    if self.save() {
+                        self.pack_dependencies = None;
+                        self.notice = "Dependency bundles saved.".into();
+                    } else {
+                        self.state.pack_dependencies = previous;
+                    }
+                }
+            }
+        } else if !open {
+            self.pack_dependencies = None;
+        }
+    }
+
+    fn mod_pack(&mut self, ui: &mut egui::Ui) {
+        if let Some(task) = &self.pack_publish {
+            match task.try_recv() {
+                Ok(Ok(message)) => { self.notice = message.into(); self.pack_publish = None; }
+                Ok(Err(error)) => { self.notice = format!("{error:#}").into(); self.pack_publish = None; }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.notice = "The pack publisher stopped.".into();
+                    self.pack_publish = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(150)),
+            }
+        }
+        let draft_path = ui.add_enabled(self.pack_publish.is_none(), egui::Button::new(tr!("Make mod pack"))).clicked()
+            .then(|| rfd::FileDialog::new().add_filter(tr!("Mod pack draft"), &["json"]).set_file_name("mod-pack-draft.json").save_file()).flatten();
+        if let Some(path) = draft_path {
+            self.notice = match b_for_brahmin_tui::publisher_export::export_pack_draft(&self.state, &path) {
+                Ok(()) => {
+                    if let (Some(seed), Some(root)) = (std::env::var_os("BRAHMIN_PACK_SIGNING_SEED"), std::env::var_os("BRAHMIN_PACK_DRIVE_ROOT")) {
+                        match PackReview::prepare(path.clone(), seed.into(), root) {
+                            Ok(review) => { self.pack_review = Some(review); "Review the files before publishing.".into() }
+                            Err(error) => format!("Draft saved. Publisher review failed: {error:#}").into(),
+                        }
+                    } else {
+                        format!("Draft saved to {}. Set BRAHMIN_PACK_SIGNING_SEED and BRAHMIN_PACK_DRIVE_ROOT to publish here.", path.display()).into()
+                    }
+                }
+                Err(error) => format!("Could not make mod pack: {error:#}").into(),
+            };
+        }
+        let Some(review) = &mut self.pack_review else { return };
+        let mut publish = false;
+        let mut cancel = false;
+        egui::Window::new("Review mod pack").collapsible(false).show(ui.ctx(), |ui| {
+            ui.label("These pack files will be available through your Proton Viewer link.");
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for (label, approval) in &mut review.files {
+                    if let Some(approved) = approval { ui.checkbox(approved, label.as_str()); }
+                    else { ui.label(label.as_str()); }
+                }
+            });
+            publish = ui.add_enabled(review.files.iter().all(|(_, approval)| approval.unwrap_or(true)), egui::Button::new("Publish reviewed pack")).clicked();
+            cancel = ui.button("Cancel").clicked();
+        });
+        if let Some(review) = publish.then(|| self.pack_review.take()).flatten() {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            self.pack_publish = Some(receiver);
+            self.notice = "Publishing to Proton Drive…".into();
+            std::thread::spawn(move || { let _ = sender.send(review.publish()); });
+        } else if cancel {
+            self.pack_review = None;
+        }
+    }
+
     fn mods(&mut self, ui: &mut egui::Ui) {
         enum Request { Action(OrderAction, usize), Drop { from: usize, to: usize } }
         section_heading(ui, tr!("Mods"), |_| ());
@@ -829,6 +968,8 @@ impl GuiApp {
                 ui.label(if self.state.virtual_mode { tr!("Virtual mode: symlinks") } else { tr!("Mode: copy files") });
             });
         });
+        self.mod_pack(ui);
+        self.dependency_bundles(ui);
         ui.horizontal_wrapped(|ui| {
             if ui.button(tr!("Export for sharing…")).on_hover_text(tr!("Write Fallout76Custom.ini with the real archive names instead of the short aliases, and an install guide, into a folder. Give both to another player with a zip of your mod library")).clicked() {
                 if let Some(folder) = rfd::FileDialog::new().set_title(tr!("Folder for the sharing export")).pick_folder() { self.export_for_sharing(&folder); }
@@ -865,7 +1006,7 @@ impl GuiApp {
             let mut deployment_changed = false;
             let mut handles: Vec<egui::Pos2> = Vec::new();
             let grid = egui::Grid::new("mods_grid").striped(true).show(ui, |ui| {
-                ui.strong(""); ui.strong(tr!("On")); ui.strong(tr!("Load order")); ui.strong(tr!("Mod / original archive")); ui.strong(tr!("Size")); ui.strong(tr!("Group")); ui.strong(tr!("INI list")); ui.strong(tr!("Data alias")); ui.strong(tr!("Source")); ui.strong(tr!("Add files")); ui.strong(tr!("Game files")); ui.strong("Remove"); ui.end_row();
+                ui.strong(""); ui.strong(tr!("On")); ui.strong("NSFW"); ui.strong(tr!("Load order")); ui.strong(tr!("Mod / original archive")); ui.strong(tr!("Size")); ui.strong(tr!("Group")); ui.strong(tr!("INI list")); ui.strong(tr!("Data alias")); ui.strong(tr!("Source")); ui.strong(tr!("Add files")); ui.strong(tr!("Game files")); ui.strong("Remove"); ui.end_row();
                 for index in 0..self.state.mods.len() {
                     let handle = ui.add(egui::Label::new(RichText::new("☰").strong()).selectable(false).sense(egui::Sense::drag()))
                         .on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(tr!("Drag to change the load order"));
@@ -873,6 +1014,13 @@ impl GuiApp {
                     if handle.drag_started() { self.drag_mod = Some(index); }
                     let mut enabled = self.state.mods[index].enabled;
                     if ui.checkbox(&mut enabled, "").changed() { self.state.mods[index].enabled = enabled; changed = true; deployment_changed = true; }
+                    let name = self.state.mods[index].name.clone();
+                    let mut nsfw = self.state.nsfw_mods.contains(&name);
+                    if ui.checkbox(&mut nsfw, "").on_hover_text("Optional NSFW content in mod packs").changed() {
+                        if nsfw { self.state.nsfw_mods.insert(name); }
+                        else { self.state.nsfw_mods.remove(&name); }
+                        changed = true;
+                    }
                     ui.horizontal(|ui| {
                         ui.label(format!("{}", self.state.mods[index].load_order));
                         for action in OrderAction::ALL {
@@ -1949,7 +2097,51 @@ fn text_sizes(style: &mut egui::Style) {
 }
 
 /// The app icon (share/icons), built into the binary for the window.
-fn window_icon() -> egui::IconData { eframe::icon_data::from_png_bytes(include_bytes!("../../share/icons/b-for-brahmin-gui-256.png")).unwrap_or_default() }
+struct PackReview {
+    draft: PathBuf,
+    manifest: Vec<u8>,
+    files: Vec<(String, Option<bool>)>,
+    seed: PathBuf,
+    root: std::ffi::OsString,
+}
+
+impl PackReview {
+    fn prepare(draft: PathBuf, seed: PathBuf, root: std::ffi::OsString) -> anyhow::Result<Self> {
+        let output = std::process::Command::new("brahmin-admin").arg("pack-manifest").arg(&draft).output()?;
+        anyhow::ensure!(output.status.success(), "brahmin-admin could not generate the reviewed manifest");
+        let manifest: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        let rows = manifest["files"].as_array().context("publisher returned no file list")?;
+        let draft_json: serde_json::Value = serde_json::from_slice(&std::fs::read(&draft)?)?;
+        let sources = draft_json["files"].as_array().context("draft has no source list")?;
+        anyhow::ensure!(rows.len() == sources.len(), "publisher file list does not match the draft");
+        let files = rows.iter().zip(sources).map(|(row, source)| {
+            let path = row["destination"].as_str().context("missing install destination")?;
+            let source = source["source"].as_str().context("missing pack source")?;
+            let executable = Path::new(path).extension().and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ["dll", "exe", "asi", "com", "bat", "cmd", "ps1"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
+            Ok((format!("{source} → {path}"), executable.then_some(false)))
+        }).collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(Self { draft, manifest: output.stdout, files, seed, root })
+    }
+
+    fn publish(self) -> anyhow::Result<String> {
+        let path = self.draft.with_extension("reviewed.json");
+        let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
+        use std::io::Write;
+        let result = (|| {
+            file.write_all(&self.manifest)?;
+            drop(file);
+            let output = std::process::Command::new("brahmin-admin").arg("pack-publish")
+                .arg(&self.draft).arg(&path).arg(&self.seed).arg(&self.root).output()?;
+            anyhow::ensure!(output.status.success(), "Publishing failed. Check the Proton and signing setup, then try again.");
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        })();
+        let _ = std::fs::remove_file(path);
+        result
+    }
+}
+
+fn window_icon() -> egui::IconData { eframe::icon_data::from_png_bytes(include_bytes!("../../share/icons/brahmin-gui-badge.png")).unwrap_or_default() }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // started from a desktop menu nobody sees stderr, so a reason not to start is also shown in a dialog

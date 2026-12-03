@@ -128,6 +128,40 @@ mod tests {
     use crate::{test_util::TempDir, ModEntry, Profile};
 
     #[test]
+    fn exports_shared_dependency_once_and_keeps_it_for_standard_consumers() -> Result<()> {
+        use crate::pack_dependencies::{Bundle, BundleFile};
+        let temp = TempDir::new("pack-shared-bundle");
+        let mut state = State::default();
+        for (load_order, name) in ["Standard", "Optional"].into_iter().enumerate() {
+            state.mods.push(ModEntry {
+                name: name.into(),
+                source: temp.write(&format!("{name}.ba2"), b"fixture"),
+                enabled: true,
+                load_order,
+                group: None,
+                deploy_name: None,
+                archive_list: ArchiveList::Index,
+            });
+        }
+        state.nsfw_mods.insert("Optional".into());
+        state.pack_dependencies.push(Bundle {
+            name: "Shared runtime".into(),
+            files: vec![BundleFile {
+                source: temp.write("dxgi.dll", b"fixture"),
+                destination: "dxgi.dll".into(),
+            }],
+            consumers: BTreeSet::from(["Standard".into(), "Optional".into()]),
+        });
+        let output = temp.path().join("pack.json");
+        export_pack_draft(&state, &output)?;
+        let draft: serde_json::Value = serde_json::from_slice(&std::fs::read(output)?)?;
+        let files = draft["files"].as_array().context("file array expected")?;
+        assert_eq!(files.iter().filter(|file| file["destination"] == "dxgi.dll").count(), 1);
+        assert_eq!(draft["nsfw_mods"]["Optional"], serde_json::json!(["Data/Optional.ba2"]));
+        Ok(())
+    }
+
+    #[test]
     fn exports_saved_order_without_changing_current_state() -> Result<()> {
         let temp = TempDir::new("publisher-profile-export");
         let first = temp.write("First.ba2", b"first");
@@ -179,4 +213,77 @@ mod tests {
         assert!(!state.mods[0].enabled);
         Ok(())
     }
+}
+
+/// Write the active setup as input for the curated pack publisher.
+pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
+    #[derive(Serialize)]
+    struct PackSource {
+        source: PathBuf,
+        root: &'static str,
+        destination: String,
+    }
+
+    let real_names = |list| -> Result<Vec<String>> {
+        crate::active_ba2s(&state.mods, list)
+            .iter()
+            .map(|entry| {
+                entry.source.file_name().and_then(|name| name.to_str())
+                    .map(str::to_owned).context("archive filename must be UTF-8")
+            })
+            .collect()
+    };
+    let mut files = std::collections::BTreeMap::<String, PackSource>::new();
+    let mut standard = BTreeSet::new();
+    let mut nsfw_mods = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let active_bundles: Vec<_> = state.pack_dependencies.iter()
+        .filter(|bundle| state.mods.iter().any(|entry| entry.enabled && bundle.consumers.contains(&entry.name)))
+        .cloned().collect();
+    crate::pack_dependencies::validate(&active_bundles)?;
+    for entry in state.mods.iter().filter(|entry| entry.enabled) {
+        let managed = deploy::pack_export_files(entry, &state.attached_files)?
+            .into_iter().map(|(source, destination)| {
+                let destination = match destination.strip_prefix(deploy::GAME_ROOT) {
+                    Ok(path) => portable(path)?,
+                    Err(_) => format!("Data/{}", portable(&destination)?),
+                };
+                Ok((source, destination))
+            }).collect::<Result<Vec<_>>>()?;
+        let dependencies = active_bundles.iter().filter(|bundle| bundle.consumers.contains(&entry.name))
+            .flat_map(|bundle| &bundle.files)
+            .map(|file| (file.source.clone(), file.destination.clone()));
+        for (source, destination) in managed.into_iter().chain(dependencies) {
+            let key = destination.to_uppercase();
+            let source = source.canonicalize()?;
+            if state.nsfw_mods.contains(&entry.name) {
+                nsfw_mods.entry(entry.name.clone()).or_default().push(destination.clone());
+            } else {
+                standard.insert(key.clone());
+            }
+            if let Some(existing) = files.get(&key) {
+                ensure!(existing.source == source, "multiple pack files target {destination}");
+            } else {
+                files.insert(key, PackSource { source, root: "game", destination });
+            }
+        }
+    }
+    ensure!(!files.is_empty(), "enable at least one mod before making a pack");
+    nsfw_mods.retain(|_, paths| {
+        paths.retain(|path| !standard.contains(&path.to_uppercase()));
+        !paths.is_empty()
+    });
+    let files: Vec<_> = files.into_values().collect();
+    let version = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let draft = serde_json::json!({
+        "pack_id": "fallout76",
+        "version": version.to_string(),
+        "files": files,
+        "nsfw_mods": nsfw_mods,
+        "archives": {
+            "archive2": real_names(ArchiveList::Archive2)?,
+            "index": real_names(ArchiveList::Index)?,
+        },
+    });
+    atomic_write(output, &serde_json::to_vec_pretty(&draft)?)?;
+    Ok(())
 }

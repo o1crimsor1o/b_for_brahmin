@@ -118,3 +118,9 @@ Mods live in `~/fo76mods` (changeable in Settings). State, backups, themes and t
 - [`CHANGELOG.md`](CHANGELOG.md): changes per version.
 
 The original app's MIT license is in `LICENSE.upstream`.
+
+## Mod pack publishing
+
+**Make mod pack** in the GUI exports enabled files, saved NSFW settings, and both archive lists using real filenames. To publish directly, put `brahmin-admin` on PATH and set `BRAHMIN_PACK_SIGNING_SEED`, `BRAHMIN_PACK_DRIVE_ROOT`, and `BRAHMIN_SHARE_URL` in the launch environment. The GUI reviews the files before handing the pack to the publisher. Linux publishing and Windows installation status are tracked in the [Make mod pack implementation plan](docs/mod-pack-plan.md).
+
+Choose **Mods → Dependency bundles** to add a reusable set of files. Enter each game-relative destination, such as `dxgi.dll` or `Data/XSCAL/Plugins/example.dll`, and link the bundle to the mods that need it. Shared files are published once. The GUI window icon, About page, and terminal logo use the shared pink mascot. The shared artwork are generated in the sibling B for Brahmin branding repo. The manager terminal renders the shared badge in half blocks and fits it into available space.

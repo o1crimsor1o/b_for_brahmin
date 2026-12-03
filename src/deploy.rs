@@ -261,12 +261,20 @@ fn plan(mods: &[ModEntry], attached: &BTreeMap<String, Vec<crate::attached::Atta
 
 /// Reuse deployment's layout rules for a single mod, keeping original archive filenames.
 pub(crate) fn profile_export_files(entry: &ModEntry, attached: &BTreeMap<String, Vec<crate::attached::Attached>>) -> Result<Vec<(PathBuf, PathBuf)>> {
+    export_files(entry, attached, false)
+}
+
+pub(crate) fn pack_export_files(entry: &ModEntry, attached: &BTreeMap<String, Vec<crate::attached::Attached>>) -> Result<Vec<(PathBuf, PathBuf)>> {
+    export_files(entry, attached, true)
+}
+
+fn export_files(entry: &ModEntry, attached: &BTreeMap<String, Vec<crate::attached::Attached>>, include_game_root: bool) -> Result<Vec<(PathBuf, PathBuf)>> {
     let mut enabled = entry.clone();
     enabled.enabled = true;
     let planned = plan(std::slice::from_ref(&enabled), attached)?;
     let mut files = Vec::new();
     for item in planned.wanted.into_values() {
-        if item.relative.starts_with(GAME_ROOT) || is_snippet_name(&item.relative) { continue; }
+        if (!include_game_root && item.relative.starts_with(GAME_ROOT)) || is_snippet_name(&item.relative) { continue; }
         let archive = entry.source.is_file() && item.source == entry.source;
         let destination = if archive {
             PathBuf::from(entry.source.file_name().context("archive has no filename")?)
