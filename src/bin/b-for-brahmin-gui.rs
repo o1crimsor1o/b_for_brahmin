@@ -838,41 +838,6 @@ impl GuiApp {
                                 bundle.files.push(BundleFile { source, destination: default });
                             }
                         }
-                        let mut xscal = bundle.xscal.is_some();
-                        if ui.checkbox(&mut xscal, "xScal compatibility").changed() {
-                            bundle.xscal = xscal.then(Default::default);
-                        }
-                        if let Some(compatibility) = &mut bundle.xscal {
-                            ui.label("Tested loader and plugin versions");
-                            ui.text_edit_singleline(&mut compatibility.tested_versions);
-                            let mut remove_build = None;
-                            for (build_index, build) in compatibility.builds.iter_mut().enumerate() {
-                                ui.push_id(("xscal-build", build_index), |ui| {
-                                    ui.horizontal(|ui| {
-                                        egui::ComboBox::from_id_salt("storefront").selected_text(&build.storefront).show_ui(ui, |ui| {
-                                            ui.selectable_value(&mut build.storefront, "steam".into(), "Steam");
-                                            ui.selectable_value(&mut build.storefront, "xbox".into(), "Xbox / Game Pass");
-                                        });
-                                        ui.add(egui::TextEdit::singleline(&mut build.executable_version).hint_text("Executable version (e.g. 1.2.3.4)"));
-                                        if ui.small_button("Remove build").clicked() { remove_build = Some(build_index); }
-                                    });
-                                    let selected = if build.address_library.is_empty() { "Choose address library" } else { &build.address_library };
-                                    egui::ComboBox::from_id_salt("address-library").selected_text(selected).show_ui(ui, |ui| {
-                                        for file in bundle.files.iter().filter(|file| file.destination.to_uppercase().starts_with("DATA/XSCAL/ADDRESSLIBRARY/")) {
-                                            ui.selectable_value(&mut build.address_library, file.destination.clone(), &file.destination);
-                                        }
-                                    });
-                                });
-                            }
-                            if let Some(index) = remove_build { compatibility.builds.remove(index); }
-                            if ui.button("Add supported game build").clicked() {
-                                compatibility.builds.push(pack_dependencies::XscalBuild {
-                                    storefront: "steam".into(),
-                                    executable_version: String::new(),
-                                    address_library: String::new(),
-                                });
-                            }
-                        }
                         ui.collapsing(format!("Required by {} mod(s)", bundle.consumers.len()), |ui| {
                             for entry in &self.state.mods {
                                 let mut linked = bundle.consumers.contains(&entry.name);

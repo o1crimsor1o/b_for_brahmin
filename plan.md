@@ -4,4 +4,4 @@ See the [Make mod pack plan](docs/mod-pack-plan.md) for this repository’s work
 
 ## 0.24.0 checkpoint
 
-Resume with address-library metadata validation and dependency ownership for safe skipping. The GUI already captures tested loader/plugin versions and exact storefront/build mappings. See the [downloader checkpoint](../b_for_brahmin_downloader/plan.md#resume-from-the-0240-checkpoint).
+Dependency bundles now ship xScal files at their declared destinations. xScal selects the compatible library at runtime. See the [downloader checkpoint](../b_for_brahmin_downloader/plan.md#resume-from-the-0240-checkpoint).
