@@ -1,8 +1,8 @@
-<p align="center"><img src="docs/banner.png" alt="B for brahmin with a pink two-headed brahmin badge" width="100%"></p>
+<p align="center"><img src="docs/banner.png" alt="B for Brahmin with a pink two-headed brahmin badge" width="100%"></p>
 
-# B for brahmin
+# B for Brahmin
 
-B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) share one mod library and the same saved settings. Only one can run at a time.
+B for Brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) share one mod library and the same saved settings. Only one can run at a time.
 
 ## Start here
 
@@ -40,7 +40,7 @@ Arch users can use `packaging/aur/PKGBUILD` (`makepkg -si`). ZIP import is built
 
 The desktop app uses your XDG Desktop Portal for file pickers. Install Zenity for message dialogs and as a fallback when the portal is unavailable.
 
-If you installed F76 Manager with `make install`, run `make uninstall` from the old checkout with the same install prefix to remove its launchers and man pages. Use the new command names below in scripts and shortcuts. Existing settings, mods, backups and exported mod lists work with B for brahmin.
+If you installed F76 Manager with `make install`, run `make uninstall` from the old checkout with the same install prefix to remove its launchers and man pages. Use the new command names below in scripts and shortcuts. Existing settings, mods, backups and exported mod lists work with B for Brahmin.
 
 ## Run
 

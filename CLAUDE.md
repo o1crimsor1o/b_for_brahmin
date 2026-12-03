@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-B for brahmin provides Fallout 76 tools for Linux and Steam Proton. It grew out of a Rust port of ModdedWolf/F76Manager. One crate (`b-for-brahmin-tui`) builds a library plus two binaries: the ratatui TUI (`src/main.rs`, bin `b-for-brahmin-tui`) and the eframe/egui desktop GUI (`src/bin/b-for-brahmin-gui.rs`). `docs/UPSTREAM.md` lists what the original app does that the port doesn't do yet.
+B for Brahmin provides Fallout 76 tools for Linux and Steam Proton. It grew out of a Rust port of ModdedWolf/F76Manager. One crate (`b-for-brahmin-tui`) builds a library plus two binaries: the ratatui TUI (`src/main.rs`, bin `b-for-brahmin-tui`) and the eframe/egui desktop GUI (`src/bin/b-for-brahmin-gui.rs`). `docs/UPSTREAM.md` lists what the original app does that the port doesn't do yet.
 
 ## Commands
 

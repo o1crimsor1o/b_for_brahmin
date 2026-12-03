@@ -91,7 +91,7 @@ fn main() -> Result<()> {
         std::process::exit(status);
     }
     let lock_file = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dirs.data_dir().join("manager.lock"))?;
-    lock_file.try_lock_exclusive().context(tr!("B for brahmin is already open; close the other GUI/TUI instance before starting this one"))?;
+    lock_file.try_lock_exclusive().context(tr!("B for Brahmin is already open; close the other GUI/TUI instance before starting this one"))?;
     let (mut state, existed) = load_state(&state_file)?;
     let started = startup::prepare(&mut state, &state_file, existed, args.game_dir, args.prefix);
     let mut app = App::new(state, state_file);
@@ -102,7 +102,7 @@ fn main() -> Result<()> {
 impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
-        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("B for brahmin - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_file: None, ini_content: String::new(),
+        App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("B for Brahmin - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_file: None, ini_content: String::new(),
             backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, ba2_filter: search::Filter::default(), bundle_filter: search::Filter::default(), conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(library::SizeCache::default()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
@@ -1362,7 +1362,7 @@ fn draw(f: &mut Frame, app: &App) {
     let chunks = Layout::vertical([Constraint::Length(nav_height), Constraint::Min(5), Constraint::Length(footer_height)]).split(f.area());
     f.render_widget(Block::default().style(Style::default().bg(theme.background)), f.area());
     let nav = Paragraph::new(nav_lines).style(Style::default().fg(theme.accent).bg(theme.panel))
-        .block(themed_block(theme).title(tr!("B for brahmin • Linux")));
+        .block(themed_block(theme).title(tr!("B for Brahmin • Linux")));
     f.render_widget(nav, chunks[0]);
     match app.page {
         Feature::Dashboard => {
@@ -1578,7 +1578,7 @@ fn global_help() -> String {
 fn page_help(feature: Feature) -> String {
     match feature {
         Feature::Dashboard => tr!("j/k               browse the health check\nEnter             open the page a finding is about\nr                 run the health check again\nb                 switch between Live and PTS\nkeys in [ ]       open the page of a quick stat").into(),
-        Feature::Mods => format!("{}\n{}", tr!("j/k               select a mod\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), format!("{}\nP                 make a mod pack draft\nN                 toggle NSFW for the selected mod\nD                 link, unlink, or add a pack dependency", tr!("Load order: {keys}", keys = order_help()))),
+        Feature::Mods => format!("{}\n{}\nP                 make a mod pack draft\nN                 toggle NSFW for the selected mod\nD                 link, unlink, or add a pack dependency", tr!("j/k               select a mod\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), tr!("Load order: {keys}", keys = order_help())),
         Feature::Groups => tr!("j/k               select a group\nc                 create a group\ne                 edit members\nR                 rename the group\nSpace             enable all its mods, or disable them all\nr                 remove the group (its mods stay)\ng on Mods         put a mod in a group").into(),
         Feature::Profiles => {
             let mut actions = ActionKind::ALL.iter().map(|kind| format!("{:<18}{}", profile_key_for(*kind), kind.label())).collect::<Vec<_>>();
@@ -1841,7 +1841,7 @@ fn draw_about(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     let inner = block.inner(area);
     f.render_widget(block.style(plain(theme)), area);
     let size = [64u16, 32, 16].into_iter().find(|size| inner.width >= size + 40 && inner.height >= size / 2 + 2).unwrap_or(0);
-    let mut lines = vec![Line::from(Span::styled(tr!("B for brahmin {version} for Linux", version = about::VERSION), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)))];
+    let mut lines = vec![Line::from(Span::styled(tr!("B for Brahmin {version} for Linux", version = about::VERSION), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)))];
     lines.push(Line::styled(format!("[A] {}", tr!("Activity")), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)));
     if app.activity.is_empty() {
         lines.push(Line::from(tr!("Nothing logged yet. Deploys, imports, saves, profile loads and launches show up here.")));

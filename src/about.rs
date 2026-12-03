@@ -8,7 +8,7 @@ use std::path::Path;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section { pub title: &'static str, pub rows: Vec<(&'static str, String)> }
 
-pub const NAME: &str = "B for brahmin";
+pub const NAME: &str = "B for Brahmin";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub const UPSTREAM: &str = "https://github.com/ModdedWolf/F76Manager";

@@ -34,12 +34,14 @@ pub fn bootstrap_ini_mods(state: &mut State, data_dir: &Path) -> Result<IniBoots
     let was_done = state.initial_ini_import_done;
     let mut result = IniBootstrap::default();
     let mods_dir = state.library_dir.clone().unwrap_or_else(|| data_dir.join("f76manager-mods"));
+    // A library that is missing at start (an unmounted drive) says nothing about which mods were deleted.
+    let library_existed = mods_dir.is_dir();
     fs::create_dir_all(&mods_dir)?;
     let mut entries = Vec::new();
     for candidate in [mods_dir.clone(), data_dir.join("f76manager-mod")] {
         if let Ok(read_dir) = fs::read_dir(candidate) { entries.extend(read_dir.filter_map(|entry| entry.ok())); }
     }
-    let library_roots = [mods_dir.clone(), data_dir.join("f76manager-mod")].into_iter().filter_map(|root| root.canonicalize().ok()).collect::<Vec<_>>();
+    let library_roots = [library_existed.then(|| mods_dir.clone()), Some(data_dir.join("f76manager-mod"))].into_iter().flatten().filter_map(|root| root.canonicalize().ok()).collect::<Vec<_>>();
     let mut removed_source_names = HashSet::new();
     state.mods.retain(|entry| {
         let missing_library_source = !entry.source.exists() && library_roots.iter().any(|root| entry.source.starts_with(root));
@@ -244,8 +246,9 @@ fn steam_libraries(home: &Path, var: EnvLookup) -> Vec<PathBuf> {
             if let Ok(text) = fs::read_to_string(vdf) { libraries.extend(steam_library_paths(&text)); }
         }
     }
+    // Resolved, because `~/.steam/steam` is usually a symlink and `safe_files` refuses any link in a config path.
     let mut seen = HashSet::new();
-    libraries.into_iter().filter(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone()))).collect()
+    libraries.into_iter().map(|path| path.canonicalize().unwrap_or(path)).filter(|path| seen.insert(path.clone())).collect()
 }
 
 /// The `installdir` named in a Steam app manifest (`appmanifest_<id>.acf`), if it names one.
@@ -523,6 +526,18 @@ mod tests {
     }
 
     #[test]
+    fn bootstrap_keeps_every_mod_while_the_library_folder_is_missing() {
+        let mut f = bootstrap_fixture("[Archive]\nsResourceIndexFileList=c.ba2,a.ba2\nsResourceArchive2List=b.ba2\n");
+        bootstrap_ini_mods(&mut f.state, &f.data).unwrap();
+        let before = names(&f.state);
+        let library = f.data.join("f76manager-mods");
+        fs::rename(&library, f.dir.path().join("unmounted")).unwrap();
+        let result = bootstrap_ini_mods(&mut f.state, &f.data).unwrap();
+        assert_eq!(result.removed, 0, "an unmounted library drive must not erase the mod list");
+        assert_eq!(names(&f.state), before);
+    }
+
+    #[test]
     fn bootstrap_without_prefix_still_discovers_library_entries_and_leaves_import_flag_unset() {
         let mut f = bootstrap_fixture("");
         f.state.prefix = None;
@@ -680,6 +695,19 @@ mod tests {
         assert_eq!(discover_game_in(home.path(), &env(&[])), Some(live.clone()));
         assert_eq!(steam_install_in(home.path(), &env(&[]), 1151340), Some((live, Some(steam.join("steamapps/compatdata/1151340/pfx")))));
         assert_eq!(steam_install_in(home.path(), &env(&[]), 1836200), None, "no PTS manifest, no PTS install");
+    }
+
+    #[test]
+    fn a_symlinked_steam_root_yields_paths_without_the_link() {
+        let home = TempDir::new("game-steam-link");
+        let steam = home.path().join(".local/share/Steam");
+        let live = make_game(&steam.join("steamapps/common/Fallout76"));
+        manifest(&steam, 1151340, "Fallout76");
+        fs::create_dir_all(home.path().join(".steam")).unwrap();
+        std::os::unix::fs::symlink(&steam, home.path().join(".steam/steam")).unwrap();
+        let (game, _) = steam_install_in(home.path(), &env(&[]), 1151340).unwrap();
+        assert_eq!(game, live.canonicalize().unwrap());
+        crate::safe_files::Folder::open(&game, false).expect("config access needs a path without links");
     }
 
     #[test]

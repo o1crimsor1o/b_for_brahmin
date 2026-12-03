@@ -3,6 +3,13 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.40.2
+
+- The app name is spelled "B for Brahmin" everywhere, as in the rest of the family.
+- Game settings can be edited on a standard Steam install, where the Steam folder is reached through a link.
+- Starting while the mod library's drive is not mounted no longer removes every mod from the list.
+- Animation previews refuse files that declare more frames than a preview can hold, instead of using up memory.
+
 ## 0.40.1
 
 - Added simple first steps and pack-sharing instructions to the README and both Linux manuals.

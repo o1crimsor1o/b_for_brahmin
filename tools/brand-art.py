@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-The B for brahmin artwork (pink two-headed brahmin on berry), drawn with Pillow. The drawing comes from tools/brahmin_art.py (github.com/o1crimsor1o/b_for_brahmin); keep the
+The B for Brahmin artwork (pink two-headed brahmin on berry), drawn with Pillow. The drawing comes from tools/brahmin_art.py (github.com/o1crimsor1o/b_for_brahmin); keep the
 two in step when the brand changes.
 
     python3 tools/brand-art.py      -> rewrites everything below
@@ -203,7 +203,7 @@ def banner(w=1280, h=320):
     badge.putalpha(mask_of(emblem(size)))
     im.alpha_composite(badge, (round(h * 0.16), round((h - 8 - size) / 2)))
     x = round(h * 0.16 + size + h * 0.12)
-    d.text((x, h * 0.24), "B for brahmin", font=font(round(h * 0.27)), fill=(247, 232, 236))
+    d.text((x, h * 0.24), "B for Brahmin", font=font(round(h * 0.27)), fill=(247, 232, 236))
     d.text((x + 4, h * 0.59), "Fallout 76 tools for Linux", font=font(round(h * 0.11)), fill=PINK)
     side = side_brahmin(round(w * 0.20))
     im.alpha_composite(side, (w - side.width - round(h * 0.14), h - 8 - side.height - round(h * 0.10)))

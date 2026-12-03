@@ -290,7 +290,7 @@ impl eframe::App for GuiApp {
         egui::Panel::top("nav").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.heading(RichText::new(tr!("B for brahmin").to_uppercase()).strong());
+                ui.heading(RichText::new(tr!("B for Brahmin").to_uppercase()).strong());
                 ui.separator();
                 if !self.state.profiles.is_empty() {
                     let current = self.state.launch_setup.clone();
@@ -711,7 +711,7 @@ fn gradient_bar(ui: &mut egui::Ui, left: Color32, right: Color32) {
 
 impl GuiApp {
     fn dashboard(&mut self, ui: &mut egui::Ui) {
-        section_heading(ui, tr!("B for brahmin"), |_| ());
+        section_heading(ui, tr!("B for Brahmin"), |_| ());
         ui.label(tr!("Desktop interface - shares state with b-for-brahmin-tui."));
         if let Some(update) = updates::pending(&self.state) {
             ui.horizontal_wrapped(|ui| {
@@ -882,7 +882,7 @@ impl GuiApp {
                     self.pack_preparing = None;
                 }
                 Ok(Err(error)) => {
-                    self.notice = format!("Draft saved. Publisher review failed: {error:#}").into();
+                    self.notice = format!("Draft saved. Publisher review failed: {error:#}");
                     self.pack_preparing = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -894,8 +894,8 @@ impl GuiApp {
         }
         if let Some(task) = &self.pack_publish {
             match task.try_recv() {
-                Ok(Ok(message)) => { self.notice = message.into(); self.pack_publish = None; self.pack_review = None; }
-                Ok(Err(error)) => { self.notice = format!("{error:#}").into(); self.pack_publish = None; }
+                Ok(Ok(message)) => { self.notice = message; self.pack_publish = None; self.pack_review = None; }
+                Ok(Err(error)) => { self.notice = format!("{error:#}"); self.pack_publish = None; }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.notice = "The pack publisher stopped.".into();
                     self.pack_publish = None;
@@ -916,10 +916,10 @@ impl GuiApp {
                         self.prepare_pack_review(ui.ctx(), path.clone(), seed.into(), root);
                         "Checking local files and the current Proton release…".into()
                     } else {
-                        format!("Draft saved to {}. Set BRAHMIN_PACK_SIGNING_SEED and BRAHMIN_PACK_DRIVE_ROOT to publish here.", path.display()).into()
+                        format!("Draft saved to {}. Set BRAHMIN_PACK_SIGNING_SEED and BRAHMIN_PACK_DRIVE_ROOT to publish here.", path.display())
                     }
                 }
-                Err(error) => format!("Could not make mod pack: {error:#}").into(),
+                Err(error) => format!("Could not make mod pack: {error:#}"),
             };
         }
         if self.pack_publish.is_some() || self.pack_preparing.is_some() { return; }
@@ -1516,7 +1516,7 @@ impl GuiApp {
             ui.add(egui::Image::new(&*icon).fit_to_exact_size(egui::vec2(128.0, 128.0)));
             ui.vertical(|ui| {
                 ui.heading(RichText::new(about::NAME).size(28.0).color(accent));
-                ui.label(tr!("B for brahmin {version} for Linux", version = about::VERSION));
+                ui.label(tr!("B for Brahmin {version} for Linux", version = about::VERSION));
                 ui.hyperlink_to(about::REPOSITORY, about::REPOSITORY);
             });
         });
@@ -2278,7 +2278,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let data_dir = startup::project_dirs().context(tr!("user data directory unavailable"))?;
         fs::create_dir_all(data_dir.data_dir())?;
         let state_lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data_dir.data_dir().join("manager.lock"))?;
-        state_lock.try_lock_exclusive().context(tr!("B for brahmin is already open; close the other GUI/TUI instance before starting this one"))?;
+        state_lock.try_lock_exclusive().context(tr!("B for Brahmin is already open; close the other GUI/TUI instance before starting this one"))?;
         let (state, existed) = b_for_brahmin_tui::load_state(&data_dir.data_dir().join("state.json"))?;
         Ok((data_dir, state_lock, state, existed))
     })();

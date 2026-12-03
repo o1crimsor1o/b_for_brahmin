@@ -122,6 +122,88 @@ pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) ->
     ))
 }
 
+/// Write the active setup as input for the curated pack publisher.
+pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
+    #[derive(Serialize)]
+    struct PackSource {
+        source: PathBuf,
+        root: &'static str,
+        destination: String,
+    }
+
+    let real_names = |list| -> Result<Vec<String>> {
+        crate::active_ba2s(&state.mods, list)
+            .iter()
+            .map(|entry| {
+                entry.source.file_name().and_then(|name| name.to_str())
+                    .map(str::to_owned).context("archive filename must be UTF-8")
+            })
+            .collect()
+    };
+    let mut files = std::collections::BTreeMap::<String, PackSource>::new();
+    let mut standard = BTreeSet::new();
+    let mut mod_files = std::collections::BTreeMap::<String, BTreeSet<String>>::new();
+    let mut nsfw_mods = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let active_bundles: Vec<_> = state.pack_dependencies.iter()
+        .filter(|bundle| state.mods.iter().any(|entry| entry.enabled && bundle.consumers.contains(&entry.name)))
+        .cloned().collect();
+    crate::pack_dependencies::validate(&active_bundles)?;
+    for entry in state.mods.iter().filter(|entry| entry.enabled) {
+        let managed = deploy::pack_export_files(entry, &state.attached_files)?
+            .into_iter().map(|(source, destination)| {
+                let destination = match destination.strip_prefix(deploy::GAME_ROOT) {
+                    Ok(path) => portable(path)?,
+                    Err(_) => format!("Data/{}", portable(&destination)?),
+                };
+                Ok((source, destination))
+            }).collect::<Result<Vec<_>>>()?;
+        let dependencies = active_bundles.iter().filter(|bundle| bundle.consumers.contains(&entry.name))
+            .flat_map(|bundle| &bundle.files)
+            .map(|file| (file.source.clone(), file.destination.clone()));
+        for (source, destination) in managed.into_iter().chain(dependencies) {
+            let key = destination.to_uppercase();
+            let source = source.canonicalize()?;
+            mod_files.entry(entry.name.clone()).or_default().insert(key.clone());
+            if state.nsfw_mods.contains(&entry.name) {
+                nsfw_mods.entry(entry.name.clone()).or_default().push(destination.clone());
+            } else {
+                standard.insert(key.clone());
+            }
+            if let Some(existing) = files.get(&key) {
+                ensure!(existing.source == source, "multiple pack files target {destination}");
+            } else {
+                files.insert(key, PackSource { source, root: "game", destination });
+            }
+        }
+    }
+    ensure!(!files.is_empty(), "enable at least one mod before making a pack");
+    nsfw_mods.retain(|_, paths| {
+        paths.retain(|path| !standard.contains(&path.to_uppercase()));
+        !paths.is_empty()
+    });
+    let mod_files = mod_files.into_iter().map(|(mod_name, paths)| {
+        let destinations = paths.into_iter()
+            .map(|path| files[&path].destination.clone())
+            .collect::<Vec<_>>();
+        (mod_name, destinations)
+    }).collect::<std::collections::BTreeMap<_, _>>();
+    let files: Vec<_> = files.into_values().collect();
+    let version = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let draft = serde_json::json!({
+        "pack_id": "fallout76",
+        "version": version.to_string(),
+        "files": files,
+        "nsfw_mods": nsfw_mods,
+        "mod_files": mod_files,
+        "archives": {
+            "archive2": real_names(ArchiveList::Archive2)?,
+            "index": real_names(ArchiveList::Index)?,
+        },
+    });
+    atomic_write(output, &serde_json::to_vec_pretty(&draft)?)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,86 +303,4 @@ mod tests {
         assert!(!state.mods[0].enabled);
         Ok(())
     }
-}
-
-/// Write the active setup as input for the curated pack publisher.
-pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
-    #[derive(Serialize)]
-    struct PackSource {
-        source: PathBuf,
-        root: &'static str,
-        destination: String,
-    }
-
-    let real_names = |list| -> Result<Vec<String>> {
-        crate::active_ba2s(&state.mods, list)
-            .iter()
-            .map(|entry| {
-                entry.source.file_name().and_then(|name| name.to_str())
-                    .map(str::to_owned).context("archive filename must be UTF-8")
-            })
-            .collect()
-    };
-    let mut files = std::collections::BTreeMap::<String, PackSource>::new();
-    let mut standard = BTreeSet::new();
-    let mut mod_files = std::collections::BTreeMap::<String, BTreeSet<String>>::new();
-    let mut nsfw_mods = std::collections::BTreeMap::<String, Vec<String>>::new();
-    let active_bundles: Vec<_> = state.pack_dependencies.iter()
-        .filter(|bundle| state.mods.iter().any(|entry| entry.enabled && bundle.consumers.contains(&entry.name)))
-        .cloned().collect();
-    crate::pack_dependencies::validate(&active_bundles)?;
-    for entry in state.mods.iter().filter(|entry| entry.enabled) {
-        let managed = deploy::pack_export_files(entry, &state.attached_files)?
-            .into_iter().map(|(source, destination)| {
-                let destination = match destination.strip_prefix(deploy::GAME_ROOT) {
-                    Ok(path) => portable(path)?,
-                    Err(_) => format!("Data/{}", portable(&destination)?),
-                };
-                Ok((source, destination))
-            }).collect::<Result<Vec<_>>>()?;
-        let dependencies = active_bundles.iter().filter(|bundle| bundle.consumers.contains(&entry.name))
-            .flat_map(|bundle| &bundle.files)
-            .map(|file| (file.source.clone(), file.destination.clone()));
-        for (source, destination) in managed.into_iter().chain(dependencies) {
-            let key = destination.to_uppercase();
-            let source = source.canonicalize()?;
-            mod_files.entry(entry.name.clone()).or_default().insert(key.clone());
-            if state.nsfw_mods.contains(&entry.name) {
-                nsfw_mods.entry(entry.name.clone()).or_default().push(destination.clone());
-            } else {
-                standard.insert(key.clone());
-            }
-            if let Some(existing) = files.get(&key) {
-                ensure!(existing.source == source, "multiple pack files target {destination}");
-            } else {
-                files.insert(key, PackSource { source, root: "game", destination });
-            }
-        }
-    }
-    ensure!(!files.is_empty(), "enable at least one mod before making a pack");
-    nsfw_mods.retain(|_, paths| {
-        paths.retain(|path| !standard.contains(&path.to_uppercase()));
-        !paths.is_empty()
-    });
-    let mod_files = mod_files.into_iter().map(|(mod_name, paths)| {
-        let destinations = paths.into_iter()
-            .map(|path| files[&path].destination.clone())
-            .collect::<Vec<_>>();
-        (mod_name, destinations)
-    }).collect::<std::collections::BTreeMap<_, _>>();
-    let files: Vec<_> = files.into_values().collect();
-    let version = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    let draft = serde_json::json!({
-        "pack_id": "fallout76",
-        "version": version.to_string(),
-        "files": files,
-        "nsfw_mods": nsfw_mods,
-        "mod_files": mod_files,
-        "archives": {
-            "archive2": real_names(ArchiveList::Archive2)?,
-            "index": real_names(ArchiveList::Index)?,
-        },
-    });
-    atomic_write(output, &serde_json::to_vec_pretty(&draft)?)?;
-    Ok(())
 }

@@ -2,7 +2,7 @@
 pkgname=b-for-brahmin
 pkgver=0.38.0
 pkgrel=1
-pkgdesc="B for brahmin utilities for Fallout 76 on Linux (terminal and desktop)"
+pkgdesc="B for Brahmin utilities for Fallout 76 on Linux (terminal and desktop)"
 arch=('x86_64')
 url="https://github.com/o1crimsor1o/b_for_brahmin"
 license=('MIT')

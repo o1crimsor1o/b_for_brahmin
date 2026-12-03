@@ -66,8 +66,8 @@ pub fn read(path: &Path) -> Result<ModList> {
     let size = fs::metadata(path).with_context(|| format!("mod list not found: {}", path.display()))?.len();
     anyhow::ensure!(size <= MAX_BYTES, "{} is too big to be a mod list", path.display());
     let list: ModList = serde_json::from_slice(&fs::read(path)?).with_context(|| format!("{} is not a mod list", path.display()))?;
-    anyhow::ensure!(list.format == FORMAT, "{} is not a B for brahmin mod list", path.display());
-    anyhow::ensure!(list.version <= VERSION, "{} was written by a newer release of B for brahmin (list version {}); update to import it", path.display(), list.version);
+    anyhow::ensure!(list.format == FORMAT, "{} is not a B for Brahmin mod list", path.display());
+    anyhow::ensure!(list.version <= VERSION, "{} was written by a newer release of B for Brahmin (list version {}); update to import it", path.display(), list.version);
     Ok(list)
 }
 
@@ -192,9 +192,9 @@ mod tests {
         let not_json = dir.write("a.json", b"hello");
         assert!(read(&not_json).unwrap_err().to_string().contains("not a mod list"));
         let other = dir.write("b.json", br#"{"format":"something-else","version":1,"mods":[]}"#);
-        assert!(read(&other).unwrap_err().to_string().contains("not a B for brahmin mod list"));
+        assert!(read(&other).unwrap_err().to_string().contains("not a B for Brahmin mod list"));
         let newer = dir.write("c.json", br#"{"format":"f76manager-modlist","version":99,"mods":[]}"#);
-        assert!(read(&newer).unwrap_err().to_string().contains("newer release of B for brahmin"));
+        assert!(read(&newer).unwrap_err().to_string().contains("newer release of B for Brahmin"));
         assert!(read(&dir.path().join("missing.json")).is_err());
     }
 

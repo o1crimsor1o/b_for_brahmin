@@ -29,6 +29,9 @@ mod sub { pub const STRING: u32 = 3; pub const INT: u32 = 4; pub const FLOAT: u3
 
 /// The most values one document may yield; real animations and skeletons need far fewer.
 const MAX_VALUES: usize = 20_000_000;
+/// The most poses (frames × tracks) a clip may decompress to, about 160 MB: a 1000-bone clip of a minute at 30 fps needs 1.8M.
+const MAX_POSES: usize = 4_000_000;
+fn poses_fit(frames: usize, tracks: usize) -> bool { frames.checked_mul(tracks).is_some_and(|poses| poses <= MAX_POSES) }
 struct Reader<'a> { data: &'a [u8], at: usize }
 impl Reader<'_> {
     fn byte(&mut self) -> Result<u32> { let value = *self.data.get(self.at).context("the tagfile is cut short")?; self.at += 1; Ok(u32::from(value)) }
@@ -597,6 +600,7 @@ pub fn read_hkx(bytes: &[u8], name: &str, sources: &Sources) -> Result<Animation
         let skeleton = own.context("the file has neither an animation nor a skeleton")?;
         return Ok(build(&skeleton, vec![skeleton.reference.clone()], 0.0, tr!("skeleton, {bones} bones, rest pose", bones = skeleton.names.len())));
     };
+    anyhow::ensure!(poses_fit(clip.frames, clip.tracks), "{name} declares {} frames of {} tracks, too many to preview", clip.frames, clip.tracks);
     let (skeleton, from) = match own {
         Some(skeleton) => (Arc::new(skeleton), tr!("its own skeleton").to_string()),
         None => find_skeleton(name, sources).context("the animation has no skeleton and none was found for its actor (meshes/actors/<name>/characterassets/skeleton.hkx in this archive or the game's)")?,
@@ -944,6 +948,13 @@ mod tests {
         assert_eq!(best(&[&format!("{dir}scorchedheadreplace.nif"), &format!("{dir}basemaleheadscorched02.nif"), &format!("{dir}basemaleheadscorched.nif"), &format!("{dir}basefemaleheadscorched.nif")]), Some(format!("{dir}basemaleheadscorched.nif")));
         for not_a_head in ["gibattachhead.nif", "basemalehead_facebones.nif", "faceparts/maleheadrear.nif", "basefemalehead.nif", "childmalehead.nif", "basemalebody.nif"] { assert_eq!(head_rank(&format!("{dir}{not_a_head}"), body), None, "{not_a_head}"); }
         assert!(head_rank("meshes/actors/feralghoul/characterassets/feralghoulhead1.nif", "meshes/actors/feralghoul/characterassets/feralghoulbase.nif") > head_rank("meshes/actors/feralghoul/characterassets/feralghoulhead3.nif", "meshes/actors/feralghoul/characterassets/feralghoulbase.nif"));
+    }
+
+    #[test]
+    fn clip_sizes_from_the_header_are_bounded_before_decompressing() {
+        assert!(poses_fit(1800, 1000), "a minute of a 1000-bone clip at 30 fps");
+        assert!(!poses_fit(10_000_000, 10_000));
+        assert!(!poses_fit(usize::MAX, 2), "an overflowing product is refused");
     }
 
     #[test]
