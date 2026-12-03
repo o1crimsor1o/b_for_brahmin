@@ -5,7 +5,9 @@ two in step when the brand changes.
 
     python3 tools/brand-art.py      -> rewrites everything below
 
-    share/icons/b-for-brahmin-gui-<size>.png   the app icon at each size the Makefile installs (the GUI embeds the 256)
+The app icons (share/icons/b-for-brahmin-gui-<size>.png) and the window badge come from the shared badge in
+b_for_brahmin_branding (tools/build_assets.py there), not from this script.
+
     share/icons/b-for-brahmin-tui-logo-64.rgba the same icon as raw 64x64 RGBA for the TUI's Dashboard
     share/icons/brahmin-walk.rgba            the About and status animation frames
     docs/banner.png                         the README's header
@@ -16,7 +18,6 @@ import subprocess
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-ICON_SIZES = (32, 48, 64, 128, 256, 512)
 SS = 4                      # supersampling: draw 4x, then shrink with a good filter for smooth edges
 INK, PAPER = (34, 34, 34), (255, 255, 255)
 PINK, SPOT = (244, 163, 190), (168, 70, 111)
@@ -222,8 +223,6 @@ def write_walk(root):
 
 def write_all(root):
     icons = os.path.join(root, "share", "icons")
-    for size in ICON_SIZES:
-        icon(size).save(os.path.join(icons, f"b-for-brahmin-gui-{size}.png"), optimize=True)
     with open(os.path.join(icons, "b-for-brahmin-tui-logo-64.rgba"), "wb") as out:
         out.write(icon(64).tobytes())
     write_walk(root)

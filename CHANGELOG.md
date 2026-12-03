@@ -5,6 +5,7 @@ is bumped together with every entry here.
 
 ## 0.40.2
 
+- The app-menu and desktop icons use the shared Brahmin family badge.
 - The app name is spelled "B for Brahmin" everywhere, as in the rest of the family.
 - Game settings can be edited on a standard Steam install, where the Steam folder is reached through a link.
 - Starting while the mod library's drive is not mounted no longer removes every mod from the list.
