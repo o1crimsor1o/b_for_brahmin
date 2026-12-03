@@ -49,6 +49,7 @@ struct GuiApp {
     mod_details: Option<details::Details>,
     /// The app icon as a texture, for the Settings page.
     pack_review: Option<PackReview>,
+    pack_preparing: Option<std::sync::mpsc::Receiver<anyhow::Result<PackReview>>>,
     pack_dependencies: Option<Vec<b_for_brahmin_tui::pack_dependencies::Bundle>>,
     pack_publish: Option<std::sync::mpsc::Receiver<anyhow::Result<String>>>,
     logo: Option<egui::TextureHandle>,
@@ -90,7 +91,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), group_member_filter: String::new(), group_members: None, confirm_profile_group: None, profile_groups: None, editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_review: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_review: None, pack_preparing: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -873,9 +874,27 @@ impl GuiApp {
     }
 
     fn mod_pack(&mut self, ui: &mut egui::Ui) {
+        if let Some(task) = &self.pack_preparing {
+            match task.try_recv() {
+                Ok(Ok(review)) => {
+                    self.notice = "Review the changes before publishing.".into();
+                    self.pack_review = Some(review);
+                    self.pack_preparing = None;
+                }
+                Ok(Err(error)) => {
+                    self.notice = format!("Draft saved. Publisher review failed: {error:#}").into();
+                    self.pack_preparing = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.notice = "The pack review stopped.".into();
+                    self.pack_preparing = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(150)),
+            }
+        }
         if let Some(task) = &self.pack_publish {
             match task.try_recv() {
-                Ok(Ok(message)) => { self.notice = message.into(); self.pack_publish = None; }
+                Ok(Ok(message)) => { self.notice = message.into(); self.pack_publish = None; self.pack_review = None; }
                 Ok(Err(error)) => { self.notice = format!("{error:#}").into(); self.pack_publish = None; }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.notice = "The pack publisher stopped.".into();
@@ -884,16 +903,18 @@ impl GuiApp {
                 Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(150)),
             }
         }
-        let draft_path = ui.add_enabled(self.pack_publish.is_none(), egui::Button::new(tr!("Make mod pack"))).clicked()
+        ui.collapsing("Help with mod packs", |ui| {
+            ui.label("Turn on the mods you want to share, mark any adult-content mods, and check the files and bundles they use.");
+            ui.label("Choose Make mod pack to see what will upload, what can be reused, and what will leave the pack. Use Publisher to make the Windows installer for your friends.");
+        });
+        let draft_path = ui.add_enabled(self.pack_publish.is_none() && self.pack_preparing.is_none(), egui::Button::new(tr!("Make mod pack"))).clicked()
             .then(|| rfd::FileDialog::new().add_filter(tr!("Mod pack draft"), &["json"]).set_file_name("mod-pack-draft.json").save_file()).flatten();
         if let Some(path) = draft_path {
             self.notice = match b_for_brahmin_tui::publisher_export::export_pack_draft(&self.state, &path) {
                 Ok(()) => {
                     if let (Some(seed), Some(root)) = (std::env::var_os("BRAHMIN_PACK_SIGNING_SEED"), std::env::var_os("BRAHMIN_PACK_DRIVE_ROOT")) {
-                        match PackReview::prepare(path.clone(), seed.into(), root) {
-                            Ok(review) => { self.pack_review = Some(review); "Review the files before publishing.".into() }
-                            Err(error) => format!("Draft saved. Publisher review failed: {error:#}").into(),
-                        }
+                        self.prepare_pack_review(ui.ctx(), path.clone(), seed.into(), root);
+                        "Checking local files and the current Proton release…".into()
                     } else {
                         format!("Draft saved to {}. Set BRAHMIN_PACK_SIGNING_SEED and BRAHMIN_PACK_DRIVE_ROOT to publish here.", path.display()).into()
                     }
@@ -901,28 +922,75 @@ impl GuiApp {
                 Err(error) => format!("Could not make mod pack: {error:#}").into(),
             };
         }
+        if self.pack_publish.is_some() || self.pack_preparing.is_some() { return; }
         let Some(review) = &mut self.pack_review else { return };
         let mut publish = false;
         let mut cancel = false;
+        let mut refresh = false;
         egui::Window::new("Review mod pack").collapsible(false).show(ui.ctx(), |ui| {
-            ui.label("These pack files will be available through your Proton Viewer link.");
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            if review.no_changes {
+                ui.strong("No changes to publish.");
+            } else if review.metadata_only {
+                ui.strong("Release metadata changed.");
+            }
+            ui.label(format!(
+                "{} payloads to upload ({}) · {} reused · {} install paths removed",
+                review.uploads, library::format_size(review.upload_bytes), review.reused, review.removed.len()
+            ));
+            if review.staging_bytes != 0 {
+                ui.label(format!("Local staging: {}", library::format_size(review.staging_bytes)));
+            }
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for path in &review.removed {
+                    ui.label(format!("Remove on update · {path}"));
+                }
                 for (label, approval) in &mut review.files {
-                    if let Some(approved) = approval { ui.checkbox(approved, label.as_str()); }
-                    else { ui.label(label.as_str()); }
+                    if let Some(approved) = approval {
+                        ui.checkbox(approved, label.as_str());
+                    } else {
+                        ui.label(label.as_str());
+                    }
                 }
             });
-            publish = ui.add_enabled(review.files.iter().all(|(_, approval)| approval.unwrap_or(true)), egui::Button::new("Publish reviewed pack")).clicked();
-            cancel = ui.button("Cancel").clicked();
+            ui.horizontal(|ui| {
+                if !review.no_changes {
+                    publish = ui.add_enabled(
+                        review.files.iter().all(|(_, approval)| approval.unwrap_or(true)),
+                        egui::Button::new("Publish reviewed pack"),
+                    ).clicked();
+                }
+                refresh = ui.button("Refresh preview").clicked();
+                cancel = ui.button("Close").clicked();
+            });
         });
-        if let Some(review) = publish.then(|| self.pack_review.take()).flatten() {
+        if publish {
+            let review = review.clone();
             let (sender, receiver) = std::sync::mpsc::channel();
             self.pack_publish = Some(receiver);
             self.notice = "Publishing to Proton Drive…".into();
-            std::thread::spawn(move || { let _ = sender.send(review.publish()); });
+            let ctx = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(review.publish());
+                ctx.request_repaint();
+            });
+        } else if refresh {
+            let review = self.pack_review.take().expect("open review");
+            self.prepare_pack_review(ui.ctx(), review.draft, review.seed, review.root);
+            self.notice = "Checking local files and the current Proton release…".into();
         } else if cancel {
             self.pack_review = None;
         }
+    }
+
+    fn prepare_pack_review(&mut self, ctx: &egui::Context, draft: PathBuf, seed: PathBuf, root: std::ffi::OsString) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.pack_review = None;
+        self.pack_preparing = Some(receiver);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(PackReview::prepare(draft, seed, root));
+            ctx.request_repaint();
+        });
     }
 
     fn mods(&mut self, ui: &mut egui::Ui) {
@@ -2096,32 +2164,86 @@ fn text_sizes(style: &mut egui::Style) {
         (TextStyle::Monospace, FontId::new(14.5, Monospace)), (TextStyle::Heading, FontId::new(23.0, Proportional))].into();
 }
 
-/// The app icon (share/icons), built into the binary for the window.
+#[derive(Clone)]
 struct PackReview {
     draft: PathBuf,
-    manifest: Vec<u8>,
+    review: Vec<u8>,
     files: Vec<(String, Option<bool>)>,
     seed: PathBuf,
     root: std::ffi::OsString,
+    uploads: usize,
+    reused: usize,
+    removed: Vec<String>,
+    upload_bytes: u64,
+    staging_bytes: u64,
+    metadata_only: bool,
+    no_changes: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ReviewPayload {
+    manifest: ReviewManifest,
+    changes: ReviewChanges,
+}
+#[derive(serde::Deserialize)]
+struct ReviewManifest {
+    files: Vec<ReviewFile>,
+}
+#[derive(serde::Deserialize)]
+struct ReviewFile {
+    root: String,
+    destination: String,
+    sha256: String,
+}
+#[derive(serde::Deserialize)]
+struct ReviewChanges {
+    uploads: Vec<ReviewFile>,
+    reused: Vec<ReviewFile>,
+    removed: Vec<ReviewFile>,
+    upload_bytes: u64,
+    staging_bytes: u64,
+    metadata_only: bool,
+    no_changes: bool,
+}
+
+fn run_pack_publisher(args: &[&std::ffi::OsStr]) -> anyhow::Result<std::process::Output> {
+    for executable in ["brahmin-admin", "brahmin-admin-gui", "brahmin-admin-tui"] {
+        match std::process::Command::new(executable).args(args).output() {
+            Ok(output) => return Ok(output),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    anyhow::bail!("Install Brahmin Publisher 0.28.0 or newer.")
 }
 
 impl PackReview {
     fn prepare(draft: PathBuf, seed: PathBuf, root: std::ffi::OsString) -> anyhow::Result<Self> {
-        let output = std::process::Command::new("brahmin-admin").arg("pack-manifest").arg(&draft).output()?;
-        anyhow::ensure!(output.status.success(), "brahmin-admin could not generate the reviewed manifest");
-        let manifest: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-        let rows = manifest["files"].as_array().context("publisher returned no file list")?;
+        let output = run_pack_publisher(&["pack-review".as_ref(), draft.as_os_str(), seed.as_os_str(), &root])?;
+        anyhow::ensure!(output.status.success(), "Check Proton login, the pack Viewer link, signing seed, and Drive folder. This preview requires Brahmin Publisher 0.28.0 or newer.");
+        let ReviewPayload { manifest, changes } = serde_json::from_slice(&output.stdout)?;
         let draft_json: serde_json::Value = serde_json::from_slice(&std::fs::read(&draft)?)?;
         let sources = draft_json["files"].as_array().context("draft has no source list")?;
-        anyhow::ensure!(rows.len() == sources.len(), "publisher file list does not match the draft");
-        let files = rows.iter().zip(sources).map(|(row, source)| {
-            let path = row["destination"].as_str().context("missing install destination")?;
+        anyhow::ensure!(manifest.files.len() == sources.len(), "publisher file list does not match the draft");
+        let uploads: std::collections::BTreeSet<_> = changes.uploads.iter().map(|file| &file.sha256).collect();
+        let files = manifest.files.iter().zip(sources).map(|(file, source)| {
+            let path = &file.destination;
             let source = source["source"].as_str().context("missing pack source")?;
+            let action = if uploads.contains(&file.sha256) { "Upload" } else { "Reuse" };
             let executable = Path::new(path).extension().and_then(|ext| ext.to_str())
                 .is_some_and(|ext| ["dll", "exe", "asi", "com", "bat", "cmd", "ps1"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
-            Ok((format!("{source} → {path}"), executable.then_some(false)))
+            Ok((format!("{action} · {source} → {}/{}", file.root, path), executable.then_some(false)))
         }).collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(Self { draft, manifest: output.stdout, files, seed, root })
+        Ok(Self {
+            draft, review: output.stdout, files, seed, root,
+            uploads: changes.uploads.len(),
+            reused: changes.reused.len(),
+            removed: changes.removed.into_iter().map(|file| format!("{}/{}", file.root, file.destination)).collect(),
+            upload_bytes: changes.upload_bytes,
+            staging_bytes: changes.staging_bytes,
+            metadata_only: changes.metadata_only,
+            no_changes: changes.no_changes,
+        })
     }
 
     fn publish(self) -> anyhow::Result<String> {
@@ -2129,11 +2251,18 @@ impl PackReview {
         let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
         use std::io::Write;
         let result = (|| {
-            file.write_all(&self.manifest)?;
+            file.write_all(&self.review)?;
             drop(file);
-            let output = std::process::Command::new("brahmin-admin").arg("pack-publish")
-                .arg(&self.draft).arg(&path).arg(&self.seed).arg(&self.root).output()?;
-            anyhow::ensure!(output.status.success(), "Publishing failed. Check the Proton and signing setup, then try again.");
+            let output = run_pack_publisher(&[
+                "pack-publish".as_ref(), self.draft.as_os_str(), path.as_os_str(), self.seed.as_os_str(), &self.root,
+            ])?;
+            if !output.status.success() {
+                let error = String::from_utf8_lossy(&output.stderr);
+                if error.contains("Review the draft again") || error.contains("files changed since review") {
+                    anyhow::bail!("The files or remote release changed. Refresh the preview before publishing.");
+                }
+                anyhow::bail!("Publishing failed. Check Proton and signing setup, then retry this review.");
+            }
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
         })();
         let _ = std::fs::remove_file(path);

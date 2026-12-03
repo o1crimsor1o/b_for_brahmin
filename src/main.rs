@@ -48,7 +48,7 @@ struct MembershipPicker {
     selected: usize,
 }
 
-#[derive(Clone, Copy)] enum InputMode { PublisherProfile, ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportStandalone, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
+#[derive(Clone, Copy)] enum InputMode { PublisherProfile, PackDraft, PackDependency, ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportStandalone, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
 struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<library::SizeCache>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
@@ -227,6 +227,64 @@ impl App {
         self.notice = tr!("{count} entries in the activity log", count = self.activity.len());
     }
     fn export_list(&mut self, path: &Path) -> Result<()> { self.notice = modlist::export_to(&self.state, path)?; Ok(()) }
+    fn toggle_pack_nsfw(&mut self) -> anyhow::Result<()> {
+        let name = self.state.mods.get(self.selected).context("Select a mod first.")?.name.clone();
+        let mut flags = self.state.nsfw_mods.clone();
+        let enabled = if flags.remove(&name) { false } else { flags.insert(name.clone()); true };
+        let previous = std::mem::replace(&mut self.state.nsfw_mods, flags);
+        if let Err(error) = self.save() {
+            self.state.nsfw_mods = previous;
+            return Err(error);
+        }
+        self.notice = format!("{name}: NSFW {}", if enabled { "on" } else { "off" });
+        Ok(())
+    }
+
+    fn edit_pack_dependency(&mut self, value: &str) -> anyhow::Result<()> {
+        use b_for_brahmin_tui::pack_dependencies::{self, Bundle, BundleFile};
+        let consumer = self.state.mods.get(self.selected).context("Select a mod first.")?.name.clone();
+        let fields: Vec<_> = value.split('|').map(str::trim).collect();
+        let mut dependencies = self.state.pack_dependencies.clone();
+        let message = match fields.as_slice() {
+            [name] => {
+                let bundle = dependencies.iter_mut().find(|bundle| bundle.name.eq_ignore_ascii_case(name))
+                    .context("No pack dependency has that name.")?;
+                if bundle.consumers.remove(&consumer) {
+                    format!("Unlinked {} from {consumer}.", bundle.name)
+                } else {
+                    bundle.consumers.insert(consumer.clone());
+                    format!("Linked {} to {consumer}.", bundle.name)
+                }
+            }
+            [name, source, destination] => {
+                let source = typed_path(source).canonicalize()?;
+                let index = dependencies.iter().position(|bundle| bundle.name.eq_ignore_ascii_case(name))
+                    .unwrap_or_else(|| {
+                        dependencies.push(Bundle { name: (*name).into(), ..Default::default() });
+                        dependencies.len() - 1
+                    });
+                let bundle = &mut dependencies[index];
+                let file = BundleFile { source, destination: (*destination).into() };
+                if let Some(existing) = bundle.files.iter_mut().find(|file| file.destination.eq_ignore_ascii_case(destination)) {
+                    anyhow::ensure!(existing.source == file.source, "That destination is already assigned. Edit it in Pack Files.");
+                } else {
+                    bundle.files.push(file);
+                }
+                bundle.consumers.insert(consumer.clone());
+                format!("Saved {} and linked it to {consumer}.", bundle.name)
+            }
+            _ => anyhow::bail!("Use bundle name or name|source|game destination."),
+        };
+        pack_dependencies::validate(&dependencies)?;
+        let previous = std::mem::replace(&mut self.state.pack_dependencies, dependencies);
+        if let Err(error) = self.save() {
+            self.state.pack_dependencies = previous;
+            return Err(error);
+        }
+        self.notice = message;
+        Ok(())
+    }
+
     fn export_for_sharing(&mut self, folder: &Path) -> Result<()> { self.notice = share::export(&self.state, &self.state_file, folder)?.message; Ok(()) }
     fn import_list(&mut self, path: &Path) -> Result<()> {
         let applied = modlist::import_from(&mut self.state, &self.state_file, path)?;
@@ -1065,6 +1123,12 @@ fn run(app: &mut App) -> Result<()> {
                                     name.and_then(|name| b_for_brahmin_tui::publisher_export::export_to(&app.state, &app.state_file, &name, &typed_path(&value)))
                                         .map(|notice| { app.notice = notice; })
                                 }
+                                InputMode::PackDraft => {
+                                    let path = typed_path(&value);
+                                    b_for_brahmin_tui::publisher_export::export_pack_draft(&app.state, &path)
+                                        .map(|()| app.notice = format!("Pack draft saved to {}.", path.display()))
+                                }
+                                InputMode::PackDependency => app.edit_pack_dependency(&value),
                                 InputMode::ExportList => app.export_list(&typed_path(&value)),
                                 InputMode::ShareExport => app.export_for_sharing(&typed_path(&value)),
                                 InputMode::ImportList => app.import_list(&typed_path(&value)),
@@ -1207,6 +1271,21 @@ fn run(app: &mut App) -> Result<()> {
                         app.input_mode = InputMode::BundleName; app.input = Some(current.unwrap_or_default());
                     },
                     KeyCode::Char('w') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let result = app.toggle_replace_game_files(); report(app, tr!("Could not change it"), result); },
+                    KeyCode::Char('P') if app.page == Feature::Mods => {
+                        app.input_mode = InputMode::PackDraft;
+                        let folder = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+                        app.input = Some(folder.join("mod-pack-draft.json").display().to_string());
+                        app.notice = "Choose a path for the mod pack draft.".into();
+                    },
+                    KeyCode::Char('N') if app.page == Feature::Mods => {
+                        let result = app.toggle_pack_nsfw();
+                        report(app, "Could not change the pack NSFW flag", result);
+                    },
+                    KeyCode::Char('D') if app.page == Feature::Mods => {
+                        app.input_mode = InputMode::PackDependency;
+                        app.input = Some(String::new());
+                        app.notice = "Enter an existing bundle name to link or unlink it, or name|source|game destination to add a file.".into();
+                    },
                     KeyCode::Char('E') if app.page == Feature::Mods => { app.input_mode = InputMode::ShareExport; app.input = Some(default_share_folder().display().to_string()); app.notice = tr!("Folder for the sharing export (Fallout76Custom.ini with the real archive names, and an install guide), then Enter (Esc cancels)").into(); },
                     KeyCode::Char('X') if app.page == Feature::Mods => { app.input_mode = InputMode::ExportList; app.input = Some(default_list_path().display().to_string()); app.notice = tr!("Where to save the mod list (JSON), then Enter (Esc cancels)").into(); },
                     KeyCode::Char('O') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportList; app.input = Some(default_list_path().display().to_string()); app.notice = tr!("Mod list to apply: sets enabled mods, load order and groups, and disables mods it does not list. Enter applies, Esc cancels").into(); },
@@ -1442,7 +1521,7 @@ fn draw(f: &mut Frame, app: &App) {
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else if app.editing_setting == Some(Setting::ModConfigs) { tr!(" {setting} (blank: use default): {s}_ ", s, setting = Setting::ModConfigs.label()) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::PublisherProfile | InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else if app.editing_setting == Some(Setting::ModConfigs) { tr!(" {setting} (blank: use default): {s}_ ", s, setting = Setting::ModConfigs.label()) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::PublisherProfile | InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::PackDraft => format!(" Pack draft path: {s}_ "), InputMode::PackDependency => format!(" Pack dependency (name or name|source|destination): {s}_ "), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
     let keys = Line::from(tr!(" Tab / Shift-Tab switch pages • ? help • q quit ")).right_aligned();
     let status = Layout::horizontal([Constraint::Min(0), Constraint::Length(mascot_width)]).split(chunks[2]);
     f.render_widget(Paragraph::new(footer).wrap(Wrap { trim: false }).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme).title_bottom(keys)), status[0]);
@@ -1499,7 +1578,7 @@ fn global_help() -> String {
 fn page_help(feature: Feature) -> String {
     match feature {
         Feature::Dashboard => tr!("j/k               browse the health check\nEnter             open the page a finding is about\nr                 run the health check again\nb                 switch between Live and PTS\nkeys in [ ]       open the page of a quick stat").into(),
-        Feature::Mods => format!("{}\n{}", tr!("j/k               select a mod\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), tr!("Load order: {keys}", keys = order_help())),
+        Feature::Mods => format!("{}\n{}", tr!("j/k               select a mod\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), format!("{}\nP                 make a mod pack draft\nN                 toggle NSFW for the selected mod\nD                 link, unlink, or add a pack dependency", tr!("Load order: {keys}", keys = order_help()))),
         Feature::Groups => tr!("j/k               select a group\nc                 create a group\ne                 edit members\nR                 rename the group\nSpace             enable all its mods, or disable them all\nr                 remove the group (its mods stay)\ng on Mods         put a mod in a group").into(),
         Feature::Profiles => {
             let mut actions = ActionKind::ALL.iter().map(|kind| format!("{:<18}{}", profile_key_for(*kind), kind.label())).collect::<Vec<_>>();
@@ -1633,6 +1712,15 @@ fn draw_mods(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         lines.push(tr!("INI list: {list} • Data alias: {alias}", list = archive_list_key(entry.archive_list), alias = ba2_alias_for(&app.state.mods, selected).unwrap_or_else(|| tr!("none while disabled").into())));
     }
     let mut notes = vec![tr!("Group: {group}", group = entry.group.as_deref().unwrap_or(tr!("none"))).to_string()];
+    if app.state.nsfw_mods.contains(&entry.name) {
+        notes.push("NSFW (N)".into());
+    }
+    let dependencies: Vec<_> = app.state.pack_dependencies.iter()
+        .filter(|bundle| bundle.consumers.contains(&entry.name))
+        .map(|bundle| bundle.name.as_str()).collect();
+    if !dependencies.is_empty() {
+        notes.push(format!("Pack dependencies (D): {}", dependencies.join(", ")));
+    }
     if let Some(bundle) = bundles::bundle_of(&app.state, &entry.name) { notes.push(tr!("in the bundle {name}", name = bundle.name)); }
     notes.push(if app.state.may_replace_game_files(&entry.name) { tr!("may replace game files (w)").into() } else { tr!("does not replace game files (w allows it)").into() });
     lines.push(notes.join(" • "));

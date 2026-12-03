@@ -2,7 +2,15 @@
 
 # B for brahmin
 
-B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) offer the same features and share one state file and mod library. Only one can run at a time.
+B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) share one mod library and the same saved settings. Only one can run at a time.
+
+## Share a mod pack with friends
+
+Open **Mods** and turn on the mods you want to share. Mark any adult-content mods **NSFW**. If a mod uses shared files such as xScal, open **Dependency bundles** and make sure the right mods use that bundle. A file such as xScal's `loadorder.txt` goes in the bundle with the other xScal files.
+
+Choose **Make mod pack**. The review shows what needs uploading, what can be reused, and what will leave the pack. Once the pack is published, use the Publisher desktop app to make the Windows EXE your friends can keep and reopen for updates. [Publisher and Pack Installer](https://github.com/o1crimsor1o/b_for_brahmin_downloader)
+
+If you use the terminal Manager, go to **Mods** and press **P** to save a pack draft, **N** to mark the selected mod as NSFW, or **D** to link or add a dependency.
 
 ## Install
 
