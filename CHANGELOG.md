@@ -3,6 +3,14 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.40.1
+
+- Added simple first steps and pack-sharing instructions to the README and both Linux manuals.
+
+## 0.40.0
+
+- Preview what a pack publish will upload, reuse, or remove. The terminal Manager can save a pack draft and set which mods use shared files.
+
 ## 0.38.0 (2026-12-01)
 
 - New default theme: Brahmin, the look shared by every B for Brahmin app (the bot,

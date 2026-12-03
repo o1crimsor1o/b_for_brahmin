@@ -4,6 +4,16 @@
 
 B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) share one mod library and the same saved settings. Only one can run at a time.
 
+## Start here
+
+1. Open the desktop Manager from your app menu, or run `b-for-brahmin-gui`. Use `b-for-brahmin-tui` if you prefer a terminal.
+2. Open **Dashboard**. If it says the game is missing, open **Settings** and choose your Fallout 76 game folder.
+3. Go to **Mods**. Drop a mod folder or archive on the desktop window to add it. Turn the mods you want on.
+4. Choose **Deploy** to apply them, or **Launch game** to apply them and start Fallout 76.
+5. If a mod causes trouble, turn it off and deploy again. Use **Backups** to find a saved copy of your settings.
+
+For help, press **?** in the terminal or read `man b-for-brahmin-gui` or `man b-for-brahmin-tui`.
+
 ## Share a mod pack with friends
 
 Open **Mods** and turn on the mods you want to share. Mark any adult-content mods **NSFW**. If a mod uses shared files such as xScal, open **Dependency bundles** and make sure the right mods use that bundle. A file such as xScal's `loadorder.txt` goes in the bundle with the other xScal files.
@@ -118,6 +128,10 @@ The list order is the load order. The **bottom** of the list loads last and wins
 ## Files
 
 Mods live in `~/fo76mods` (changeable in Settings). State, backups, themes and the activity log live in the XDG data folder; the Settings and About pages show the exact paths.
+
+## Security check
+
+Manager checks archive files before placing them in your mod library. See the [family security check](https://github.com/o1crimsor1o/b_for_brahmin_downloader/blob/development/docs/security-audit.md) for what was tested and what is still open.
 
 ## More
 

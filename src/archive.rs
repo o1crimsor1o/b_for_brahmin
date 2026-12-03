@@ -42,7 +42,13 @@ pub fn import_archive_with(archive_path: &Path, mods_dir: &Path, limits: &Limits
     anyhow::ensure!(!target.exists(), "a mod named '{name}' already exists");
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let staging = mods_dir.join(format!(".importing-{nonce}"));
-    fs::create_dir(&staging)?;
+    let mut staging_builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        staging_builder.mode(0o700);
+    }
+    staging_builder.create(&staging)?;
     let result = (|| -> Result<()> {
         if extension == "zip" { extract_zip(&archive_path, &staging, limits)?; } else { extract_seven_zip(&archive_path, &staging, limits, tool)?; }
         let roots = fs::read_dir(&staging)?.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -132,11 +138,21 @@ pub fn extract_seven_zip(archive_path: &Path, target: &Path, limits: &Limits, to
         if entry.path() == target { continue; }
         count += 1;
         anyhow::ensure!(count <= limits.max_entries, "archive contains too many extracted entries");
-        anyhow::ensure!(!entry.file_type().is_symlink(), "archive extractor created a symbolic link: {}", entry.path().display());
+        anyhow::ensure!(
+            entry.file_type().is_file() || entry.file_type().is_dir(),
+            "archive extractor created a link or special file: {}",
+            entry.path().display()
+        );
         let relative = entry.path().strip_prefix(target)?;
         validate_archive_path(relative)?;
         if entry.file_type().is_file() {
-            let size = entry.metadata()?.len();
+            let metadata = entry.metadata()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                anyhow::ensure!(metadata.nlink() == 1, "archive extractor created a hard link: {}", entry.path().display());
+            }
+            let size = metadata.len();
             actual_total = actual_total.checked_add(size).context("archive expanded size overflow")?;
             limits.check(size, actual_total)?;
         }

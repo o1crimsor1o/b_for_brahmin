@@ -1,5 +1,7 @@
 # Comparison with the original F76Manager
 
+Use this page if you previously used F76Manager and want to find the same feature in B for Brahmin. New users can start with the [README](../README.md#start-here).
+
 This is what the original app (ModdedWolf/F76Manager, v1.1.2) does compared with this port, so it is clear what is left. It was
 made by reading the original's source, not just its README. Effort is a rough guide: S is a day or less, M is a few days, L is a
 week or more. Nexus Mods integration is deliberately left out and is not listed.

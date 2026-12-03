@@ -1,5 +1,7 @@
 # Make mod pack implementation plan
 
+To make a pack, turn on the mods you want, check the shared files they use, then choose **Make mod pack**. This page records the design behind the steps. For beginner instructions, start with the [README](../README.md#share-a-mod-pack-with-friends).
+
 
 - Replace Share and Export on the Mods screen with **Make mod pack** in the Linux GUI and TUI. Save an **NSFW** toggle and **Pack Files** settings per mod across restarts and profiles. Existing mods start unmarked. Capture currently installed and enabled mods in the manager's master load order, resolving deployment aliases to real archive names and preserving each archive's list assignment.
 - In **Pack Files**, show managed archives, **Add File** for mod-specific configs, and **Add Dependency** for shared bundles. Confirm install destinations. For example, attach the VATS Priority JSON to its mod and link the reusable xScal loader and address-library bundle. Preview consumers of each dependency.
