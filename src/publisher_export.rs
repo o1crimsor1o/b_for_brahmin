@@ -151,6 +151,7 @@ mod tests {
                 destination: "dxgi.dll".into(),
             }],
             consumers: BTreeSet::from(["Standard".into(), "Optional".into()]),
+            xscal: None,
         });
         let output = temp.path().join("pack.json");
         export_pack_draft(&state, &output)?;
@@ -274,11 +275,24 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
     });
     let files: Vec<_> = files.into_values().collect();
     let version = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let xscal: Vec<_> = active_bundles.iter().filter_map(|bundle| {
+        let compatibility = bundle.xscal.as_ref()?;
+        Some(serde_json::json!({
+            "name": bundle.name,
+            "consumers": bundle.consumers.iter().filter(|name|
+                state.mods.iter().any(|entry| entry.enabled && &entry.name == *name)
+            ).collect::<Vec<_>>(),
+            "tested_versions": compatibility.tested_versions,
+            "files": bundle.files.iter().map(|file| &file.destination).collect::<Vec<_>>(),
+            "builds": compatibility.builds,
+        }))
+    }).collect();
     let draft = serde_json::json!({
         "pack_id": "fallout76",
         "version": version.to_string(),
         "files": files,
         "nsfw_mods": nsfw_mods,
+        "xscal": xscal,
         "archives": {
             "archive2": real_names(ArchiveList::Archive2)?,
             "index": real_names(ArchiveList::Index)?,
