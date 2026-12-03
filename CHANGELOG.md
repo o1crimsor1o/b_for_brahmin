@@ -5,6 +5,7 @@ is bumped together with every entry here.
 
 ## 0.40.2
 
+- `make deb`, `make rpm` and `make aur` build Debian, Fedora and Arch packages of the committed checkout into `dist/`. The Arch recipe now fetches the release tag over SSH, since the repository is private.
 - The app-menu and desktop icons and the README banner use the shared Brahmin family badge.
 - The app name is spelled "B for Brahmin" everywhere, as in the rest of the family.
 - Game settings can be edited on a standard Steam install, where the Steam folder is reached through a link.

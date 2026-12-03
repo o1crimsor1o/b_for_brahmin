@@ -33,3 +33,6 @@ Thumbs.db
 Desktop.ini
 *.swp
 *.swo
+
+# Package builds (make deb / rpm / aur)
+/dist/

@@ -7,6 +7,7 @@ ICON_SIZES := 32 48 64 128 256 512
 DESTDIR ?=
 CARGO ?= cargo
 INSTALL ?= install
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
 
 # make            build both programs
 # make tui        build and install only the terminal program
@@ -14,7 +15,8 @@ INSTALL ?= install
 # make install    build and install both
 # make build-tui / make build-gui        build one without installing
 # make uninstall-tui / make uninstall-gui / make uninstall
-.PHONY: all build build-tui build-gui test tui gui install install-tui install-gui uninstall uninstall-tui uninstall-gui clean
+# make deb / make rpm / make aur        build a Debian, Fedora or Arch package of the committed HEAD into dist/
+.PHONY: all build build-tui build-gui test tui gui install install-tui install-gui uninstall uninstall-tui uninstall-gui clean deb rpm aur
 
 all: build
 
@@ -61,3 +63,6 @@ uninstall-gui:
 
 clean:
 	$(CARGO) clean
+
+deb rpm aur:
+	PACKAGE=b-for-brahmin VERSION="$(VERSION)" RPM_SPEC=packaging/rpm/b-for-brahmin.spec PKGBUILD=packaging/aur/PKGBUILD FETCH="cargo fetch --locked" sh packaging/build-package.sh $@

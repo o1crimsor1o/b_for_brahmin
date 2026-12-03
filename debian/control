@@ -1,0 +1,38 @@
+Source: b-for-brahmin
+Section: utils
+Priority: optional
+Maintainer: o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 13),
+Rules-Requires-Root: no
+Homepage: https://github.com/o1crimsor1o/b_for_brahmin
+
+Package: b-for-brahmin
+Architecture: amd64
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+ hicolor-icon-theme,
+ libegl1,
+ libgl1,
+ libxkbcommon0,
+ xdg-desktop-portal,
+Recommends:
+ 7zip,
+ fonts-noto-cjk,
+ libwayland-client0,
+ libwayland-cursor0,
+ libwayland-egl1,
+ libx11-6,
+ libxcursor1,
+ libxi6,
+ libxkbcommon-x11-0,
+ libxrandr2,
+ mpv | ffmpeg,
+ xdg-desktop-portal-gtk | xdg-desktop-portal-backend,
+ zenity,
+Description: Fallout 76 mod manager and tools for Linux
+ B for Brahmin manages Fallout 76 mods under Steam and Proton, edits the game's
+ configuration, and opens the game's archives. It comes as a desktop program
+ and a terminal program that share one mod library and the same settings.
+ 7zip imports .7z and .rar mods, and mpv or ffmpeg plays sounds from archives.

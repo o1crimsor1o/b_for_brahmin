@@ -36,7 +36,15 @@ make tui / make gui                 # install only one
 make uninstall                      # remove everything again
 ```
 
-Arch users can use `packaging/aur/PKGBUILD` (`makepkg -si`). ZIP import is built in; 7z and RAR import need `7zz`, `7z` or `7za` on `PATH`.
+To install it as a system package instead, build one from the committed checkout. Each target needs that distro's packaging tools (`devscripts` and `debhelper`, `rpm-build`, or `base-devel`), and the package lands in `dist/`:
+
+```sh
+make deb && sudo apt install ./dist/b-for-brahmin_*.deb      # Debian and Ubuntu
+make rpm && sudo dnf install ./dist/b-for-brahmin-*.rpm      # Fedora
+make aur && sudo pacman -U dist/b-for-brahmin-*.pkg.tar.zst  # Arch
+```
+
+`packaging/aur/PKGBUILD` alone (`makepkg -si`) builds the latest release tag from GitHub. ZIP import is built in; 7z and RAR import need `7zz`, `7z` or `7za` on `PATH`.
 
 The desktop app uses your XDG Desktop Portal for file pickers. Install Zenity for message dialogs and as a fallback when the portal is unavailable.
 
