@@ -158,6 +158,14 @@ mod tests {
         let draft: serde_json::Value = serde_json::from_slice(&std::fs::read(output)?)?;
         let files = draft["files"].as_array().context("file array expected")?;
         assert_eq!(files.iter().filter(|file| file["destination"] == "dxgi.dll").count(), 1);
+        assert_eq!(
+            draft["mod_files"]["Standard"],
+            serde_json::json!(["Data/Standard.ba2", "dxgi.dll"])
+        );
+        assert_eq!(
+            draft["mod_files"]["Optional"],
+            serde_json::json!(["Data/Optional.ba2", "dxgi.dll"])
+        );
         assert_eq!(draft["nsfw_mods"]["Optional"], serde_json::json!(["Data/Optional.ba2"]));
         Ok(())
     }
@@ -236,6 +244,7 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
     };
     let mut files = std::collections::BTreeMap::<String, PackSource>::new();
     let mut standard = BTreeSet::new();
+    let mut mod_files = std::collections::BTreeMap::<String, BTreeSet<String>>::new();
     let mut nsfw_mods = std::collections::BTreeMap::<String, Vec<String>>::new();
     let active_bundles: Vec<_> = state.pack_dependencies.iter()
         .filter(|bundle| state.mods.iter().any(|entry| entry.enabled && bundle.consumers.contains(&entry.name)))
@@ -256,6 +265,7 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
         for (source, destination) in managed.into_iter().chain(dependencies) {
             let key = destination.to_uppercase();
             let source = source.canonicalize()?;
+            mod_files.entry(entry.name.clone()).or_default().insert(key.clone());
             if state.nsfw_mods.contains(&entry.name) {
                 nsfw_mods.entry(entry.name.clone()).or_default().push(destination.clone());
             } else {
@@ -273,6 +283,12 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
         paths.retain(|path| !standard.contains(&path.to_uppercase()));
         !paths.is_empty()
     });
+    let mod_files = mod_files.into_iter().map(|(mod_name, paths)| {
+        let destinations = paths.into_iter()
+            .map(|path| files[&path].destination.clone())
+            .collect::<Vec<_>>();
+        (mod_name, destinations)
+    }).collect::<std::collections::BTreeMap<_, _>>();
     let files: Vec<_> = files.into_values().collect();
     let version = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
     let xscal: Vec<_> = active_bundles.iter().filter_map(|bundle| {
@@ -292,6 +308,7 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
         "version": version.to_string(),
         "files": files,
         "nsfw_mods": nsfw_mods,
+        "mod_files": mod_files,
         "xscal": xscal,
         "archives": {
             "archive2": real_names(ArchiveList::Archive2)?,
