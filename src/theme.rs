@@ -154,7 +154,7 @@ fn classic_style(id: &str, name: &str, background: Color, panel: Color, accent: 
 }
 
 /// The Brahmin family look shared with B for Brahmin Bot (its `src/theme.py` is the reference), the mod downloader and
-/// B for Item Search: aubergine panels, bone text, a brahmin-pink selection bar with dark ink text, and box outlines that
+/// B for Brahmin Item Search: aubergine panels, bone text, a brahmin-pink selection bar with dark ink text, and box outlines that
 /// stand out at least 3:1 from every panel they sit on.
 pub const DEFAULT_THEME_ID: &str = "brahmin";
 
