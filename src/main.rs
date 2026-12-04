@@ -242,11 +242,18 @@ impl App {
 
     fn edit_pack_dependency(&mut self, value: &str) -> anyhow::Result<()> {
         use b_for_brahmin_tui::pack_dependencies::{self, Bundle, BundleFile};
-        let consumer = self.state.mods.get(self.selected).context("Select a mod first.")?.name.clone();
+        let selected_mod = || self.state.mods.get(self.selected).map(|entry| entry.name.clone()).context("Select a mod first.");
         let fields: Vec<_> = value.split('|').map(str::trim).collect();
         let mut dependencies = self.state.pack_dependencies.clone();
         let message = match fields.as_slice() {
+            [name, "all"] => {
+                let bundle = dependencies.iter_mut().find(|bundle| bundle.name.eq_ignore_ascii_case(name))
+                    .context("No pack dependency has that name.")?;
+                bundle.always_include = !bundle.always_include;
+                format!("Always include {}: {}.", bundle.name, if bundle.always_include { "on" } else { "off" })
+            }
             [name] => {
+                let consumer = selected_mod()?;
                 let bundle = dependencies.iter_mut().find(|bundle| bundle.name.eq_ignore_ascii_case(name))
                     .context("No pack dependency has that name.")?;
                 if bundle.consumers.remove(&consumer) {
@@ -256,7 +263,8 @@ impl App {
                     format!("Linked {} to {consumer}.", bundle.name)
                 }
             }
-            [name, source, destination] => {
+            [name, source, destination] | [name, source, destination, "all"] => {
+                let consumer = if fields.len() == 3 { Some(selected_mod()?) } else { None };
                 let source = typed_path(source).canonicalize()?;
                 let index = dependencies.iter().position(|bundle| bundle.name.eq_ignore_ascii_case(name))
                     .unwrap_or_else(|| {
@@ -270,10 +278,15 @@ impl App {
                 } else {
                     bundle.files.push(file);
                 }
-                bundle.consumers.insert(consumer.clone());
-                format!("Saved {} and linked it to {consumer}.", bundle.name)
+                if let Some(consumer) = consumer {
+                    bundle.consumers.insert(consumer.clone());
+                    format!("Saved {} and linked it to {consumer}.", bundle.name)
+                } else {
+                    bundle.always_include = true;
+                    format!("Saved {} for every pack.", bundle.name)
+                }
             }
-            _ => anyhow::bail!("Use bundle name or name|source|game destination."),
+            _ => anyhow::bail!("Use name to link, name|all to toggle pack-wide inclusion, or name|source|destination[|all] to add a file."),
         };
         pack_dependencies::validate(&dependencies)?;
         let previous = std::mem::replace(&mut self.state.pack_dependencies, dependencies);
@@ -1125,8 +1138,14 @@ fn run(app: &mut App) -> Result<()> {
                                 }
                                 InputMode::PackDraft => {
                                     let path = typed_path(&value);
-                                    b_for_brahmin_tui::publisher_export::export_pack_draft(&app.state, &path)
-                                        .map(|()| app.notice = format!("Pack draft saved to {}.", path.display()))
+                                    use b_for_brahmin_tui::publisher_export::{export_pack_draft, export_profile_pack_draft};
+                                    let exported = if app.page == Feature::Profiles {
+                                        app.selected_profile_name().context(tr!("no profile selected"))
+                                            .and_then(|name| export_profile_pack_draft(&app.state, &name, &path))
+                                    } else {
+                                        export_pack_draft(&app.state, &path)
+                                    };
+                                    exported.map(|()| app.notice = format!("Pack draft saved to {}.", path.display()))
                                 }
                                 InputMode::PackDependency => app.edit_pack_dependency(&value),
                                 InputMode::ExportList => app.export_list(&typed_path(&value)),
@@ -1271,11 +1290,11 @@ fn run(app: &mut App) -> Result<()> {
                         app.input_mode = InputMode::BundleName; app.input = Some(current.unwrap_or_default());
                     },
                     KeyCode::Char('w') if app.page == Feature::Mods && !app.state.mods.is_empty() => { let result = app.toggle_replace_game_files(); report(app, tr!("Could not change it"), result); },
-                    KeyCode::Char('P') if app.page == Feature::Mods => {
+                    KeyCode::Char('P') if app.page == Feature::Mods || app.page == Feature::Profiles => {
                         app.input_mode = InputMode::PackDraft;
                         let folder = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-                        app.input = Some(folder.join("mod-pack-draft.json").display().to_string());
-                        app.notice = "Choose a path for the mod pack draft.".into();
+                        app.input = Some(folder.join(b_for_brahmin_tui::publisher_export::PACK_DRAFT_FILENAME).display().to_string());
+                        app.notice = "Choose a path for the pack draft used by Publisher pack review.".into();
                     },
                     KeyCode::Char('N') if app.page == Feature::Mods => {
                         let result = app.toggle_pack_nsfw();
@@ -1284,7 +1303,7 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('D') if app.page == Feature::Mods => {
                         app.input_mode = InputMode::PackDependency;
                         app.input = Some(String::new());
-                        app.notice = "Enter an existing bundle name to link or unlink it, or name|source|game destination to add a file.".into();
+                        app.notice = "Use name to link, name|all to toggle pack-wide inclusion, or name|source|destination[|all] to add a file.".into();
                     },
                     KeyCode::Char('E') if app.page == Feature::Mods => { app.input_mode = InputMode::ShareExport; app.input = Some(default_share_folder().display().to_string()); app.notice = tr!("Folder for the sharing export (Fallout76Custom.ini with the real archive names, and an install guide), then Enter (Esc cancels)").into(); },
                     KeyCode::Char('X') if app.page == Feature::Mods => { app.input_mode = InputMode::ExportList; app.input = Some(default_list_path().display().to_string()); app.notice = tr!("Where to save the mod list (JSON), then Enter (Esc cancels)").into(); },
@@ -1396,7 +1415,7 @@ fn draw(f: &mut Frame, app: &App) {
                 ListItem::new(if p.groups.is_empty() { description } else { format!("{description}  +  {}", p.groups.join(", ")) })
             }).collect::<Vec<_>>();
             let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let list = list.block(themed_block(theme).title(tr!("Profiles - {actions}", actions = ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - "))).title_bottom(format!("{} • X {}", tr!("c create group • g profile groups • ? help"), tr!("Export profile for publisher…"))));
+            let list = list.block(themed_block(theme).title(tr!("Profiles - {actions}", actions = ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - "))).title_bottom(format!("{} • P Make mod pack • X {}", tr!("c create group • g profile groups • ? help"), tr!("Export profile for publisher…"))));
             let mut state = ListState::default(); if !app.state.profiles.is_empty() { state.select(Some(app.selected.min(app.state.profiles.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
         }
         Feature::IniEditor => {
@@ -1521,7 +1540,7 @@ fn draw(f: &mut Frame, app: &App) {
             let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
         }
     }
-    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else if app.editing_setting == Some(Setting::ModConfigs) { tr!(" {setting} (blank: use default): {s}_ ", s, setting = Setting::ModConfigs.label()) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::PublisherProfile | InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::PackDraft => format!(" Pack draft path: {s}_ "), InputMode::PackDependency => format!(" Pack dependency (name or name|source|destination): {s}_ "), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
+    let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else if app.editing_setting == Some(Setting::ModConfigs) { tr!(" {setting} (blank: use default): {s}_ ", s, setting = Setting::ModConfigs.label()) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::PublisherProfile | InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::PackDraft => format!(" Pack draft path: {s}_ "), InputMode::PackDependency => format!(" Pack files (name[|all] or name|source|destination[|all]): {s}_ "), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
     let keys = Line::from(tr!(" Tab / Shift-Tab switch pages • ? help • q quit ")).right_aligned();
     let status = Layout::horizontal([Constraint::Min(0), Constraint::Length(mascot_width)]).split(chunks[2]);
     f.render_widget(Paragraph::new(footer).wrap(Wrap { trim: false }).style(Style::default().fg(theme.accent).bg(theme.panel)).block(themed_block(theme).title_bottom(keys)), status[0]);
@@ -1584,7 +1603,8 @@ fn page_help(feature: Feature) -> String {
             let mut actions = ActionKind::ALL.iter().map(|kind| format!("{:<18}{}", profile_key_for(*kind), kind.label())).collect::<Vec<_>>();
             actions.push(format!("{:<18}{}", 'c', tr!("Create group from profile")));
             actions.push(format!("{:<18}{}", 'g', tr!("Profile groups")));
-            actions.push(format!("{:<18}{}", 'X', tr!("Export profile for publisher…")));
+            actions.push(format!("{:<18}{}", 'P', tr!("Make mod pack")));
+            actions.push(format!("{:<18}{}", 'X', "Export for Publisher profile import"));
             actions.push(tr!("Mods can belong to one group. Adding a mod here moves it from its previous group.").into());
             actions.join("\n")
         }

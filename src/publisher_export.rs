@@ -4,11 +4,12 @@ use crate::{atomic_write, deploy, library, profiles, tr, ArchiveList, State};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
 pub const FILENAME: &str = "b_for_brahmin_export.json";
+pub const PACK_DRAFT_FILENAME: &str = "mod-pack-draft.json";
 
 #[derive(Serialize)]
 struct Export<'a> {
@@ -44,12 +45,7 @@ fn portable(path: &Path) -> Result<String> {
         .context("export paths must be UTF-8")
 }
 
-pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) -> Result<String> {
-    let root = library::mods_dir(state, state_file)
-        .canonicalize()
-        .context("opening the mod library")?;
-    let name =
-        &state.profiles[profiles::position(state, name).context(tr!("no profile selected"))?].name;
+fn profile_mods(state: &State, name: &str) -> Result<Vec<crate::ModEntry>> {
     let mut configured = State {
         mods: state.mods.clone(),
         profiles: state.profiles.clone(),
@@ -62,9 +58,19 @@ pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) ->
         "profile mods missing from the library: {}",
         result.missing.join(", ")
     );
+    Ok(configured.mods)
+}
+
+pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) -> Result<String> {
+    let root = library::mods_dir(state, state_file)
+        .canonicalize()
+        .context("opening the mod library")?;
+    let name =
+        &state.profiles[profiles::position(state, name).context(tr!("no profile selected"))?].name;
+    let configured = profile_mods(state, name)?;
     let mut ids = BTreeSet::new();
     let mut mods = Vec::new();
-    for entry in configured.mods {
+    for entry in configured {
         let id = entry
             .name
             .to_lowercase()
@@ -122,17 +128,89 @@ pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) ->
     ))
 }
 
-/// Write the active setup as input for the curated pack publisher.
-pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
-    #[derive(Serialize)]
-    struct PackSource {
-        source: PathBuf,
-        root: &'static str,
-        destination: String,
+#[derive(Serialize)]
+pub struct PackDraft {
+    pack_id: &'static str,
+    version: String,
+    pub files: Vec<PackSource>,
+    #[serde(skip)]
+    pub bundles: Vec<(String, Vec<String>)>,
+    nsfw_mods: OrderedModFiles,
+    mod_files: OrderedModFiles,
+    archives: PackArchives,
+}
+
+#[derive(Serialize)]
+struct PackArchives {
+    archive2: Vec<String>,
+    index: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct PackSource {
+    pub source: PathBuf,
+    pub root: &'static str,
+    pub destination: String,
+}
+
+#[derive(Default)]
+struct OrderedModFiles(Vec<(String, Vec<String>)>);
+
+impl Serialize for OrderedModFiles {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(name, paths)| (name, paths)))
+    }
+}
+
+fn add_pack_source(files: &mut BTreeMap<String, PackSource>, source: &Path, destination: String) -> Result<String> {
+    use std::collections::btree_map::Entry;
+
+    let key = destination.to_uppercase();
+    let source = source.canonicalize()?;
+    match files.entry(key.clone()) {
+        Entry::Occupied(existing) => {
+            ensure!(existing.get().source == source, "multiple pack files target {destination}");
+        }
+        Entry::Vacant(slot) => {
+            slot.insert(PackSource { source, root: "game", destination });
+        }
+    }
+    Ok(key)
+}
+
+impl PackDraft {
+    pub fn mods(&self) -> &[(String, Vec<String>)] {
+        &self.mod_files.0
     }
 
+    pub fn is_optional(&self, name: &str) -> bool {
+        self.nsfw_mods.0.iter().any(|(optional, _)| optional == name)
+    }
+
+    pub fn save(&self, output: &Path) -> Result<()> {
+        atomic_write(output, &serde_json::to_vec_pretty(self)?)
+    }
+}
+
+/// Write the active setup as input for the curated pack publisher.
+pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
+    prepare_pack_draft(state, None)?.save(output)
+}
+
+pub fn export_profile_pack_draft(state: &State, profile: &str, output: &Path) -> Result<()> {
+    prepare_pack_draft(state, Some(profile))?.save(output)
+}
+
+pub fn prepare_pack_draft(state: &State, profile: Option<&str>) -> Result<PackDraft> {
+    let configured;
+    let mods = if let Some(profile) = profile {
+        configured = profile_mods(state, profile)?;
+        &configured
+    } else {
+        &state.mods
+    };
     let real_names = |list| -> Result<Vec<String>> {
-        crate::active_ba2s(&state.mods, list)
+        crate::active_ba2s(mods, list)
             .iter()
             .map(|entry| {
                 entry.source.file_name().and_then(|name| name.to_str())
@@ -140,15 +218,22 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
             })
             .collect()
     };
-    let mut files = std::collections::BTreeMap::<String, PackSource>::new();
-    let mut standard = BTreeSet::new();
-    let mut mod_files = std::collections::BTreeMap::<String, BTreeSet<String>>::new();
-    let mut nsfw_mods = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut enabled: Vec<_> = mods.iter().filter(|entry| entry.enabled).collect();
+    enabled.sort_by_key(|entry| entry.load_order);
     let active_bundles: Vec<_> = state.pack_dependencies.iter()
-        .filter(|bundle| state.mods.iter().any(|entry| entry.enabled && bundle.consumers.contains(&entry.name)))
+        .filter(|bundle| bundle.always_include || enabled.iter().any(|entry| bundle.consumers.contains(&entry.name)))
         .cloned().collect();
     crate::pack_dependencies::validate(&active_bundles)?;
-    for entry in state.mods.iter().filter(|entry| entry.enabled) {
+
+    let mut files = BTreeMap::new();
+    let mut standard = BTreeSet::new();
+    for file in active_bundles.iter().filter(|bundle| bundle.always_include).flat_map(|bundle| &bundle.files) {
+        standard.insert(add_pack_source(&mut files, &file.source, file.destination.clone())?);
+    }
+
+    let mut mod_files = OrderedModFiles::default();
+    let mut nsfw_mods = OrderedModFiles::default();
+    for entry in enabled {
         let managed = deploy::pack_export_files(entry, &state.attached_files)?
             .into_iter().map(|(source, destination)| {
                 let destination = match destination.strip_prefix(deploy::GAME_ROOT) {
@@ -160,48 +245,48 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
         let dependencies = active_bundles.iter().filter(|bundle| bundle.consumers.contains(&entry.name))
             .flat_map(|bundle| &bundle.files)
             .map(|file| (file.source.clone(), file.destination.clone()));
-        for (source, destination) in managed.into_iter().chain(dependencies) {
-            let key = destination.to_uppercase();
-            let source = source.canonicalize()?;
-            mod_files.entry(entry.name.clone()).or_default().insert(key.clone());
-            if state.nsfw_mods.contains(&entry.name) {
-                nsfw_mods.entry(entry.name.clone()).or_default().push(destination.clone());
-            } else {
-                standard.insert(key.clone());
-            }
-            if let Some(existing) = files.get(&key) {
-                ensure!(existing.source == source, "multiple pack files target {destination}");
-            } else {
-                files.insert(key, PackSource { source, root: "game", destination });
-            }
+        let paths = managed.into_iter().chain(dependencies)
+            .map(|(source, destination)| add_pack_source(&mut files, &source, destination))
+            .collect::<Result<BTreeSet<_>>>()?;
+        if paths.is_empty() {
+            continue;
         }
+        if state.nsfw_mods.contains(&entry.name) {
+            nsfw_mods.0.push((entry.name.clone(), paths.iter().cloned().collect()));
+        } else {
+            standard.extend(paths.iter().cloned());
+        }
+        mod_files.0.push((entry.name.clone(), paths.into_iter().collect()));
     }
-    ensure!(!files.is_empty(), "enable at least one mod before making a pack");
-    nsfw_mods.retain(|_, paths| {
-        paths.retain(|path| !standard.contains(&path.to_uppercase()));
+    ensure!(!files.is_empty(), "enable a mod or add files to an always-included bundle before making a pack");
+    nsfw_mods.0.retain_mut(|(_, paths)| {
+        paths.retain(|key| !standard.contains(key));
         !paths.is_empty()
     });
-    let mod_files = mod_files.into_iter().map(|(mod_name, paths)| {
-        let destinations = paths.into_iter()
-            .map(|path| files[&path].destination.clone())
-            .collect::<Vec<_>>();
-        (mod_name, destinations)
-    }).collect::<std::collections::BTreeMap<_, _>>();
-    let files: Vec<_> = files.into_values().collect();
+    for (_, paths) in mod_files.0.iter_mut().chain(&mut nsfw_mods.0) {
+        for path in paths {
+            *path = files[path].destination.clone();
+        }
+    }
     let version = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    let draft = serde_json::json!({
-        "pack_id": "fallout76",
-        "version": version.to_string(),
-        "files": files,
-        "nsfw_mods": nsfw_mods,
-        "mod_files": mod_files,
-        "archives": {
-            "archive2": real_names(ArchiveList::Archive2)?,
-            "index": real_names(ArchiveList::Index)?,
+    let bundles = active_bundles.into_iter().map(|bundle| {
+        let destinations = bundle.files.iter()
+            .map(|file| files[&file.destination.to_uppercase()].destination.clone())
+            .collect::<BTreeSet<_>>().into_iter().collect();
+        (bundle.name, destinations)
+    }).collect();
+    Ok(PackDraft {
+        pack_id: "fallout76",
+        version: version.to_string(),
+        files: files.into_values().collect(),
+        bundles,
+        nsfw_mods,
+        mod_files,
+        archives: PackArchives {
+            archive2: real_names(ArchiveList::Archive2)?,
+            index: real_names(ArchiveList::Index)?,
         },
-    });
-    atomic_write(output, &serde_json::to_vec_pretty(&draft)?)?;
-    Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -233,6 +318,7 @@ mod tests {
                 destination: "dxgi.dll".into(),
             }],
             consumers: BTreeSet::from(["Standard".into(), "Optional".into()]),
+            always_include: false,
         });
         let output = temp.path().join("pack.json");
         export_pack_draft(&state, &output)?;
@@ -248,6 +334,73 @@ mod tests {
             serde_json::json!(["Data/Optional.ba2", "dxgi.dll"])
         );
         assert_eq!(draft["nsfw_mods"]["Optional"], serde_json::json!(["Data/Optional.ba2"]));
+        Ok(())
+    }
+
+    #[test]
+    fn pack_draft_orders_mod_names_by_load_order() -> Result<()> {
+        let temp = TempDir::new("pack-mod-order");
+        let mut state = State::default();
+        for (name, load_order, archive_list, enabled) in [
+            ("Alpha", 3, ArchiveList::Index, true),
+            ("Disabled", 0, ArchiveList::Index, false),
+            ("Zulu", 1, ArchiveList::Index, true),
+            ("Middle", 2, ArchiveList::Archive2, true),
+        ] {
+            state.mods.push(ModEntry {
+                name: name.into(),
+                source: temp.write(&format!("{name}.ba2"), b"fixture"),
+                enabled,
+                load_order,
+                group: None,
+                deploy_name: None,
+                archive_list,
+            });
+        }
+        let output = temp.path().join("pack.json");
+        export_pack_draft(&state, &output)?;
+        let raw = std::fs::read_to_string(output)?;
+        assert!(raw.contains(concat!(
+            "\"mod_files\": {\n",
+            "    \"Zulu\": [\n      \"Data/Zulu.ba2\"\n    ],\n",
+            "    \"Middle\": [\n      \"Data/Middle.ba2\"\n    ],\n",
+            "    \"Alpha\": [\n      \"Data/Alpha.ba2\"\n    ]\n",
+            "  }",
+        )));
+        let draft: serde_json::Value = serde_json::from_str(&raw)?;
+        assert_eq!(draft["archives"]["index"], serde_json::json!(["Zulu.ba2", "Alpha.ba2"]));
+        assert_eq!(draft["archives"]["archive2"], serde_json::json!(["Middle.ba2"]));
+        Ok(())
+    }
+
+    #[test]
+    fn exports_always_included_files_without_enabled_mods() -> Result<()> {
+        use crate::pack_dependencies::{Bundle, BundleFile};
+
+        let temp = TempDir::new("pack-extra-files");
+        let mut state = State::default();
+        for (name, destination, always_include) in [
+            ("xScal", "xscal.ini", true),
+            ("Unlinked", "Data/unused.txt", false),
+        ] {
+            state.pack_dependencies.push(Bundle {
+                name: name.into(),
+                files: vec![BundleFile {
+                    source: temp.write(name, b"fixture"),
+                    destination: destination.into(),
+                }],
+                always_include,
+                ..Bundle::default()
+            });
+        }
+        let output = temp.path().join("pack.json");
+        export_pack_draft(&state, &output)?;
+        let draft: serde_json::Value = serde_json::from_slice(&std::fs::read(output)?)?;
+        let files = draft["files"].as_array().context("file array expected")?;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["destination"], "xscal.ini");
+        assert_eq!(files[0]["root"], "game");
+        assert_eq!(draft["mod_files"], serde_json::json!({}));
         Ok(())
     }
 
@@ -299,6 +452,25 @@ mod tests {
         );
         assert_eq!(payload["mods"][1]["load_order"], 2);
         assert_eq!(payload["mods"][1]["enabled"], true);
+        state.pack_dependencies.push(crate::pack_dependencies::Bundle {
+            name: "xScal".into(),
+            files: vec![crate::pack_dependencies::BundleFile {
+                source: temp.write("xscal.ini", b"fixture"),
+                destination: "xscal.ini".into(),
+            }],
+            always_include: true,
+            ..Default::default()
+        });
+        let pack = temp.path().join(PACK_DRAFT_FILENAME);
+        let preview = prepare_pack_draft(&state, Some("Rotation"))?;
+        assert_eq!(preview.mods(), &[("First".into(), vec!["Data/First.ba2".into()])]);
+        assert_eq!(preview.bundles, [("xScal".into(), vec!["xscal.ini".into()])]);
+        preview.save(&pack)?;
+        let draft: serde_json::Value = serde_json::from_slice(&std::fs::read(pack)?)?;
+        assert_eq!(draft["archives"]["index"], serde_json::json!(["First.ba2"]));
+        assert!(draft.get("bundles").is_none());
+        assert_eq!(draft["mod_files"], serde_json::json!({"First": ["Data/First.ba2"]}));
+        assert!(draft["files"].as_array().unwrap().iter().any(|file| file["destination"] == "xscal.ini"));
         assert_eq!(state.mods[0].name, "First");
         assert!(!state.mods[0].enabled);
         Ok(())

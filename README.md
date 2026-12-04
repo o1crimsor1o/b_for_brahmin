@@ -16,11 +16,11 @@ For help, press **?** in the terminal or read `man b-for-brahmin-gui` or `man b-
 
 ## Share a mod pack with friends
 
-Open **Mods** and turn on the mods you want to share. Mark any adult-content mods **NSFW**. If a mod uses shared files such as xScal, open **Dependency bundles** and make sure the right mods use that bundle. A file such as xScal's `loadorder.txt` goes in the bundle with the other xScal files.
+Open **Mods** and turn on the mods you want to share. Mark any adult-content mods **NSFW**. Open **Pack files and dependencies** to add files like xScal. Choose **Add installed xScal** to find the loader, its config, address libraries, and top-level plugins and load order in the configured game folder. Review the bundle and add any extra plugin assets it needs. For other tools, create a bundle and add files manually. Check each **Install as** path relative to the game folder. Select **Always include in pack** for pack-wide files, or select the mods that need the bundle. Save the bundle before exporting.
 
-Choose **Make mod pack**. The review shows what needs uploading, what can be reused, and what will leave the pack. Once the pack is published, use the Publisher desktop app to make the Windows EXE your friends can keep and reopen for updates. [Publisher and Pack Installer](https://github.com/o1crimsor1o/b_for_brahmin_downloader)
+On **Mods**, choose **Currently enabled mods** or a saved profile, then select **Make mod pack**. You can also open the same review directly from a profile row. Check the mods in load order and the install paths for bundles such as xScal. With Publisher configured, the review shows what needs uploading, what can be reused, and what will leave the pack. Choose **Publish pack** to publish from Manager, or **Save draft** to keep a copy of `mod-pack-draft.json`. After publishing, use the Publisher desktop app to make the Windows EXE your friends can reopen for updates. [Publisher and Pack Installer](https://github.com/o1crimsor1o/b_for_brahmin_downloader)
 
-If you use the terminal Manager, go to **Mods** and press **P** to save a pack draft, **N** to mark the selected mod as NSFW, or **D** to link or add a dependency.
+In the terminal Manager, press **P** on **Mods** or on a selected profile to save a pack draft. On **Mods**, press **N** to mark the selected mod as NSFW or **D** to link or add a dependency. Enter `name|source|destination|all` to add a file to every export. Use `name|all` to toggle that setting for a saved bundle.
 
 ## Install
 
@@ -111,8 +111,7 @@ The Mods attachment editor highlights and validates JSON, JSONC, and XML before 
 
 Open **Mods → Profiles** and choose **Create group from profile** to put the profile's enabled mods into a standalone group. Use **Profile groups** to link groups to a profile. Loading a profile enables the mods saved individually and the current members of every linked group.
 
-To send a profile to the downloader's publisher, choose **Export profile for
-publisher…** on the profile row, or highlight it and press **X** in the TUI.
+To send a profile to the downloader's publisher, choose **More → Export for Publisher profile import…** on the profile row, or highlight it and press **X** in the TUI.
 Import the resulting `b_for_brahmin_export.json` in the publisher. The
 export carries the mod list, enabled flags, and saved order. The publisher
 reads mod files from the same library or a copy with the same layout.
