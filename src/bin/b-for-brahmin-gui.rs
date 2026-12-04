@@ -51,6 +51,7 @@ struct GuiApp {
     /// The app icon as a texture, for the Settings page.
     pack_preview: Option<PackPreview>,
     pack_review: Option<PackReview>,
+    pack_publish_result: Option<String>,
     pack_profile: Option<String>,
     pack_preparing: Option<std::sync::mpsc::Receiver<anyhow::Result<PackReview>>>,
     pack_dependencies: Option<Vec<b_for_brahmin_tui::pack_dependencies::Bundle>>,
@@ -94,7 +95,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), group_member_filter: String::new(), group_members: None, confirm_profile_group: None, profile_groups: None, editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_preview: None, pack_review: None, pack_profile: None, pack_preparing: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_preview: None, pack_review: None, pack_publish_result: None, pack_profile: None, pack_preparing: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -904,7 +905,7 @@ impl GuiApp {
     }
 
     fn can_make_pack(&self) -> bool {
-        self.pack_preview.is_none() && self.pack_dependencies.is_none()
+        self.pack_preview.is_none() && self.pack_publish_result.is_none() && self.pack_dependencies.is_none()
             && self.pack_preparing.is_none() && self.pack_publish.is_none()
     }
 
@@ -922,7 +923,7 @@ impl GuiApp {
                     }
                 }).response.on_hover_text("Choose which mods and load order to include in the pack");
         }
-        if ui.add_enabled(self.can_make_pack(), egui::Button::new(tr!("Make mod pack"))).clicked() {
+        if ui.add_enabled(self.can_make_pack(), egui::Button::new("Publish Mod Pack…")).clicked() {
             self.open_pack_review(ui.ctx(), self.pack_profile.clone());
         }
     }
@@ -962,7 +963,7 @@ impl GuiApp {
         if let Some(task) = &self.pack_publish {
             match task.try_recv() {
                 Ok(Ok(message)) => {
-                    self.notice = message;
+                    self.pack_publish_result = Some(message);
                     self.pack_publish = None;
                     self.pack_review = None;
                     self.pack_preview = None;
@@ -978,6 +979,24 @@ impl GuiApp {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
             }
         }
+        if let Some(report) = &self.pack_publish_result {
+            let mut close = false;
+            egui::Window::new("Pack publish result").collapsible(false).default_width(620.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    ui.add(egui::Label::new(report).selectable(true));
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Copy Result").clicked() {
+                        ctx.copy_text(report.clone());
+                    }
+                    close = ui.button("Done").clicked();
+                });
+            });
+            if close {
+                self.pack_publish_result = None;
+            }
+            return;
+        }
         let Some(preview) = &mut self.pack_preview else { return };
         let checking = self.pack_preparing.is_some();
         let publishing = self.pack_publish.is_some();
@@ -988,7 +1007,7 @@ impl GuiApp {
         egui::Window::new("Review mod pack").collapsible(false).default_width(650.0).show(ctx, |ui| {
             ui.strong(&preview.source);
             if checking { ui.label("Checking local files and the current Proton release…"); }
-            if publishing { ui.label("Publishing to Proton Drive…"); }
+            if publishing { ui.label("Publishing your pack. The first publish also builds the Linux and Windows installers."); }
             if let Some(message) = &preview.message { ui.label(message); }
             if let Some(review) = &self.pack_review {
                 if review.no_changes {
@@ -1004,6 +1023,26 @@ impl GuiApp {
                     ui.label(format!("Local staging: {}", library::format_size(review.staging_bytes)));
                 }
             }
+            ui.horizontal_wrapped(|ui| {
+                if let Some(review) = &self.pack_review {
+                    if !review.no_changes {
+                        publish = ui.add_enabled(
+                            !checking && !publishing && review.files.iter().all(|(_, approval)| approval.unwrap_or(true)),
+                            egui::Button::new("Publish Pack"),
+                        ).clicked();
+                    }
+                }
+                if self.pack_review.is_none() && preview.message.is_some() {
+                    refresh = ui.add_enabled(!checking && !publishing, egui::Button::new("Retry Review")).clicked();
+                }
+                close = ui.add_enabled(!publishing, egui::Button::new("Close")).clicked();
+            });
+            ui.collapsing("Advanced", |ui| {
+                save = ui.add_enabled(!publishing, egui::Button::new("Save draft…")).clicked();
+                if ui.add_enabled(!checking && !publishing, egui::Button::new("Refresh Review")).clicked() {
+                    refresh = true;
+                }
+            });
             egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                 if !preview.draft.mods().is_empty() {
                     egui::CollapsingHeader::new(format!("Mods in load order ({})", preview.draft.mods().len())).default_open(true).show(ui, |ui| {
@@ -1031,7 +1070,15 @@ impl GuiApp {
                     for path in &review.removed {
                         ui.label(format!("Remove on update · {path}"));
                     }
-                    egui::CollapsingHeader::new("Install files and executable approvals").default_open(true).show(ui, |ui| {
+                    let needs_approval = review.files.iter().any(|(_, approval)| *approval == Some(false));
+                    egui::CollapsingHeader::new("Install files and executable approvals").default_open(needs_approval).show(ui, |ui| {
+                        if needs_approval && ui.add_enabled(!publishing, egui::Button::new("Approve Listed Executables")).clicked() {
+                            for (_, approval) in &mut review.files {
+                                if let Some(approved) = approval {
+                                    *approved = true;
+                                }
+                            }
+                        }
                         for (label, approval) in &mut review.files {
                             if let Some(approved) = approval {
                                 ui.add_enabled(!publishing, egui::Checkbox::new(approved, label.as_str()));
@@ -1048,19 +1095,7 @@ impl GuiApp {
                     });
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                if let Some(review) = &self.pack_review {
-                    if !review.no_changes {
-                        publish = ui.add_enabled(
-                            !publishing && review.files.iter().all(|(_, approval)| approval.unwrap_or(true)),
-                            egui::Button::new("Publish pack"),
-                        ).clicked();
-                    }
-                }
-                save = ui.button("Save draft…").clicked();
-                refresh = ui.add_enabled(!checking && !publishing, egui::Button::new("Refresh Publisher preview")).clicked();
-                close = ui.add_enabled(!publishing, egui::Button::new("Close")).clicked();
-            });
+
         });
         if save {
             if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod pack draft"), &["json"])
@@ -1160,16 +1195,20 @@ impl GuiApp {
         });
         self.dependency_bundles(ui);
         self.mod_pack(ui);
+        ui.collapsing("Advanced import and export", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Export INI and manual install guide…").on_hover_text(tr!("Write Fallout76Custom.ini with the real archive names instead of the short aliases, and an install guide, into a folder. Give both to another player with a zip of your mod library")).clicked() {
+                    if let Some(folder) = rfd::FileDialog::new().set_title(tr!("Folder for the sharing export")).pick_folder() { self.export_for_sharing(&folder); }
+                }
+                if ui.button(tr!("Export mod list…")).on_hover_text(tr!("Save the names, order, enabled state and groups of your mods to a JSON file")).clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod list"), &["json"]).set_file_name("f76-modlist.json").save_file() { self.export_list(&path); }
+                }
+                if ui.button(tr!("Import mod list…")).on_hover_text(tr!("Apply a saved mod list: enabled mods, load order and groups. Mods it does not list are disabled")).clicked() {
+                    if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod list"), &["json"]).pick_file() { self.import_list(&path); }
+                }
+            });
+        });
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr!("Export for sharing…")).on_hover_text(tr!("Write Fallout76Custom.ini with the real archive names instead of the short aliases, and an install guide, into a folder. Give both to another player with a zip of your mod library")).clicked() {
-                if let Some(folder) = rfd::FileDialog::new().set_title(tr!("Folder for the sharing export")).pick_folder() { self.export_for_sharing(&folder); }
-            }
-            if ui.button(tr!("Export mod list…")).on_hover_text(tr!("Save the names, order, enabled state and groups of your mods to a JSON file")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod list"), &["json"]).set_file_name("f76-modlist.json").save_file() { self.export_list(&path); }
-            }
-            if ui.button(tr!("Import mod list…")).on_hover_text(tr!("Apply a saved mod list: enabled mods, load order and groups. Mods it does not list are disabled")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod list"), &["json"]).pick_file() { self.import_list(&path); }
-            }
             for action in OrderAction::ALL {
                 if let Placement::Toolbar = order_placement(action) { if ui.button(action.label()).on_hover_text(action.hint()).clicked() { request = Some(Request::Action(action, 0)); } }
             }
@@ -1886,7 +1925,7 @@ impl GuiApp {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        enum Act { MakePack(String), Export(String), Do(ActionKind, String), AskDelete(String), CancelDelete, Rename(String, String), Branch(String, Option<launch::Branch>), CreateGroup(String, bool), Groups(String, std::collections::BTreeSet<String>) }
+        enum Act { Export(String), Do(ActionKind, String), AskDelete(String), CancelDelete, Rename(String, String), Branch(String, Option<launch::Branch>), CreateGroup(String, bool), Groups(String, std::collections::BTreeSet<String>) }
         section_heading(ui, tr!("Profiles"), |_| ());
         ui.label(RichText::new(tr!("A profile saves which mods are enabled and their load order, plus the tweak and Pip-Boy settings that are set in your INI files. Loading one applies all of it. Settings a profile does not list are left alone.")).weak());
         let mut act: Option<Act> = None;
@@ -1921,9 +1960,8 @@ impl GuiApp {
                     if ui.button(tr!("Profile groups")).clicked() {
                         self.profile_groups = Some((profile.name.clone(), profile.groups.iter().cloned().collect()));
                     }
-                    if ui.add_enabled(self.can_make_pack(), egui::Button::new(tr!("Make mod pack"))).clicked() { act = Some(Act::MakePack(profile.name.clone())); }
-                    ui.menu_button("More", |ui| {
-                        if ui.button("Export for Publisher profile import…").clicked() {
+                    ui.menu_button("Advanced", |ui| {
+                        if ui.button("Export profile for legacy catalogue…").clicked() {
                             act = Some(Act::Export(profile.name.clone()));
                             ui.close();
                         }
@@ -1972,9 +2010,6 @@ impl GuiApp {
             if cancel { self.profile_groups = None; }
         }
         match act {
-            Some(Act::MakePack(name)) => {
-                self.open_pack_review(ui.ctx(), Some(name));
-            }
             Some(Act::Export(name)) => {
                 if let Some(path) = rfd::FileDialog::new().set_file_name(b_for_brahmin_tui::publisher_export::FILENAME).save_file() {
                     self.notice = b_for_brahmin_tui::publisher_export::export_to(&self.state, &self.state_file, &name, &path).unwrap_or_else(|error| format!("{error:#}"));
