@@ -1218,8 +1218,8 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Enter if app.page == Feature::Dashboard && !app.health.is_empty() => app.open_selected_finding(),
                     KeyCode::Char('?') => app.help_scroll = Some(0),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_selected, app.ba2_entries.len(), 1),
-                    KeyCode::PageDown if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_selected, app.ba2_entries.len(), 20),
-                    KeyCode::PageUp if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_selected, app.ba2_entries.len(), -20),
+                    KeyCode::PageDown if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_selected, app.ba2_entries.len(), PAGE_STEP),
+                    KeyCode::PageUp if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_selected, app.ba2_entries.len(), -PAGE_STEP),
                     KeyCode::Home if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(0, app.ba2_entries.len(), 0),
                     KeyCode::End if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_entries.len(), app.ba2_entries.len(), 0),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_selected, app.ba2_entries.len(), -1),
@@ -1274,6 +1274,12 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::Char('D') if app.page == Feature::Themes => { if let Some(chosen) = app.selected_theme().map(|t| t.id.clone()) { if theme::is_builtin(&chosen) { app.notice = tr!("Built-in themes cannot be deleted").into(); } else { app.pending_delete_theme = Some(chosen); app.notice = tr!("Delete this theme? Press y to confirm or n to cancel").into(); } } },
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Groups && !app.state.groups.is_empty() => app.selected = (app.selected + 1).min(app.state.groups.len()-1),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Groups => app.selected = app.selected.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') if app.page == Feature::Mods => app.selected = step_within(app.selected, app.state.mods.len(), 1),
+                    KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Mods => app.selected = step_within(app.selected, app.state.mods.len(), -1),
+                    KeyCode::PageDown if app.page == Feature::Mods => app.selected = step_within(app.selected, app.state.mods.len(), PAGE_STEP),
+                    KeyCode::PageUp if app.page == Feature::Mods => app.selected = step_within(app.selected, app.state.mods.len(), -PAGE_STEP),
+                    KeyCode::Home if app.page == Feature::Mods => app.selected = 0,
+                    KeyCode::End if app.page == Feature::Mods => app.selected = app.state.mods.len().saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => app.selected = app.selected.saturating_add(1),
                     KeyCode::Up | KeyCode::Char('k') => app.selected = app.selected.saturating_sub(1),
                     KeyCode::Char('l') if app.page == Feature::Mods => { app.input_mode = InputMode::ImportStandalone; app.input = Some(String::new()); },
@@ -1597,7 +1603,7 @@ fn global_help() -> String {
 fn page_help(feature: Feature) -> String {
     match feature {
         Feature::Dashboard => tr!("j/k               browse the health check\nEnter             open the page a finding is about\nr                 run the health check again\nb                 switch between Live and PTS\nkeys in [ ]       open the page of a quick stat").into(),
-        Feature::Mods => format!("{}\n{}\nP                 make a mod pack draft\nN                 toggle NSFW for the selected mod\nD                 link, unlink, or add a pack dependency", tr!("j/k               select a mod\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), tr!("Load order: {keys}", keys = order_help())),
+        Feature::Mods => format!("{}\n{}\n{}\nP                 make a mod pack draft\nN                 toggle NSFW for the selected mod\nD                 link, unlink, or add a pack dependency", tr!("j/k               select a mod\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), tr!("PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod"), tr!("Load order: {keys}", keys = order_help())),
         Feature::Groups => tr!("j/k               select a group\nc                 create a group\ne                 edit members\nR                 rename the group\nSpace             enable all its mods, or disable them all\nr                 remove the group (its mods stay)\ng on Mods         put a mod in a group").into(),
         Feature::Profiles => {
             let mut actions = ActionKind::ALL.iter().map(|kind| format!("{:<18}{}", profile_key_for(*kind), kind.label())).collect::<Vec<_>>();
@@ -1698,6 +1704,10 @@ fn profile_key_for(kind: ActionKind) -> char {
 }
 fn profile_kind_for_key(key: char) -> Option<ActionKind> { ActionKind::ALL.into_iter().find(|kind| profile_key_for(*kind) == key) }
 fn feature_for_key(key: char) -> Option<Feature> { Feature::for_frontend(Frontend::Tui).into_iter().find(|feature| key_for_feature(*feature) == key) }
+/// Rows that PgUp and PgDn move a list selection by.
+const PAGE_STEP: isize = 20;
+/// Move a selection in a list of `len` rows by `delta`, stopping at either end. A selection already past the end counts as the last row.
+fn step_within(position: usize, len: usize, delta: isize) -> usize { let last = len.saturating_sub(1); position.min(last).saturating_add_signed(delta).min(last) }
 fn report(app: &mut App, what: &str, result: Result<()>) { if let Err(error) = result { app.notice = format!("{what}: {error:#}"); } }
 
 fn plain(theme: UiTheme) -> Style { Style::default().fg(theme.text).bg(theme.panel) }
@@ -2021,6 +2031,18 @@ mod tui_feature_tests {
     use super::*;
     use b_for_brahmin_tui::ModEntry;
     use ratatui::{backend::TestBackend, Terminal};
+
+    #[test]
+    fn list_steps_stop_at_both_ends_so_the_way_back_is_immediate() {
+        assert_eq!(step_within(4, 5, 1), 4);
+        assert_eq!(step_within(4, 5, -1), 3);
+        assert_eq!(step_within(0, 5, -1), 0);
+        assert_eq!(step_within(3, 50, PAGE_STEP), 23);
+        assert_eq!(step_within(40, 50, PAGE_STEP), 49);
+        assert_eq!(step_within(10, 50, -PAGE_STEP), 0);
+        assert_eq!(step_within(99, 5, -1), 3, "a selection left past the end by another page counts as the last row");
+        assert_eq!(step_within(0, 0, 1), 0);
+    }
     use std::sync::atomic::{AtomicU64, Ordering};
 
     struct Scratch(PathBuf);

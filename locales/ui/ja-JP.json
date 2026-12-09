@@ -308,7 +308,6 @@
  "Error color": "エラーの色",
  "Errors": "エラー",
  "Export failed: {error}": "エクスポートに失敗しました: {error}",
- "Export for sharing…": "共有用にエクスポート…",
  "Export mod list…": "Mod リストをエクスポート…",
  "Exported {mods} mod(s) to {path}": "Mod {mods} 件を {path} にエクスポートしました",
  "Extract as loose mod": "ルーズ Mod として展開",
@@ -1115,5 +1114,6 @@
  "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               MOD を選択\nEnter/e           設定ファイル全体をエディターで開き、項目を確認・変更・追加\nr                 最新のバックアップをエディターで開く",
  "Enter opens the full config in your editor to view or add entries.": "Enter で設定ファイル全体をエディターで開き、項目を確認・追加できます。",
  "Enter open full config • r open latest backup": "Enter 設定全体を開く • r 最新バックアップを開く",
- "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ または j/k で設定を切り替え"
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ または j/k で設定を切り替え",
+ "PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod": "PgUp / PgDn       20 件ずつ上下に移動\nHome / End        最初または最後の Mod へ移動"
 }

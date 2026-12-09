@@ -308,7 +308,6 @@
  "Error color": "Цвет ошибки",
  "Errors": "Ошибки",
  "Export failed: {error}": "Экспорт не удался: {error}",
- "Export for sharing…": "Экспорт для передачи…",
  "Export mod list…": "Экспорт списка модов…",
  "Exported {mods} mod(s) to {path}": "Экспортировано модов: {mods} в {path}",
  "Extract as loose mod": "Извлечь как отдельный мод",
@@ -1115,5 +1114,6 @@
  "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Выбрать мод\nEnter/e           Открыть полную конфигурацию в редакторе, чтобы просмотреть, изменить или добавить записи\nr                 Открыть последнюю копию в редакторе",
  "Enter opens the full config in your editor to view or add entries.": "Enter открывает полную конфигурацию в редакторе, чтобы просмотреть или добавить записи.",
  "Enter open full config • r open latest backup": "Enter открыть полную конфигурацию • r открыть последнюю копию",
- "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • стрелки или j/k листать конфигурации"
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • стрелки или j/k листать конфигурации",
+ "PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod": "PgUp / PgDn       на двадцать модов вверх или вниз\nHome / End        к первому или последнему моду"
 }

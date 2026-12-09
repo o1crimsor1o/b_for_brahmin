@@ -308,7 +308,6 @@
  "Error color": "錯誤顏色",
  "Errors": "錯誤",
  "Export failed: {error}": "匯出失敗：{error}",
- "Export for sharing…": "匯出以分享…",
  "Export mod list…": "匯出模組清單…",
  "Exported {mods} mod(s) to {path}": "已將 {mods} 個模組匯出到 {path}",
  "Extract as loose mod": "解開為散裝模組",
@@ -1115,5 +1114,6 @@
  "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               選擇模組\nEnter/e           在編輯器中開啟完整設定，檢視、變更或新增項目\nr                 在編輯器中開啟最新備份",
  "Enter opens the full config in your editor to view or add entries.": "按 Enter 在編輯器中開啟完整設定，檢視或新增項目。",
  "Enter open full config • r open latest backup": "Enter 開啟完整設定 • r 開啟最新備份",
- "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ 或 j/k 瀏覽設定"
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ 或 j/k 瀏覽設定",
+ "PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod": "PgUp / PgDn       上下移動二十個模組\nHome / End        跳到第一個或最後一個模組"
 }

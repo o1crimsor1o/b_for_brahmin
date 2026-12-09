@@ -308,7 +308,6 @@
  "Error color": "Fehlerfarbe",
  "Errors": "Fehler",
  "Export failed: {error}": "Export fehlgeschlagen: {error}",
- "Export for sharing…": "Zum Weitergeben exportieren…",
  "Export mod list…": "Mod-Liste exportieren…",
  "Exported {mods} mod(s) to {path}": "{mods} Mod(s) nach {path} exportiert",
  "Extract as loose mod": "Als lose Mod entpacken",
@@ -1115,5 +1114,6 @@
  "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               Mod auswählen\nEnter/e           Vollständige Konfiguration im Editor öffnen, um Einträge anzusehen, zu ändern oder hinzuzufügen\nr                 Letzte Sicherung im Editor öffnen",
  "Enter opens the full config in your editor to view or add entries.": "Enter öffnet die vollständige Konfiguration im Editor, um Einträge anzusehen oder hinzuzufügen.",
  "Enter open full config • r open latest backup": "Enter vollständige Konfiguration öffnen • r letzte Sicherung öffnen",
- "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • Pfeiltasten oder j/k Konfigurationen durchblättern"
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • Pfeiltasten oder j/k Konfigurationen durchblättern",
+ "PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod": "PgUp / PgDn       zwanzig Mods nach oben oder unten\nHome / End        zum ersten oder letzten Mod springen"
 }

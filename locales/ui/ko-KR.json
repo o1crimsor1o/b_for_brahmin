@@ -308,7 +308,6 @@
  "Error color": "오류 색",
  "Errors": "오류",
  "Export failed: {error}": "내보내기 실패: {error}",
- "Export for sharing…": "공유용으로 내보내기…",
  "Export mod list…": "모드 목록 내보내기…",
  "Exported {mods} mod(s) to {path}": "모드 {mods}개를 {path}(으)로 내보냈습니다",
  "Extract as loose mod": "개별 파일 모드로 풀기",
@@ -1115,5 +1114,6 @@
  "j/k               select a mod\nEnter/e           open the full config in your editor to view, change or add entries\nr                 open the latest backup in the editor": "j/k               모드 선택\nEnter/e           전체 설정을 편집기에서 열어 항목 보기, 변경, 추가\nr                 최신 백업을 편집기에서 열기",
  "Enter opens the full config in your editor to view or add entries.": "Enter를 누르면 전체 설정을 편집기에서 열어 항목을 보거나 추가할 수 있습니다.",
  "Enter open full config • r open latest backup": "Enter 전체 설정 열기 • r 최신 백업 열기",
- "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ 또는 j/k로 설정 탐색"
+ "{index}/{total} • ↑/↓ or j/k browse configs": "{index}/{total} • ↑/↓ 또는 j/k로 설정 탐색",
+ "PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod": "PgUp / PgDn       모드 20개씩 위아래로 이동\nHome / End        첫 번째 또는 마지막 모드로 이동"
 }
