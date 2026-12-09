@@ -803,58 +803,85 @@ impl GuiApp {
         let Some(draft) = &mut self.pack_dependencies else { return };
         let mut save = false;
         let mut open = true;
-        let mut error = None;
         egui::Window::new("Mod pack dependency bundles").open(&mut open).default_width(580.0).show(ui.ctx(), |ui| {
             ui.label("Include files in every export or link them to the mods that need them.");
-            if ui.button("Add installed xScal").clicked() {
-                let result = (|| -> anyhow::Result<()> {
-                    let game = self.state.game_dir.as_deref().context("Set the Fallout 76 game folder first.")?;
-                    let candidate = pack_dependencies::installed_xscal(game)?;
-                    if let Some(bundle) = draft.iter_mut().find(|bundle| bundle.name.trim().eq_ignore_ascii_case("xScal")) {
-                        for file in candidate.files {
-                            if !bundle.files.iter().any(|existing| existing.destination.eq_ignore_ascii_case(&file.destination)) {
-                                bundle.files.push(file);
-                            }
-                        }
-                        bundle.always_include = true;
-                    } else {
-                        draft.push(candidate);
-                    }
-                    Ok(())
-                })();
-                if let Err(problem) = result { error = Some(format!("{problem:#}")); }
-            }
-            if let Some(message) = &error { ui.label(message); }
+            let show_bundle = if ui.button("New dependency bundle").clicked() {
+                let index = draft.len();
+                draft.push(Bundle::default());
+                Some(index)
+            } else {
+                None
+            };
             egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
                 let mut remove_bundle = None;
                 for (index, bundle) in draft.iter_mut().enumerate() {
-                    ui.push_id(index, |ui| {
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            ui.label("Bundle name");
-                            ui.text_edit_singleline(&mut bundle.name);
-                            if ui.button("Remove bundle").clicked() { remove_bundle = Some(index); }
-                        });
-                        ui.checkbox(&mut bundle.always_include, "Always include in pack");
-                        let mut remove_file = None;
-                        for (file_index, file) in bundle.files.iter_mut().enumerate() {
-                            ui.push_id(file_index, |ui| {
-                                ui.label(file.source.display().to_string());
-                                ui.horizontal(|ui| {
-                                    ui.label("Install as");
-                                    ui.text_edit_singleline(&mut file.destination);
-                                    if ui.small_button("Remove file").clicked() { remove_file = Some(file_index); }
-                                });
+                    let name = if bundle.name.trim().is_empty() { "Untitled bundle" } else { bundle.name.trim() };
+                    let reveal = show_bundle == Some(index);
+                    let response = egui::CollapsingHeader::new(format!("{name} ({} files)", bundle.files.len()))
+                        .id_salt(("pack-bundle", index))
+                        .open(reveal.then_some(true))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Bundle name");
+                                ui.text_edit_singleline(&mut bundle.name);
+                                if ui.button("Remove bundle").clicked() { remove_bundle = Some(index); }
                             });
-                        }
-                        if let Some(index) = remove_file { bundle.files.remove(index); }
-                        let picked = ui.button("Add files…").clicked().then(|| {
-                            let mut dialog = rfd::FileDialog::new();
-                            if let Some(root) = &self.state.game_dir { dialog = dialog.set_directory(root); }
-                            dialog.pick_files()
-                        }).flatten();
-                        if let Some(paths) = picked {
+                            ui.checkbox(&mut bundle.always_include, "Always include in pack");
+                            let mut remove_file = None;
+                            for (file_index, file) in bundle.files.iter_mut().enumerate() {
+                                ui.push_id(file_index, |ui| {
+                                    ui.label(file.source.display().to_string());
+                                    ui.horizontal(|ui| {
+                                        ui.label("Install as");
+                                        ui.text_edit_singleline(&mut file.destination);
+                                        if ui.small_button("Remove file").clicked() { remove_file = Some(file_index); }
+                                    });
+                                });
+                            }
+                            if let Some(index) = remove_file { bundle.files.remove(index); }
+                            let (pick_files, pick_folder) = ui.horizontal_wrapped(|ui| {
+                                (
+                                    ui.button("Add files…").clicked(),
+                                    ui.button("Add all files from folder…")
+                                        .on_hover_text("Adds files directly in the chosen folder")
+                                        .clicked(),
+                                )
+                            }).inner;
+                            let mut paths = Vec::new();
+                            if pick_files || pick_folder {
+                                let mut dialog = rfd::FileDialog::new();
+                                if let Some(root) = &self.state.game_dir {
+                                    dialog = dialog.set_directory(root);
+                                }
+                                if pick_files {
+                                    paths = dialog.pick_files().unwrap_or_default();
+                                } else if let Some(folder) = dialog.pick_folder() {
+                                    let files = (|| -> std::io::Result<Vec<PathBuf>> {
+                                        let mut files = Vec::new();
+                                        for entry in std::fs::read_dir(&folder)? {
+                                            let entry = entry?;
+                                            if entry.file_type()?.is_file() {
+                                                files.push(entry.path());
+                                            }
+                                        }
+                                        files.sort();
+                                        Ok(files)
+                                    })();
+                                    match files {
+                                        Ok(files) if files.is_empty() => {
+                                            self.notice = format!("No files found in {}.", folder.display());
+                                        }
+                                        Ok(files) => paths = files,
+                                        Err(error) => {
+                                            self.notice = format!("Could not read {}: {error}", folder.display());
+                                        }
+                                    }
+                                }
+                            }
                             for source in paths {
+                                if bundle.files.iter().any(|file| file.source == source) {
+                                    continue;
+                                }
                                 let default = self.state.game_dir.as_deref()
                                     .and_then(|root| source.strip_prefix(root).ok())
                                     .map(|path| path.to_string_lossy().into_owned())
@@ -868,24 +895,24 @@ impl GuiApp {
                                     });
                                 bundle.files.push(BundleFile { source, destination: default });
                             }
-                        }
-                        ui.collapsing(format!("Required by {} mod(s)", bundle.consumers.len()), |ui| {
-                            for entry in &self.state.mods {
-                                let mut linked = bundle.consumers.contains(&entry.name);
-                                if ui.checkbox(&mut linked, &entry.name).changed() {
-                                    if linked { bundle.consumers.insert(entry.name.clone()); }
-                                    else { bundle.consumers.remove(&entry.name); }
+                            ui.collapsing(format!("Required by {} mod(s)", bundle.consumers.len()), |ui| {
+                                for entry in &self.state.mods {
+                                    let mut linked = bundle.consumers.contains(&entry.name);
+                                    if ui.checkbox(&mut linked, &entry.name).changed() {
+                                        if linked { bundle.consumers.insert(entry.name.clone()); }
+                                        else { bundle.consumers.remove(&entry.name); }
+                                    }
                                 }
-                            }
+                            });
                         });
-                    });
+                    if reveal {
+                        response.header_response.scroll_to_me(None);
+                    }
                 }
                 if let Some(index) = remove_bundle { draft.remove(index); }
-                if ui.button("New dependency bundle").clicked() { draft.push(Bundle::default()); }
             });
             save = ui.button("Save dependency bundles").clicked();
         });
-        if let Some(error) = error { self.notice = error; }
         if save {
             match pack_dependencies::validate(draft) {
                 Err(error) => self.notice = format!("{error:#}"),
