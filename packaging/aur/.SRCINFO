@@ -26,7 +26,7 @@ pkgbase = b-for-brahmin
 	provides = f76manager
 	conflicts = f76manager
 	replaces = f76manager
-	source = b_for_brahmin::git+ssh://git@github.com/o1crimsor1o/b_for_brahmin.git#tag=v0.41.0
+	source = b_for_brahmin::git+https://github.com/o1crimsor1o/b_for_brahmin.git#tag=v0.41.0
 	sha256sums = SKIP
 
 pkgname = b-for-brahmin

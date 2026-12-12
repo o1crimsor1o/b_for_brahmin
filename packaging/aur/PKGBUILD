@@ -1,4 +1,4 @@
-# Builds both programs from the release tag of the private repo over SSH, so your GitHub SSH key must be loaded.
+# Builds both programs from the release tag on GitHub.
 # After a new tag: set pkgver, then `makepkg --printsrcinfo > .SRCINFO`. `make aur` from the repository root builds
 # the checkout's HEAD instead.
 pkgname=b-for-brahmin
@@ -24,7 +24,7 @@ optdepends=('7zip: import .7z and .rar mod archives'
             'libxi: the desktop program on X11'
             'libxrandr: the desktop program on X11'
             'libxkbcommon-x11: the desktop program on X11')
-source=("$_repo::git+ssh://git@github.com/o1crimsor1o/$_repo.git#tag=v$pkgver")
+source=("$_repo::git+https://github.com/o1crimsor1o/$_repo.git#tag=v$pkgver")
 sha256sums=('SKIP')
 
 prepare() {
