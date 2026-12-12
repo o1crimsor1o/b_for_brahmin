@@ -1,4 +1,8 @@
 {
+ "Save Mod Pack JSON…": "Сохранить JSON набора модов…",
+ "Save JSON…": "Сохранить JSON…",
+ "Mod pack JSON saved to {path}. Open it in Publisher to upload the pack.": "JSON набора модов сохранён в {path}. Откройте его в Publisher, чтобы загрузить набор.",
+ "Could not save the mod pack JSON: {error}": "Не удалось сохранить JSON набора модов: {error}",
  "Make mod pack": "Создать набор модов",
  "Mod pack draft": "Черновик набора модов",
  "Export profile for publisher…": "Экспорт профиля для публикации…",

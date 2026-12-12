@@ -1,4 +1,8 @@
 {
+ "Save Mod Pack JSON…": "모드 팩 JSON 저장…",
+ "Save JSON…": "JSON 저장…",
+ "Mod pack JSON saved to {path}. Open it in Publisher to upload the pack.": "모드 팩 JSON을 {path}에 저장했습니다. Publisher에서 열어 팩을 업로드하세요.",
+ "Could not save the mod pack JSON: {error}": "모드 팩 JSON을 저장할 수 없습니다: {error}",
  "Make mod pack": "모드 팩 만들기",
  "Mod pack draft": "모드 팩 초안",
  "Export profile for publisher…": "게시 앱용 프로필 내보내기…",

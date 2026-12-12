@@ -1,4 +1,8 @@
 {
+ "Save Mod Pack JSON…": "MODパックのJSONを保存…",
+ "Save JSON…": "JSONを保存…",
+ "Mod pack JSON saved to {path}. Open it in Publisher to upload the pack.": "MODパックのJSONを{path}に保存しました。Publisherで開いてパックをアップロードしてください。",
+ "Could not save the mod pack JSON: {error}": "MODパックのJSONを保存できませんでした: {error}",
  "Make mod pack": "MODパックを作成",
  "Mod pack draft": "MODパックの下書き",
  "Export profile for publisher…": "公開アプリ用にプロフィールをエクスポート…",
