@@ -1,4 +1,8 @@
 {
+ "Save Mod Pack JSON…": "Mod-Paket als JSON speichern…",
+ "Save JSON…": "JSON speichern…",
+ "Mod pack JSON saved to {path}. Open it in Publisher to upload the pack.": "Mod-Paket-JSON gespeichert unter {path}. Öffne die Datei im Publisher, um das Paket hochzuladen.",
+ "Could not save the mod pack JSON: {error}": "Mod-Paket-JSON konnte nicht gespeichert werden: {error}",
  "Make mod pack": "Mod-Paket erstellen",
  "Mod pack draft": "Mod-Paketentwurf",
  "Export profile for publisher…": "Profil für Publisher exportieren…",

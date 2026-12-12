@@ -1,4 +1,8 @@
 {
+ "Save Mod Pack JSON…": "儲存模組包 JSON…",
+ "Save JSON…": "儲存 JSON…",
+ "Mod pack JSON saved to {path}. Open it in Publisher to upload the pack.": "模組包 JSON 已儲存到 {path}。在 Publisher 中開啟它以上傳模組包。",
+ "Could not save the mod pack JSON: {error}": "無法儲存模組包 JSON：{error}",
  "Make mod pack": "製作模組包",
  "Mod pack draft": "模組包草稿",
  "Export profile for publisher…": "匯出設定檔供發佈工具使用…",

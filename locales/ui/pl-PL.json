@@ -1,4 +1,8 @@
 {
+ "Save Mod Pack JSON…": "Zapisz JSON pakietu modów…",
+ "Save JSON…": "Zapisz JSON…",
+ "Mod pack JSON saved to {path}. Open it in Publisher to upload the pack.": "Zapisano JSON pakietu modów w {path}. Otwórz go w Publisherze, aby przesłać pakiet.",
+ "Could not save the mod pack JSON: {error}": "Nie udało się zapisać JSON pakietu modów: {error}",
  "Make mod pack": "Utwórz pakiet modów",
  "Mod pack draft": "Szkic pakietu modów",
  "Export profile for publisher…": "Eksportuj profil dla publikatora…",

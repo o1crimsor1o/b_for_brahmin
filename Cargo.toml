@@ -1,6 +1,6 @@
 [package]
 name = "b-for-brahmin-tui"
-version = "0.40.3"
+version = "0.41.0"
 edition = "2021"
 description = "B for Brahmin utilities for Fallout 76 on Linux"
 license = "MIT"

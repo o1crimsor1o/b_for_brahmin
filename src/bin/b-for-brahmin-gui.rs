@@ -5,7 +5,7 @@ use egui::{Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
 use b_for_brahmin_tui::{atomic_write, ba2_alias_for, bootstrap_ini_mods, custom_ini_path, index_file_list_line_chars_for_prefix, is_ba2_file, archive_list_key, ArchiveList, State};
-use std::{fs, path::{Path, PathBuf}, sync::Arc};
+use std::{fs, path::{Path, PathBuf}};
 use b_for_brahmin_tui::publisher_export::{self, PackDraft};
 use b_for_brahmin_tui::tr;
 use b_for_brahmin_tui::{activity, anim, ba2, startup, updates, downloads, details, attached, configs, in_game, ba2edit, i18n, mesh, preview, deploy::{self, BackupEntry, BackupKind}, branches, bundles, groups, health, launch, library, modlist, search, settings::{self, Setting}, share, stats, about};
@@ -56,12 +56,8 @@ struct GuiApp {
     mod_details: Option<details::Details>,
     /// The app icon as a texture, for the Settings page.
     pack_preview: Option<PackPreview>,
-    pack_review: Option<PackReview>,
-    pack_publish_result: Option<String>,
     pack_profile: Option<String>,
-    pack_preparing: Option<std::sync::mpsc::Receiver<anyhow::Result<PackReview>>>,
     pack_dependencies: Option<Vec<b_for_brahmin_tui::pack_dependencies::Bundle>>,
-    pack_publish: Option<std::sync::mpsc::Receiver<anyhow::Result<String>>>,
     logo: Option<egui::TextureHandle>,
     /// The attach-files window: the mod and the files offered to it, with ticks.
     attach: Option<(usize, Vec<attached::Choice>)>,
@@ -101,7 +97,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), group_member_filter: String::new(), group_members: None, confirm_profile_group: None, profile_groups: None, editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), mod_find: String::new(), mod_found: None, scroll_to_found: false, pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_preview: None, pack_review: None, pack_publish_result: None, pack_profile: None, pack_preparing: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), mod_find: String::new(), mod_found: None, scroll_to_found: false, pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_preview: None, pack_profile: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -937,9 +933,9 @@ impl GuiApp {
         }
     }
 
+    /// Whether the pack review can open: neither it nor the dependency editor is open already.
     fn can_make_pack(&self) -> bool {
-        self.pack_preview.is_none() && self.pack_publish_result.is_none() && self.pack_dependencies.is_none()
-            && self.pack_preparing.is_none() && self.pack_publish.is_none()
+        self.pack_preview.is_none() && self.pack_dependencies.is_none()
     }
 
     fn mod_pack(&mut self, ui: &mut egui::Ui) {
@@ -956,125 +952,33 @@ impl GuiApp {
                     }
                 }).response.on_hover_text("Choose which mods and load order to include in the pack");
         }
-        if ui.add_enabled(self.can_make_pack(), egui::Button::new("Publish Mod Pack…")).clicked() {
-            self.open_pack_review(ui.ctx(), self.pack_profile.clone());
+        if ui.add_enabled(self.can_make_pack(), egui::Button::new(tr!("Save Mod Pack JSON…"))).clicked() {
+            self.open_pack_review(self.pack_profile.clone());
         }
     }
 
-    fn open_pack_review(&mut self, ctx: &egui::Context, profile: Option<String>) {
+    /// Opens the pack review for a saved profile, or for the enabled mods when `profile` is `None`.
+    fn open_pack_review(&mut self, profile: Option<String>) {
         match publisher_export::prepare_pack_draft(&self.state, profile.as_deref()) {
             Ok(draft) => {
                 let source = profile.map_or_else(|| "Currently enabled mods".into(), |name| format!("Profile: {name}"));
                 self.pack_preview = Some(PackPreview { source, draft, message: None });
-                self.prepare_pack_review(ctx);
             }
             Err(error) => self.notice = format!("Could not make mod pack: {error:#}"),
         }
     }
 
+    /// Draws the pack review, which saves the pack as JSON. Publisher opens that file and does the uploading.
     fn pack_review_window(&mut self, ctx: &egui::Context) {
-        use std::sync::mpsc::TryRecvError;
-
-        if let Some(task) = &self.pack_preparing {
-            match task.try_recv() {
-                Ok(result) => {
-                    self.pack_preparing = None;
-                    if let Some(preview) = &mut self.pack_preview {
-                        match result {
-                            Ok(review) => self.pack_review = Some(review),
-                            Err(error) => preview.message = Some(format!("Publisher review failed: {error:#}")),
-                        }
-                    }
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.pack_preparing = None;
-                    if let Some(preview) = &mut self.pack_preview { preview.message = Some("The pack review stopped.".into()); }
-                }
-                Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
-            }
-        }
-        if let Some(task) = &self.pack_publish {
-            match task.try_recv() {
-                Ok(Ok(message)) => {
-                    self.pack_publish_result = Some(message);
-                    self.pack_publish = None;
-                    self.pack_review = None;
-                    self.pack_preview = None;
-                }
-                Ok(Err(error)) => {
-                    self.pack_publish = None;
-                    if let Some(preview) = &mut self.pack_preview { preview.message = Some(format!("{error:#}")); }
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.pack_publish = None;
-                    if let Some(preview) = &mut self.pack_preview { preview.message = Some("The pack publisher stopped.".into()); }
-                }
-                Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
-            }
-        }
-        if let Some(report) = &self.pack_publish_result {
-            let mut close = false;
-            egui::Window::new("Pack publish result").collapsible(false).default_width(620.0).show(ctx, |ui| {
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(report).selectable(true));
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("Copy Result").clicked() {
-                        ctx.copy_text(report.clone());
-                    }
-                    close = ui.button("Done").clicked();
-                });
-            });
-            if close {
-                self.pack_publish_result = None;
-            }
-            return;
-        }
         let Some(preview) = &mut self.pack_preview else { return };
-        let checking = self.pack_preparing.is_some();
-        let publishing = self.pack_publish.is_some();
-        let mut publish = false;
         let mut close = false;
-        let mut refresh = false;
         let mut save = false;
         egui::Window::new("Review mod pack").collapsible(false).default_width(650.0).show(ctx, |ui| {
             ui.strong(&preview.source);
-            if checking { ui.label("Checking local files and the current Proton release…"); }
-            if publishing { ui.label("Publishing your pack. The first publish also builds the Linux and Windows installers."); }
             if let Some(message) = &preview.message { ui.label(message); }
-            if let Some(review) = &self.pack_review {
-                if review.no_changes {
-                    ui.strong("No changes to publish.");
-                } else if review.metadata_only {
-                    ui.strong("Release metadata changed.");
-                }
-                ui.label(format!(
-                    "{} payloads to upload ({}) · {} reused · {} install paths removed",
-                    review.uploads, library::format_size(review.upload_bytes), review.reused, review.removed.len()
-                ));
-                if review.staging_bytes != 0 {
-                    ui.label(format!("Local staging: {}", library::format_size(review.staging_bytes)));
-                }
-            }
             ui.horizontal_wrapped(|ui| {
-                if let Some(review) = &self.pack_review {
-                    if !review.no_changes {
-                        publish = ui.add_enabled(
-                            !checking && !publishing && review.files.iter().all(|(_, approval)| approval.unwrap_or(true)),
-                            egui::Button::new("Publish Pack"),
-                        ).clicked();
-                    }
-                }
-                if self.pack_review.is_none() && preview.message.is_some() {
-                    refresh = ui.add_enabled(!checking && !publishing, egui::Button::new("Retry Review")).clicked();
-                }
-                close = ui.add_enabled(!publishing, egui::Button::new("Close")).clicked();
-            });
-            ui.collapsing("Advanced", |ui| {
-                save = ui.add_enabled(!publishing, egui::Button::new("Save draft…")).clicked();
-                if ui.add_enabled(!checking && !publishing, egui::Button::new("Refresh Review")).clicked() {
-                    refresh = true;
-                }
+                save = ui.add(primary_button(ui, tr!("Save JSON…"))).clicked();
+                close = ui.button("Close").clicked();
             });
             egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                 if !preview.draft.mods().is_empty() {
@@ -1099,88 +1003,25 @@ impl GuiApp {
                         }
                     });
                 }
-                if let Some(review) = &mut self.pack_review {
-                    for path in &review.removed {
-                        ui.label(format!("Remove on update · {path}"));
+                ui.collapsing(format!("Install files ({})", preview.draft.files.len()), |ui| {
+                    for file in &preview.draft.files {
+                        ui.label(format!("{} → {}/{}", file.source.display(), file.root, file.destination));
                     }
-                    let needs_approval = review.files.iter().any(|(_, approval)| *approval == Some(false));
-                    egui::CollapsingHeader::new("Install files and executable approvals").default_open(needs_approval).show(ui, |ui| {
-                        if needs_approval && ui.add_enabled(!publishing, egui::Button::new("Approve Listed Executables")).clicked() {
-                            for (_, approval) in &mut review.files {
-                                if let Some(approved) = approval {
-                                    *approved = true;
-                                }
-                            }
-                        }
-                        for (label, approval) in &mut review.files {
-                            if let Some(approved) = approval {
-                                ui.add_enabled(!publishing, egui::Checkbox::new(approved, label.as_str()));
-                            } else {
-                                ui.label(label.as_str());
-                            }
-                        }
-                    });
-                } else {
-                    ui.collapsing(format!("Install files ({})", preview.draft.files.len()), |ui| {
-                        for file in &preview.draft.files {
-                            ui.label(format!("{} → {}/{}", file.source.display(), file.root, file.destination));
-                        }
-                    });
-                }
+                });
             });
-
         });
         if save {
             if let Some(path) = rfd::FileDialog::new().add_filter(tr!("Mod pack draft"), &["json"])
                 .set_file_name(publisher_export::PACK_DRAFT_FILENAME).save_file()
             {
                 preview.message = Some(match preview.draft.save(&path) {
-                    Ok(()) => format!("Draft saved to {}.", path.display()),
-                    Err(error) => format!("Could not save draft: {error:#}"),
+                    Ok(()) => tr!("Mod pack JSON saved to {path}. Open it in Publisher to upload the pack.", path = path.display()),
+                    Err(error) => tr!("Could not save the mod pack JSON: {error}", error = format!("{error:#}")),
                 });
             }
-        } else if publish {
-            if let Some(review) = self.pack_review.clone() {
-                preview.message = None;
-                let (sender, receiver) = std::sync::mpsc::channel();
-                self.pack_publish = Some(receiver);
-                let ctx = ctx.clone();
-                std::thread::spawn(move || {
-                    let _ = sender.send(review.publish());
-                    ctx.request_repaint();
-                });
-            }
-        } else if refresh {
-            self.prepare_pack_review(ctx);
         } else if close {
             self.pack_preview = None;
-            self.pack_review = None;
-            self.pack_preparing = None;
         }
-    }
-
-    fn prepare_pack_review(&mut self, ctx: &egui::Context) {
-        let Some(preview) = &mut self.pack_preview else { return };
-        self.pack_review = None;
-        preview.message = None;
-        let (Some(seed), Some(root)) = (std::env::var_os("BRAHMIN_PACK_SIGNING_SEED"), std::env::var_os("BRAHMIN_PACK_DRIVE_ROOT")) else {
-            preview.message = Some("Set BRAHMIN_PACK_SIGNING_SEED and BRAHMIN_PACK_DRIVE_ROOT to publish from Manager.".into());
-            return;
-        };
-        let draft = match PublisherDraft::new(&preview.draft) {
-            Ok(draft) => Arc::new(draft),
-            Err(error) => {
-                preview.message = Some(format!("Could not prepare draft for Publisher: {error:#}"));
-                return;
-            }
-        };
-        let (sender, receiver) = std::sync::mpsc::channel();
-        self.pack_preparing = Some(receiver);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(PackReview::prepare(draft, seed.into(), root));
-            ctx.request_repaint();
-        });
     }
 
     /// The Mods page's find box: typing jumps to the first mod named like the text (keeping the found one while it still matches),
@@ -2390,146 +2231,14 @@ fn text_sizes(style: &mut egui::Style) {
         (TextStyle::Monospace, FontId::new(14.5, Monospace)), (TextStyle::Heading, FontId::new(23.0, Proportional))].into();
 }
 
+/// The open pack review.
 struct PackPreview {
+    /// Where the mods came from: the enabled mods or a named profile.
     source: String,
+    /// The pack as it will be saved.
     draft: PackDraft,
+    /// Result of the last save.
     message: Option<String>,
-}
-
-struct PublisherDraft {
-    directory: PathBuf,
-}
-
-impl PublisherDraft {
-    fn new(draft: &PackDraft) -> anyhow::Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
-
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
-        let directory = std::env::temp_dir().join(format!("brahmin-pack-{}-{stamp}", std::process::id()));
-        fs::DirBuilder::new().mode(0o700).create(&directory)?;
-        let staging = Self { directory };
-        draft.save(&staging.path())?;
-        Ok(staging)
-    }
-
-    fn path(&self) -> PathBuf {
-        self.directory.join(publisher_export::PACK_DRAFT_FILENAME)
-    }
-}
-
-impl Drop for PublisherDraft {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
-    }
-}
-
-#[derive(Clone)]
-struct PackReview {
-    draft: Arc<PublisherDraft>,
-    review: Vec<u8>,
-    files: Vec<(String, Option<bool>)>,
-    seed: PathBuf,
-    root: std::ffi::OsString,
-    uploads: usize,
-    reused: usize,
-    removed: Vec<String>,
-    upload_bytes: u64,
-    staging_bytes: u64,
-    metadata_only: bool,
-    no_changes: bool,
-}
-
-#[derive(serde::Deserialize)]
-struct ReviewPayload {
-    manifest: ReviewManifest,
-    changes: ReviewChanges,
-}
-#[derive(serde::Deserialize)]
-struct ReviewManifest {
-    files: Vec<ReviewFile>,
-}
-#[derive(serde::Deserialize)]
-struct ReviewFile {
-    root: String,
-    destination: String,
-    sha256: String,
-}
-#[derive(serde::Deserialize)]
-struct ReviewChanges {
-    uploads: Vec<ReviewFile>,
-    reused: Vec<ReviewFile>,
-    removed: Vec<ReviewFile>,
-    upload_bytes: u64,
-    staging_bytes: u64,
-    metadata_only: bool,
-    no_changes: bool,
-}
-
-fn run_pack_publisher(args: &[&std::ffi::OsStr]) -> anyhow::Result<std::process::Output> {
-    for executable in ["brahmin-admin", "brahmin-admin-gui", "brahmin-admin-tui"] {
-        match std::process::Command::new(executable).args(args).output() {
-            Ok(output) => return Ok(output),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    anyhow::bail!("Install Brahmin Publisher 0.28.0 or newer.")
-}
-
-impl PackReview {
-    fn prepare(draft: Arc<PublisherDraft>, seed: PathBuf, root: std::ffi::OsString) -> anyhow::Result<Self> {
-        let draft_path = draft.path();
-        let output = run_pack_publisher(&["pack-review".as_ref(), draft_path.as_os_str(), seed.as_os_str(), &root])?;
-        anyhow::ensure!(output.status.success(), "Check Proton login, the pack Viewer link, signing seed, and Drive folder. This preview requires Brahmin Publisher 0.28.0 or newer.");
-        let ReviewPayload { manifest, changes } = serde_json::from_slice(&output.stdout)?;
-        let draft_json: serde_json::Value = serde_json::from_slice(&std::fs::read(&draft_path)?)?;
-        let sources = draft_json["files"].as_array().context("draft has no source list")?;
-        anyhow::ensure!(manifest.files.len() == sources.len(), "publisher file list does not match the draft");
-        let uploads: std::collections::BTreeSet<_> = changes.uploads.iter().map(|file| &file.sha256).collect();
-        let files = manifest.files.iter().zip(sources).map(|(file, source)| {
-            let path = &file.destination;
-            anyhow::ensure!(source["destination"] == path.as_str() && source["root"] == file.root.as_str(), "Publisher file does not match the draft: {path}");
-            let source = source["source"].as_str().context("missing pack source")?;
-            let action = if uploads.contains(&file.sha256) { "Upload" } else { "Reuse" };
-            let executable = Path::new(path).extension().and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ["dll", "exe", "asi", "com", "bat", "cmd", "ps1"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
-            Ok((format!("{action} · {source} → {}/{}", file.root, path), executable.then_some(false)))
-        }).collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(Self {
-            draft, review: output.stdout, files, seed, root,
-            uploads: changes.uploads.len(),
-            reused: changes.reused.len(),
-            removed: changes.removed.into_iter().map(|file| format!("{}/{}", file.root, file.destination)).collect(),
-            upload_bytes: changes.upload_bytes,
-            staging_bytes: changes.staging_bytes,
-            metadata_only: changes.metadata_only,
-            no_changes: changes.no_changes,
-        })
-    }
-
-    fn publish(self) -> anyhow::Result<String> {
-        let draft_path = self.draft.path();
-        let path = draft_path.with_extension("reviewed.json");
-        let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&path)?;
-        use std::io::Write;
-        let result = (|| {
-            file.write_all(&self.review)?;
-            drop(file);
-            let output = run_pack_publisher(&[
-                "pack-publish".as_ref(), draft_path.as_os_str(), path.as_os_str(), self.seed.as_os_str(), &self.root,
-            ])?;
-            if !output.status.success() {
-                let error = String::from_utf8_lossy(&output.stderr);
-                if error.contains("Review the draft again") || error.contains("files changed since review") {
-                    anyhow::bail!("The files or remote release changed. Refresh the preview before publishing.");
-                }
-                anyhow::bail!("Publishing failed. Check Proton and signing setup, then retry this review.");
-            }
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        })();
-        let _ = std::fs::remove_file(path);
-        result
-    }
 }
 
 fn window_icon() -> egui::IconData { eframe::icon_data::from_png_bytes(include_bytes!("../../share/icons/brahmin-gui-badge.png")).unwrap_or_default() }
@@ -3017,6 +2726,32 @@ mod gui_feature_tests {
         click(&mut app, graphics_tab);
         assert_eq!(app.tweak_category, Category::Graphics);
         assert_eq!(app.tweaks.as_ref().unwrap().active_preset(), Some(preset.id));
+    }
+
+    /// The pack review only saves a JSON file. Uploading belongs to Publisher, so no publish button may come back here.
+    #[test]
+    fn the_pack_review_saves_json_and_does_not_publish() {
+        let sandbox = Sandbox::new("pack-json");
+        let mut app = sandbox.app(&["Alpha"]);
+        app.open_pack_review(None);
+        assert!(app.pack_preview.is_some(), "{}", app.notice);
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        // A new window is laid out on its first frame and drawn on the next one.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 850.0))),
+                ..Default::default()
+            };
+            let output = run_test_frame(&ctx, input, |ui| app.pack_review_window(ui.ctx()));
+            texts = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()), _ => None
+            }).collect();
+        }
+        for expected in ["Save JSON…", "Close", "Alpha"] {
+            assert!(texts.iter().any(|text| text == expected), "{expected} missing from {texts:?}");
+        }
+        assert!(!texts.iter().any(|text| text.contains("Publish")), "{texts:?}");
     }
 
     #[test]
