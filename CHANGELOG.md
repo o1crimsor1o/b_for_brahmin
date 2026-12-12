@@ -3,6 +3,12 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.40.3
+
+- A profile exported for the Publisher carries each mod's NSFW mark. Before, marked mods were published as safe.
+- The export says which files are configs, so a mod update in the Downloader also keeps a player's edited `.xml`, `.cfg`, `.toml` and `.yaml` files, not only `.ini` and `.json`.
+- Profile and mod pack exports stop at a file name that Windows cannot store and say which one it is. Before, the Publisher rejected the finished file.
+
 ## 0.40.2
 
 - `make deb`, `make rpm` and `make aur` build Debian, Fedora and Arch packages of the committed checkout into `dist/`. The Arch recipe now fetches the release tag over SSH, since the repository is private.

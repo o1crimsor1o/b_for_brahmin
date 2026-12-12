@@ -1,3 +1,10 @@
+b-for-brahmin (0.40.3+local1) unstable; urgency=medium
+
+  * Send NSFW marks and file kinds to the Publisher, and refuse to export
+    file names that Windows cannot store.
+
+ -- o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com>  Sat, 12 Dec 2026 13:31:04 -0500
+
 b-for-brahmin (0.40.2+local1) unstable; urgency=medium
 
   * Package the desktop and terminal programs together.

@@ -30,6 +30,8 @@ struct ExportMod {
     enabled: bool,
     load_order: u32,
     ini_list: Option<&'static str>,
+    /// Whether the mod is marked NSFW here. The publisher cannot tell a missing value from "safe".
+    nsfw: bool,
     files: Vec<ExportFile>,
 }
 
@@ -38,13 +40,47 @@ struct ExportFile {
     relative_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     destination: Option<String>,
+    /// `archive`, `config` or `other`. Updates keep a player's edited copy of a `config` file.
+    kind: &'static str,
+}
+
+/// Classify an exported file for the publisher's update policy.
+fn file_kind(path: &Path) -> &'static str {
+    let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
+    match extension.as_str() {
+        "ba2" => "archive",
+        "ini" | "json" | "jsonc" | "xml" | "cfg" | "toml" | "yaml" | "yml" => "config",
+        _ => "other",
+    }
+}
+
+/// Refuse a path that Windows cannot store. Packs and catalogs built on Linux are installed there, and the
+/// publisher rejects the whole export for one such name. Keep these rules in step with `is_relative_path` in the
+/// downloader's `brahmin-core/src/manifest.rs`.
+fn ensure_windows_path(path: &str) -> Result<()> {
+    for name in path.split('/') {
+        let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_uppercase();
+        let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|port| {
+                matches!(port, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            });
+        ensure!(
+            !device
+                && !name.is_empty()
+                && !name.ends_with([' ', '.'])
+                && !name.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
+                && !name.chars().any(char::is_control),
+            "{path:?} cannot be used on Windows. Rename {name:?} in the mod library, then export again."
+        );
+    }
+    Ok(())
 }
 
 fn portable(path: &Path) -> Result<String> {
     crate::validate_relative(path)?;
-    path.to_str()
-        .map(str::to_owned)
-        .context("export paths must be UTF-8")
+    let path = path.to_str().context("export paths must be UTF-8")?;
+    ensure_windows_path(path)?;
+    Ok(path.to_owned())
 }
 
 fn profile_mods(state: &State, name: &str) -> Result<Vec<crate::ModEntry>> {
@@ -97,6 +133,7 @@ pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) ->
                 })?)?;
                 let destination = portable(&destination)?;
                 Ok(ExportFile {
+                    kind: file_kind(&source),
                     destination: (destination != relative_path).then_some(destination),
                     relative_path,
                 })
@@ -107,6 +144,7 @@ pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) ->
             ArchiveList::Archive2 => "sResourceArchive2List",
         });
         mods.push(ExportMod {
+            nsfw: state.nsfw_mods.contains(&entry.name),
             id,
             name: entry.name,
             enabled: entry.enabled,
@@ -175,6 +213,7 @@ impl Serialize for OrderedModFiles {
 fn add_pack_source(files: &mut BTreeMap<String, PackSource>, source: &Path, destination: String) -> Result<String> {
     use std::collections::btree_map::Entry;
 
+    ensure_windows_path(&destination)?;
     let key = destination.to_uppercase();
     let source = source.canonicalize()?;
     match files.entry(key.clone()) {
@@ -308,6 +347,17 @@ pub fn prepare_pack_draft(state: &State, profile: Option<&str>) -> Result<PackDr
 mod tests {
     use super::*;
     use crate::{test_util::TempDir, ModEntry, Profile};
+
+    /// The publisher refuses these names, so the export has to fail first and say which file it is.
+    #[test]
+    fn refuses_names_that_windows_cannot_store() {
+        for path in ["cfg/what?.json", "nul.ini", "COM1", "cfg/name.", "a/ /b"] {
+            assert!(ensure_windows_path(path).is_err(), "{path}");
+        }
+        for path in ["cfg/a.json", "Data/Better Inventory.ba2", "console.txt", "COM10.ini"] {
+            ensure_windows_path(path).unwrap();
+        }
+    }
 
     #[test]
     fn exports_shared_dependency_once_and_keeps_it_for_standard_consumers() -> Result<()> {
@@ -456,6 +506,7 @@ mod tests {
             settings: None,
             branch: None,
         });
+        state.nsfw_mods.insert("Second".into());
         let output = temp.path().join(FILENAME);
         export_to(&state, &temp.path().join("state.json"), "Rotation", &output)?;
         let payload: serde_json::Value = serde_json::from_slice(&std::fs::read(output)?)?;
@@ -465,6 +516,10 @@ mod tests {
             payload["mods"][0]["files"][0]["destination"],
             "MCM/options.ini"
         );
+        assert_eq!(payload["mods"][0]["nsfw"], true);
+        assert_eq!(payload["mods"][0]["files"][0]["kind"], "config");
+        assert_eq!(payload["mods"][1]["nsfw"], false);
+        assert_eq!(payload["mods"][1]["files"][0]["kind"], "archive");
         assert_eq!(payload["mods"][1]["load_order"], 2);
         assert_eq!(payload["mods"][1]["enabled"], true);
         state.pack_dependencies.push(crate::pack_dependencies::Bundle {

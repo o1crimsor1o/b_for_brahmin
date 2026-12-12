@@ -113,7 +113,7 @@ Open **Mods → Profiles** and choose **Create group from profile** to put the p
 
 To send a profile to the downloader's publisher, choose **More → Export for Publisher profile import…** on the profile row, or highlight it and press **X** in the TUI.
 Import the resulting `b_for_brahmin_export.json` in the publisher. The
-export carries the mod list, enabled flags, and saved order. The publisher
+export carries the mod list, enabled flags, NSFW marks, and saved order. The publisher
 reads mod files from the same library or a copy with the same layout.
 
 ![Desktop Profiles page showing Create group from profile and Profile groups on the Daily play profile](docs/screenshots/profiles.png)

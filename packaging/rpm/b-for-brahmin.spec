@@ -1,5 +1,5 @@
 Name:           b-for-brahmin
-Version:        0.40.2
+Version:        0.40.3
 Release:        1%{?dist}
 Summary:        Fallout 76 mod manager and tools for Linux
 License:        MIT
@@ -61,5 +61,8 @@ cargo test --frozen --all-targets
 %{_mandir}/man1/b-for-brahmin-tui.1*
 
 %changelog
+* Sat Dec 12 2026 o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com> - 0.40.3-1
+- Send NSFW marks and file kinds to the Publisher.
+
 * Thu Dec 03 2026 o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com> - 0.40.2-1
 - Package the desktop and terminal programs together.
