@@ -3,6 +3,10 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## Unreleased
+
+- The Arch recipe clones over HTTPS, so building from GitHub no longer needs an SSH key.
+
 ## 0.41.0
 
 - **Publish Mod Pack** is now **Save Mod Pack JSON…**. Manager reviews the pack and saves it as a JSON file, and Publisher opens that file to upload it. Manager no longer contacts Proton Drive or reads the `BRAHMIN_PACK_*` settings.
