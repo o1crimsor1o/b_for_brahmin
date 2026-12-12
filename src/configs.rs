@@ -5,8 +5,16 @@ use crate::{activity, safe_files::Folder, tr};
 use anyhow::{Context, Result};
 use std::{collections::HashSet, ops::Range, path::Path, time::{SystemTime, UNIX_EPOCH}};
 
+/// Configuration file format used for validation and highlighting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Ini, Json, Xml }
+pub enum Kind {
+    /// INI sections and key-value assignments.
+    Ini,
+    /// JSON or JSON5 data.
+    Json,
+    /// XML document.
+    Xml,
+}
 /// The kind of a config file by its extension: `.ini` and `.cfg` are INI, `.json` and `.jsonc` use JSON with optional comments, and `.xml` is XML; anything else is not edited here.
 pub fn kind_of(path: &Path) -> Option<Kind> {
     let extension = path.extension()?.to_string_lossy().to_ascii_lowercase();
@@ -15,8 +23,16 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
 
 /// Something wrong in a config file: the line (from 1), what is wrong, and whether it is an error (the file is not saved) or a warning.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Problem { pub line: usize, pub message: String, pub error: bool }
+pub struct Problem {
+    /// One-based line number associated with the issue.
+    pub line: usize,
+    /// Message describing the issue.
+    pub message: String,
+    /// Whether the issue is an error that blocks a save.
+    pub error: bool,
+}
 impl Problem {
+    /// Format the issue with its line number.
     pub fn text(&self) -> String { tr!("line {line}: {message}", line = self.line, message = self.message) }
 }
 
@@ -114,7 +130,26 @@ pub(crate) fn parse_jsonc(text: &str) -> std::result::Result<serde_json::Value, 
 
 /// What a piece of a line is, for coloring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Token { Plain, Section, Key, Value, Comment, Text, Number, Literal, Punctuation }
+pub enum Token {
+    /// Unclassified text.
+    Plain,
+    /// INI section heading.
+    Section,
+    /// Property name or INI key.
+    Key,
+    /// INI assignment value.
+    Value,
+    /// Comment text.
+    Comment,
+    /// Quoted string content.
+    Text,
+    /// Numeric literal.
+    Number,
+    /// Boolean or null literal.
+    Literal,
+    /// Structural punctuation.
+    Punctuation,
+}
 
 /// The pieces of one line (byte ranges, covering it all) for coloring.
 pub fn highlight(kind: Kind, line: &str) -> Vec<(Range<usize>, Token)> {

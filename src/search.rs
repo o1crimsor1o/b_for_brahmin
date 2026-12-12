@@ -1,11 +1,29 @@
 //! Narrowing a long list by typed text, the same way in both frontends: the text is split into words, and a row is shown when it
 //! contains every word, ignoring case. [`Filter`] keeps the positions of the shown rows, worked out once when the text or the list
-//! changes rather than on every frame, so an archive with hundreds of thousands of entries stays quick to draw.
+//! changes rather than on every frame, so an archive with hundreds of thousands of entries stays quick to draw. [`find`] and [`find_next`]
+//! jump to a matching row instead, for lists that stay whole, such as the mods in load order.
 
 /// Whether `text` contains every word of `query`, ignoring case. An empty query matches everything.
 pub fn matches(query: &str, text: &str) -> bool {
     let text = text.to_lowercase();
     query.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
+}
+
+/// Jumping to a row by typed text instead of hiding the others: the position of the first row matching `query`, searching from `start`
+/// (included) towards the end when `forward`, else towards the top, and wrapping round. `None` for blank text, an empty list or no match.
+pub fn find<S: AsRef<str>>(query: &str, rows: &[S], start: usize, forward: bool) -> Option<usize> {
+    let len = rows.len();
+    if query.trim().is_empty() || len == 0 { return None; }
+    let start = start.min(len - 1);
+    (0..len).map(|step| if forward { (start + step) % len } else { (start + len - step) % len }).find(|&at| matches(query, rows[at].as_ref()))
+}
+
+/// The match after `current` (before it when not `forward`), wrapping round; `current` itself when it is the only one.
+pub fn find_next<S: AsRef<str>>(query: &str, rows: &[S], current: usize, forward: bool) -> Option<usize> {
+    let len = rows.len();
+    if len == 0 { return None; }
+    let current = current.min(len - 1);
+    find(query, rows, if forward { (current + 1) % len } else { (current + len - 1) % len }, forward)
 }
 
 /// A query and the positions in the list (in list order) of the rows it shows. With no query every row is shown and no positions are
@@ -14,7 +32,9 @@ pub fn matches(query: &str, text: &str) -> bool {
 pub struct Filter { query: String, shown: Option<Vec<usize>> }
 
 impl Filter {
+    /// Return the filter's current query.
     pub fn query(&self) -> &str { &self.query }
+    /// Whether the filter keeps a separate list of matching row positions.
     pub fn is_active(&self) -> bool { self.shown.is_some() }
     /// How many rows of a list of `len` are shown.
     pub fn count(&self, len: usize) -> usize { self.shown.as_ref().map_or(len, Vec::len) }
@@ -55,6 +75,23 @@ mod tests {
         assert!(matches("TEX dds", "Textures/Armor/Plate.DDS"));
         assert!(!matches("tex nif", "Textures/Armor/Plate.dds"));
         assert!(matches("ÄRM", "rüstung/ärmel.nif"), "case folding is not limited to ASCII");
+    }
+
+    #[test]
+    fn find_jumps_to_the_next_or_previous_match_and_wraps() {
+        let rows = ["Better Inventory", "Perk Loadout", "better map", "Clean HUD"];
+        assert_eq!(find("better", &rows, 0, true), Some(0), "the start row itself counts");
+        assert_eq!(find("better", &rows, 1, true), Some(2));
+        assert_eq!(find("BETTER", &rows, 3, true), Some(0), "wraps to the top");
+        assert_eq!(find("better", &rows, 1, false), Some(0));
+        assert_eq!(find("better", &rows, 0, false), Some(0));
+        assert_eq!((find_next("better", &rows, 0, true), find_next("better", &rows, 2, true)), (Some(2), Some(0)), "the next match, wrapping to the top");
+        assert_eq!((find_next("better", &rows, 2, false), find_next("better", &rows, 0, false)), (Some(0), Some(2)), "the previous match, wrapping to the bottom");
+        assert_eq!(find_next("perk", &rows, 1, true), Some(1), "the only match stays selected");
+        assert_eq!(find_next("x", &[] as &[&str], 0, true), None);
+        assert_eq!(find("map better", &rows, 0, true), Some(2), "every word, in any order");
+        assert_eq!(find("better", &rows, 99, true), Some(0), "a start past the end is the last row");
+        assert_eq!((find("nothing", &rows, 0, true), find("  ", &rows, 0, true), find("a", &[] as &[&str], 0, true)), (None, None, None));
     }
 
     #[test]

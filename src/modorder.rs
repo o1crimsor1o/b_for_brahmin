@@ -8,12 +8,26 @@ use anyhow::{Context, Result};
 
 /// The ways to reorder from a button or a key. Frontends `match` on this without a wildcard arm, so a new action cannot be forgotten.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OrderAction { Up, Down, ToTop, ToBottom, EnabledToTop }
+pub enum OrderAction {
+    /// Move the selected mod one row earlier.
+    Up,
+    /// Move the selected mod one row later.
+    Down,
+    /// Move the selected mod to the start of the list.
+    ToTop,
+    /// Move the selected mod to the end of the list.
+    ToBottom,
+    /// Place enabled mods before disabled mods.
+    EnabledToTop,
+}
 impl OrderAction {
+    /// Reorder actions in interface menu order.
     pub const ALL: [OrderAction; 5] = [OrderAction::Up, OrderAction::Down, OrderAction::ToTop, OrderAction::ToBottom, OrderAction::EnabledToTop];
+    /// Return the localized action label.
     pub fn label(self) -> &'static str {
         match self { Self::Up => tr!("Move up"), Self::Down => tr!("Move down"), Self::ToTop => tr!("Move to top"), Self::ToBottom => tr!("Move to bottom"), Self::EnabledToTop => tr!("Enabled mods to top") }
     }
+    /// Explain how the action changes load order.
     pub fn hint(self) -> &'static str {
         match self {
             Self::Up => tr!("One step earlier in the load order"),
@@ -23,14 +37,18 @@ impl OrderAction {
             Self::EnabledToTop => tr!("Move every enabled mod to the top, keeping their order, so the list is one continuous run of enabled mods"),
         }
     }
+    /// Return the action's position in the menu.
     pub fn index(self) -> usize { match self { Self::Up => 0, Self::Down => 1, Self::ToTop => 2, Self::ToBottom => 3, Self::EnabledToTop => 4 } }
 }
 
+/// Result of requesting a mod reorder.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Outcome {
+    /// Message describing the outcome.
     pub message: String,
     /// Where the mod you acted on is now (the list is renumbered 1 to n, so its load order is `index + 1`).
     pub index: usize,
+    /// Whether the order actually changed.
     pub changed: bool,
 }
 
@@ -47,6 +65,7 @@ pub fn normalize(mods: &mut [ModEntry]) {
     });
     renumber(mods);
 }
+/// Rewrite one-based load-order values from the slice order.
 pub fn renumber(mods: &mut [ModEntry]) { for (position, entry) in mods.iter_mut().enumerate() { entry.load_order = position + 1; } }
 
 fn identity(entry: &ModEntry) -> (&str, &std::path::Path) { (entry.name.as_str(), entry.source.as_path()) }

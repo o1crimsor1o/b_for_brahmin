@@ -10,6 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 
+/// Select which overlaps the conflict browser shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     /// Contents differ or could not be compared.
@@ -20,15 +21,20 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Return the localized tab label.
     pub fn label(self) -> &'static str { match self { Self::Differs => tr!("Differs"), Self::Identical => tr!("Identical (harmless)") } }
+    /// Switch between the two conflict categories.
     pub fn other(self) -> Self { match self { Self::Differs => Self::Identical, Self::Identical => Self::Differs } }
+    /// Whether this conflict belongs on the tab.
     pub fn holds(self, conflict: &Conflict) -> bool { conflict.status.is_harmless() == (self == Self::Identical) }
 }
 
 /// The list, the tab, the selected overlap and the mod chosen to become the winner.
 #[derive(Clone, Debug, Default)]
 pub struct ConflictBrowser {
+    /// All conflicts from the last scan.
     pub all: Vec<Conflict>,
+    /// Current filter tab.
     pub tab: Tab,
     /// Index into [`ConflictBrowser::visible`].
     pub selected: usize,
@@ -47,14 +53,18 @@ impl ConflictBrowser {
     /// Overlaps with differing or unknown contents, and identical ones.
     pub fn counts(&self) -> (usize, usize) { deploy::conflict_counts(&self.all) }
 
+    /// Return the conflicts that belong on the selected tab.
     pub fn visible(&self) -> Vec<&Conflict> { self.all.iter().filter(|conflict| self.tab.holds(conflict)).collect() }
 
+    /// Return the selected conflict in the filtered list, if present.
     pub fn current(&self) -> Option<&Conflict> { self.visible().get(self.selected).copied() }
 
+    /// Change the filter tab and reset the selection.
     pub fn set_tab(&mut self, tab: Tab) {
         if self.tab != tab { self.tab = tab; self.selected = 0; self.candidate = 0; }
     }
 
+    /// Move the selected conflict by a signed row offset.
     pub fn move_selection(&mut self, delta: isize) {
         let count = self.visible().len();
         if count == 0 { self.selected = 0; return; }
@@ -68,12 +78,14 @@ impl ConflictBrowser {
         match self.current() { Some(conflict) => candidates_of(conflict), None => Vec::new() }
     }
 
+    /// Move the candidate selection by a signed offset.
     pub fn move_candidate(&mut self, delta: isize) {
         let count = self.candidates().len();
         if count == 0 { self.candidate = 0; return; }
         self.candidate = self.candidate.saturating_add_signed(delta).min(count - 1);
     }
 
+    /// Return the selected candidate's mod name, if present.
     pub fn candidate_name(&self) -> Option<String> { self.candidates().get(self.candidate).cloned() }
 
     /// One line for the status bar.

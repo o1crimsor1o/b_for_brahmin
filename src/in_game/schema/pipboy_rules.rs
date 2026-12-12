@@ -1,3 +1,5 @@
+//! Shared and action-specific fields for Pip-Boy drop and consume rules.
+
 use super::{Definition, Kind};
 
 #[derive(Clone, Copy)]

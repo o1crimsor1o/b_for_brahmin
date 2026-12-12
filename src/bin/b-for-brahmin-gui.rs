@@ -1,3 +1,6 @@
+//! Desktop frontend for the shared mod manager.
+//! Owns egui state and interaction and delegates filesystem operations to the library.
+
 use egui::{Color32, RichText};
 use anyhow::Context;
 use fs2::FileExt;
@@ -30,6 +33,9 @@ struct GuiApp {
     ba2_mod: Option<String>, ba2_entries: Vec<String>, pack_mod_index: usize,
     /// The search over the listed archive's entries, the text of the open search picker, and the search over bundles.
     ba2_filter: search::Filter, pick_query: String, bundle_query: String,
+    /// The text typed into the Mods page's find box, the mod it found (by name, so reordering keeps it), and whether the list still
+    /// has to scroll to that mod.
+    mod_find: String, mod_found: Option<String>, scroll_to_found: bool,
     /// The mod whose entries `ba2_entries` lists, and the text entry open in the editor (its name and the text being edited).
     ba2_listed: Option<String>, ba2_edit: Option<(String, String)>,
     /// The previewed texture, its uploaded copy for the current view, how it is shown, and the sound player.
@@ -95,7 +101,7 @@ impl GuiApp {
         Self { state, state_file, _state_lock: state_lock, page: Feature::Dashboard, notice: tr!("Ready — shared state loaded").into(), group_name: String::new(), profile_name: String::new(), confirm_delete_profile: None, renaming_profile: None, health: Vec::new(), drag_mod: None, row_handles: Vec::new(), ini_text: String::new(), rename_text: String::new(), group_member_filter: String::new(), group_members: None, confirm_profile_group: None, profile_groups: None, editing_group: None, ini_is_custom: true, ini_loaded: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(),
             pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_hex: String::new(),
-            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_preview: None, pack_review: None, pack_publish_result: None, pack_profile: None, pack_preparing: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
+            themes, theme_warnings, edit_theme: None, theme_name: String::new(), applied_theme: None, ba2_mod: None, ba2_entries: Vec::new(), ba2_filter: search::Filter::default(), pick_query: String::new(), bundle_query: String::new(), mod_find: String::new(), mod_found: None, scroll_to_found: false, pack_mod_index: 0, ba2_listed: None, ba2_edit: None, ba2_preview: None, ba2_mesh: None, mesh_texture: None, ba2_anim: None, anim_texture: None, preview_texture: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), conflicts: ConflictBrowser::default(), backup_entries: Vec::new(), backup_index: 0, pending_restore: None, add_into: String::new(), activity: Vec::new(), settings: Vec::new(), pending_setting: None, bundle_name: String::new(), bundle_pick: None, pending_dissolve: None, pending_remove: None, mod_sizes: library::SizeCache::default(), fonts_for: None, downloads: Vec::new(), mod_details: None, logo: None, pack_preview: None, pack_review: None, pack_publish_result: None, pack_profile: None, pack_preparing: None, pack_publish: None, pack_dependencies: None, attach: None, config_edit: None, config_tabs: ConfigTabs::default(), brahmin_walk: Vec::new(), backup_marked: Default::default(), confirm_delete_backups: false, backup_total: 0 }
     }
     fn bootstrap_ini_mods(&mut self) {
         let Some(data_dir) = self.state_file.parent() else { return; };
@@ -1177,6 +1183,28 @@ impl GuiApp {
         });
     }
 
+    /// The Mods page's find box: typing jumps to the first mod named like the text (keeping the found one while it still matches),
+    /// Enter or the arrows go to the next or previous match. The list stays whole; the found mod is highlighted and scrolled to.
+    fn mod_find_bar(&mut self, ui: &mut egui::Ui) {
+        let names: Vec<&str> = self.state.mods.iter().map(|entry| entry.name.as_str()).collect();
+        let current = self.mod_found.as_deref().and_then(|found| names.iter().position(|name| *name == found));
+        let warn = self.warn_color();
+        let mut target = None;
+        ui.horizontal_wrapped(|ui| {
+            let field = ui.add(egui::TextEdit::singleline(&mut self.mod_find).id(egui::Id::unique("mod-find")).hint_text(tr!("Find a mod by name")).desired_width(toolbar_field_width(ui)));
+            if field.changed() { target = Some(search::find(&self.mod_find, &names, current.unwrap_or(0), true)); }
+            let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if entered { field.request_focus(); }
+            let searching = !self.mod_find.trim().is_empty();
+            if ui.add_enabled(searching, egui::Button::new("▲")).on_hover_text(tr!("Previous match")).clicked() { target = Some(search::find_next(&self.mod_find, &names, current.unwrap_or(0), false)); }
+            if ui.add_enabled(searching, egui::Button::new("▼")).on_hover_text(tr!("Next match (Enter)")).clicked() || (entered && searching) { target = Some(match current { Some(at) => search::find_next(&self.mod_find, &names, at, true), None => search::find(&self.mod_find, &names, 0, true) }); }
+            if searching && current.is_none() && target.is_none() { ui.label(RichText::new(tr!("No mod is named like that")).color(warn)); }
+        });
+        if let Some(found) = target {
+            self.mod_found = found.map(|at| names[at].to_string());
+            self.scroll_to_found = found.is_some();
+        }
+    }
     fn mods(&mut self, ui: &mut egui::Ui) {
         enum Request { Action(OrderAction, usize), Drop { from: usize, to: usize } }
         section_heading(ui, tr!("Mods"), |_| ());
@@ -1250,6 +1278,7 @@ impl GuiApp {
         ui.separator();
         let index_list_chars = index_file_list_line_chars_for_prefix(self.state.prefix.as_deref());
         ui.label(tr!("Fallout76Custom.ini • sResourceIndexFileList line: {index_list_chars} characters (including key)", index_list_chars));
+        self.mod_find_bar(ui);
         let mut remove_index = None;
         let mut add_request: Option<(usize, Vec<PathBuf>)> = None;
         let mut replace_request: Option<(usize, bool)> = None;
@@ -1284,7 +1313,11 @@ impl GuiApp {
                         }
                     });
                     let hover = match bundles::bundle_of(&self.state, &self.state.mods[index].name) { Some(bundle) => tr!("In the bundle {name}. Click for details", name = bundle.name).to_string(), None => tr!("Click for what this mod contains and overrides").to_string() };
-                    if ui.link(&self.state.mods[index].name).on_hover_text(hover).clicked() { details_request = Some(index); }
+                    let found = self.mod_found.as_deref() == Some(self.state.mods[index].name.as_str());
+                    let name_text = if found { RichText::new(&self.state.mods[index].name).strong().background_color(ui.visuals().selection.bg_fill) } else { RichText::new(&self.state.mods[index].name) };
+                    let link = ui.link(name_text).on_hover_text(hover);
+                    if link.clicked() { details_request = Some(index); }
+                    if found && self.scroll_to_found { link.scroll_to_me(Some(egui::Align::Center)); self.scroll_to_found = false; }
                     let source = self.state.mods[index].source.clone();
                     let size = self.mod_sizes.mod_size(&self.state, &self.state.mods[index]);
                     let label = ui.label(size.map(library::format_size).unwrap_or_else(|| "—".into()));
@@ -2749,6 +2782,24 @@ mod gui_feature_tests {
         let started = std::time::Instant::now();
         for _ in 0..3 { let _ = run_test_frame(&ctx, egui::RawInput::default(), |ui| { egui::CentralPanel::default().show(ui, |ui| app.show(ui, Feature::Archives)); }); }
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "three frames took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn the_mods_find_box_jumps_to_matching_mods_and_enter_goes_to_the_next() {
+        let sandbox = Sandbox::new("find-mod");
+        let (mut app, mut headless) = laid_out(&["Perk Loadout", "Better Inventory", "Clean HUD", "Better Map"], &sandbox);
+        let enter = || egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        headless.ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("mod-find")));
+        headless.frame(&mut app, vec![]);
+        headless.frame(&mut app, vec![egui::Event::Text("better".into())]);
+        assert_eq!((app.mod_find.as_str(), app.mod_found.as_deref()), ("better", Some("Better Inventory")), "typing jumps to the first match");
+        headless.frame(&mut app, vec![enter()]);
+        assert_eq!(app.mod_found.as_deref(), Some("Better Map"), "Enter goes to the next match");
+        headless.frame(&mut app, vec![enter()]);
+        assert_eq!(app.mod_found.as_deref(), Some("Better Inventory"), "and wraps round, keeping the focus in the box");
+        assert_eq!(order(&app), "Perk Loadout Better Inventory Clean HUD Better Map", "finding never reorders or hides mods");
+        headless.frame(&mut app, vec![egui::Event::Text(" zzz".into())]);
+        assert_eq!(app.mod_found, None, "no match clears the highlight");
     }
 
     fn order(app: &GuiApp) -> String { app.state.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(" ") }

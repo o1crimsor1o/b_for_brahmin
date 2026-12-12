@@ -3,16 +3,41 @@
 //! from one frontend must be listed in [`EXCEPTIONS`] with a reason, and a test checks the list stays honest.
 
 use crate::tr;
+/// Interface in which a feature can appear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Frontend { Tui, Gui }
-impl Frontend { pub fn name(self) -> &'static str { match self { Self::Tui => "TUI", Self::Gui => "GUI" } } }
+pub enum Frontend {
+    /// Terminal interface.
+    Tui,
+    /// Desktop graphical interface.
+    Gui,
+}
+impl Frontend {
+    /// Return the short interface name used in diagnostics.
+    pub fn name(self) -> &'static str { match self { Self::Tui => "TUI", Self::Gui => "GUI" } }
+}
 
+/// Navigation section containing related feature pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section { Dashboard, Mods, System, InGame, Settings, About }
+pub enum Section {
+    /// Overview and current status.
+    Dashboard,
+    /// Mod inventory and related management pages.
+    Mods,
+    /// Game and manager maintenance pages.
+    System,
+    /// Editors for in-game mod configuration.
+    InGame,
+    /// Manager preferences.
+    Settings,
+    /// Application and build information.
+    About,
+}
 
 impl Section {
+    /// Navigation sections in display order.
     pub const ALL: [Self; 6] = [Self::Dashboard, Self::Mods, Self::System, Self::InGame, Self::Settings, Self::About];
 
+    /// Return the localized heading of the section.
     pub fn name(self) -> &'static str {
         match self {
             Self::System => tr!("Game config (system)"),
@@ -20,6 +45,7 @@ impl Section {
         }
     }
 
+    /// Return the pages in this section in navigation order.
     pub fn pages(self) -> &'static [Feature] {
         use Feature::*;
         match self {
@@ -33,8 +59,42 @@ impl Section {
     }
 }
 
+/// A page supported by one or both frontends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Feature { Dashboard, Mods, Groups, Profiles, Tweaks, Pipboy, Themes, IniEditor, Archives, Conflicts, Backups, Activity, Settings, Bundles, About, InGame }
+pub enum Feature {
+    /// Overview of the current setup.
+    Dashboard,
+    /// Installed mods and deployment controls.
+    Mods,
+    /// Named groups of mods.
+    Groups,
+    /// Saved mod and game setups.
+    Profiles,
+    /// Game INI tweaks.
+    Tweaks,
+    /// Pip-Boy and HUD colors.
+    Pipboy,
+    /// Interface palettes.
+    Themes,
+    /// Raw game INI editor.
+    IniEditor,
+    /// Archive browser and previews.
+    Archives,
+    /// Overlapping files and load-order resolution.
+    Conflicts,
+    /// Backup browser and restore controls.
+    Backups,
+    /// Recent operation history.
+    Activity,
+    /// Manager preferences and upkeep actions.
+    Settings,
+    /// Loose-file archive bundles.
+    Bundles,
+    /// Application and build information.
+    About,
+    /// Editors for installed mod configuration.
+    InGame,
+}
 
 impl Feature {
     /// Every feature, in navigation order.
@@ -47,12 +107,14 @@ impl Feature {
         Feature::About, Feature::Activity,
     ];
 
+    /// Return the localized page title.
     pub fn title(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard", Self::Mods => "Mods", Self::Groups => "Groups", Self::Profiles => "Profiles", Self::Tweaks => "Tweaks", Self::Pipboy => "Pip-Boy",
             Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings", Self::Bundles => "Bundles", Self::About => "About", Self::InGame => "In-game config",
         }
     }
+    /// Return the localized short description of the page.
     pub fn summary(self) -> &'static str {
         match self {
             Self::Dashboard => tr!("Game, prefix and deployment status with a health check"),
@@ -84,11 +146,13 @@ impl Feature {
         };
         crate::i18n::text(key, self.title())
     }
+    /// Return the page's navigation section.
     pub fn section(self) -> Section {
         Section::ALL.into_iter().find(|section| section.pages().contains(&self)).expect("every feature has a section")
     }
     /// Whether a frontend offers this feature at all (see [`EXCEPTIONS`]).
     pub fn available(self, frontend: Frontend) -> bool { !EXCEPTIONS.iter().any(|(feature, missing_from, _)| *feature == self && *missing_from == frontend) }
+    /// List the pages available in the requested frontend.
     pub fn for_frontend(frontend: Frontend) -> Vec<Feature> { Feature::ALL.into_iter().filter(|feature| feature.available(frontend)).collect() }
 }
 

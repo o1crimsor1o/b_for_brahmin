@@ -5,17 +5,33 @@ use crate::tr;
 use crate::{archive, archive_list_key, ba2, custom_ini_path, deploy, features::Feature, ini_docs::{IniDocs, IniTarget}, ordered_ba2_aliases, validate_relative, ArchiveList, DeployedFile, State};
 use std::{collections::HashSet, fs, io, path::Path};
 
+/// Severity of one health finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level { Ok, Info, Warn, Error }
+pub enum Level {
+    /// Check completed successfully.
+    Ok,
+    /// Informational finding.
+    Info,
+    /// Condition that deserves attention.
+    Warn,
+    /// Problem counted as a health-check error.
+    Error,
+}
 impl Level {
+    /// All severity levels in ascending order.
     pub const ALL: [Level; 4] = [Level::Ok, Level::Info, Level::Warn, Level::Error];
+    /// Return the short severity label used in output.
     pub fn label(self) -> &'static str { match self { Self::Ok => "OK", Self::Info => "INFO", Self::Warn => "WARN", Self::Error => "ERROR" } }
 }
 
+/// Diagnostic result from one manager health check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
+    /// Severity of the result.
     pub level: Level,
+    /// Short name of the check or issue.
     pub title: String,
+    /// Details describing the observed result.
     pub detail: String,
     /// The page where this is looked at or fixed, if there is one.
     pub goto: Option<Feature>,
@@ -28,15 +44,22 @@ impl Finding {
 /// How much to check. `Cheap` skips the slow parts (reading every BA2 and comparing archive contents for conflicts), so it can run after
 /// every deploy; `Full` is what startup and the refresh button use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scan { Full, Cheap }
+pub enum Scan {
+    /// Include checks that may read or hash deployed content.
+    Full,
+    /// Use the lower-cost checks for recurring UI updates.
+    Cheap,
+}
 
 const MIB: u64 = 1024 * 1024;
 const LARGE_BA2_BYTES: u64 = 128 * MIB;
 const MAX_BA2_BYTES: u64 = 4 * 1024 * MIB;
 
+/// Return the number of errors and warnings, in that order.
 pub fn counts(findings: &[Finding]) -> (usize, usize) {
     (findings.iter().filter(|item| item.level == Level::Error).count(), findings.iter().filter(|item| item.level == Level::Warn).count())
 }
+/// Format the error and warning totals for display.
 pub fn summary(findings: &[Finding]) -> String { let (errors, warnings) = counts(findings); tr!("{errors} error(s), {warnings} warning(s)", errors, warnings) }
 
 /// The findings as text, one per line, and an exit status for scripts: 1 when any is an error, else 0.
@@ -46,6 +69,7 @@ pub fn report(findings: &[Finding]) -> (String, i32) {
     (text + &summary(findings) + "\n", i32::from(errors > 0))
 }
 
+/// Collect health findings for the requested scan depth.
 pub fn check(state: &State, state_file: &Path, scan: Scan) -> Vec<Finding> {
     let mut findings = Vec::new();
     environment(state, &mut findings);

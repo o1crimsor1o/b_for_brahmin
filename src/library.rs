@@ -60,12 +60,14 @@ pub(crate) fn mod_sources<'a>(state: &'a State, entry: &'a ModEntry) -> impl Ite
     std::iter::once(entry.source.as_path()).chain(crate::attached::of(state, &entry.name).iter().map(|file| file.source.as_path()))
 }
 
+/// Reuse a cached directory total this long if its modification time matches.
 pub const MOD_SIZE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Read file lengths directly. Briefly cache directory totals to avoid walking loose mods every frame.
 #[derive(Debug, Default)]
 pub struct SizeCache(std::collections::HashMap<PathBuf, (Option<SystemTime>, std::time::Instant, Option<u64>)>);
 impl SizeCache {
+    /// Return the cached size in bytes, refreshing the entry when due.
     pub fn get(&mut self, source: &Path) -> Option<u64> {
         let metadata = fs::metadata(source).ok()?;
         if metadata.is_file() { return Some(metadata.len()); }
@@ -81,10 +83,12 @@ impl SizeCache {
         size
     }
 
+    /// Report the mod size including the relevant attached files.
     pub fn mod_size(&mut self, state: &State, entry: &ModEntry) -> Option<u64> {
         mod_sources(state, entry).try_fold(0u64, |total, source| total.checked_add(self.get(source)?))
     }
 
+    /// Invalidate all cached sizes.
     pub fn clear(&mut self) { self.0.clear(); }
 }
 
@@ -99,7 +103,12 @@ pub fn format_size(bytes: u64) -> String {
 
 /// What an operation added to the library, and a line for the status bar.
 #[derive(Debug)]
-pub struct Added { pub names: Vec<String>, pub message: String }
+pub struct Added {
+    /// Names of the newly registered entries.
+    pub names: Vec<String>,
+    /// Message describing the import result.
+    pub message: String,
+}
 
 /// A hidden folder in the library that is removed on drop unless its contents were moved out.
 struct Staging(PathBuf);
@@ -381,8 +390,14 @@ pub fn import_any(state: &mut State, state_file: &Path, path: &Path) -> Result<A
 
 /// The result of importing several paths at once, such as files dropped onto the window.
 #[derive(Debug)]
-pub struct Imports { pub imported: Vec<String>, pub failed: Vec<(String, String)> }
+pub struct Imports {
+    /// Names of the successfully imported mods.
+    pub imported: Vec<String>,
+    /// Source names and error messages for imports that failed.
+    pub failed: Vec<(String, String)>,
+}
 impl Imports {
+    /// Summarize successes and failures from the batch.
     pub fn summary(&self) -> String {
         let failed = self.failed.iter().map(|(name, error)| format!("{name}: {error}")).collect::<Vec<_>>().join("; ");
         match (self.imported.len(), self.failed.len()) {
@@ -475,7 +490,14 @@ fn set_replace_game_files_unlogged(state: &mut State, state_file: &Path, index: 
 
 /// What [`add_files`] did, and a line for the status bar.
 #[derive(Debug, PartialEq, Eq)]
-pub struct FilesAdded { pub added: usize, pub replaced: usize, pub message: String }
+pub struct FilesAdded {
+    /// Number of new files placed in the mod.
+    pub added: usize,
+    /// Number of existing files replaced.
+    pub replaced: usize,
+    /// Message describing the changes to the mod.
+    pub message: String,
+}
 
 /// Every regular file under `source` (or `source` itself when it is a file) with the path it gets under `into`. Symlinks are refused.
 fn files_to_add(source: &Path, into: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {

@@ -6,52 +6,98 @@ use crate::{i18n, ini_docs::{DiskSync, IniDocs, IniTarget}, ArchiveList, ModEntr
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
+/// Group of related game INI tweaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Category { Performance, Graphics, Network, Mods }
+pub enum Category {
+    /// Performance settings.
+    Performance,
+    /// Graphics settings.
+    Graphics,
+    /// Network settings.
+    Network,
+    /// Mod and archive settings.
+    Mods,
+}
 impl Category {
+    /// Categories in display order.
     pub const ALL: [Category; 4] = [Category::Performance, Category::Graphics, Category::Network, Category::Mods];
+    /// Return the English category label.
     pub fn label(self) -> &'static str { match self { Self::Performance => "Performance", Self::Graphics => "Graphics", Self::Network => "Network", Self::Mods => "Mods and archives" } }
     /// [`Category::label`] in the interface language.
     pub fn name(self) -> &'static str { match self { Self::Performance => i18n::text("cat_performance", self.label()), Self::Graphics => i18n::text("cat_graphics", self.label()), Self::Network => i18n::text("cat_network", self.label()), Self::Mods => self.label() } }
 }
 
+/// A value staged by the tweak editor or stored in a profile.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
-pub enum Value { Bool(bool), Choice(String), Number(i64) }
+pub enum Value {
+    /// On or off value.
+    Bool(bool),
+    /// Selected option stored as its text value.
+    Choice(String),
+    /// Integer value in the tweak's editor units.
+    Number(i64),
+}
 impl Value {
+    /// Create an owned option from its text value.
     pub fn choice(text: &str) -> Self { Self::Choice(text.to_string()) }
+    /// Whether the value is the enabled boolean.
     pub fn as_bool(&self) -> bool { matches!(self, Self::Bool(true)) }
+    /// Return the numeric value, or zero for other kinds.
     pub fn as_number(&self) -> i64 { if let Self::Number(n) = self { *n } else { 0 } }
+    /// Return the option text, or an empty string for other kinds.
     pub fn as_text(&self) -> &str { if let Self::Choice(t) = self { t } else { "" } }
 }
 
+/// Editor control and accepted value shape for a tweak.
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
+    /// Boolean switch.
     Toggle,
+    /// Select one of the supplied option strings.
     Choice(&'static [&'static str]),
     /// Whole-number slider. `divisor` is only for display (gamma is stored as tenths, shown as 0.8 to 1.4). `step` is how far one
     /// keypress moves the value in the TUI (sliders in the GUI move freely).
-    Range { min: i64, max: i64, divisor: i64, step: i64 },
+    Range {
+        /// Minimum editor value.
+        min: i64,
+        /// Maximum editor value.
+        max: i64,
+        /// Scale factor used to convert editor units to INI units.
+        divisor: i64,
+        /// Increment used by the editor control.
+        step: i64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Def { Bool(bool), Text(&'static str), Num(i64) }
 
+/// Definition of a game setting that can be read and written by the tweak editor.
 #[derive(Clone, Copy, Debug)]
 pub struct Tweak {
+    /// Stable key used for lookup and profile storage.
     pub id: &'static str,
+    /// Grouping used in the editor.
     pub category: Category,
+    /// English setting name.
     pub label: &'static str,
+    /// English explanation of the setting.
     pub description: &'static str,
+    /// English caution shown when applicable.
     pub warning: Option<&'static str>,
+    /// Control and value type.
     pub kind: Kind,
     default: Def,
 }
 impl Tweak {
     /// The label, description and warning in the interface language.
     pub fn name(&self) -> &'static str { i18n::text(&format!("tweak_{}", self.id), self.label) }
+    /// Return the localized explanation of the setting.
     pub fn about(&self) -> &'static str { i18n::text(&format!("tweak_{}_desc", self.id), self.description) }
+    /// Return the localized warning when the tweak has one.
     pub fn caution(&self) -> Option<&'static str> { self.warning.map(|warning| i18n::text(&format!("tweak_{}_warning", self.id), warning)) }
+    /// Return the value used when the INIs do not supply one.
     pub fn default_value(&self) -> Value { match self.default { Def::Bool(b) => Value::Bool(b), Def::Text(t) => Value::choice(t), Def::Num(n) => Value::Number(n) } }
     const fn warn(mut self, warning: &'static str) -> Self { self.warning = Some(warning); self }
     const fn stepped(mut self, amount: i64) -> Self { if let Kind::Range { min, max, divisor, .. } = self.kind { self.kind = Kind::Range { min, max, divisor, step: amount }; } self }
@@ -105,6 +151,7 @@ use Category::{Graphics as G, Mods as M, Network as N, Performance as P};
 const LMH: &[&str] = &["Low", "Medium", "High"];
 const LMHU: &[&str] = &["Low", "Medium", "High", "Ultra"];
 
+/// Supported tweak definitions in display order.
 pub const CATALOG: &[Tweak] = &[
     // ---- Performance
     toggle("godrays", P, "Godrays", "Volumetric lighting from the sun. Turn off for a small FPS boost.", true),
@@ -165,15 +212,23 @@ pub const CATALOG: &[Tweak] = &[
     toggle("loosefiles", M, "Loose File Mod Support", "Lets the game load loose mod files from the Data folder by ignoring archive file dates (bInvalidateOlderFiles) and clearing sResourceDataDirsFinal.", false),
 ];
 
+/// Look up a tweak by its exact ID.
 pub fn find(id: &str) -> Option<&'static Tweak> { CATALOG.iter().find(|tweak| tweak.id == id) }
+/// Iterate over tweaks in a category in catalog order.
 pub fn in_category(category: Category) -> impl Iterator<Item = &'static Tweak> { CATALOG.iter().filter(move |tweak| tweak.category == category) }
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Presets
 // ---------------------------------------------------------------------------------------------------------------------------
 
+/// Named combination of default and overridden tweak values.
 #[derive(Clone, Copy, Debug)]
-pub struct Preset { pub id: &'static str, pub name: &'static str, overrides: &'static [(&'static str, Def)] }
+pub struct Preset {
+    /// Stable ID used to select the preset.
+    pub id: &'static str,
+    /// English preset name.
+    pub name: &'static str, overrides: &'static [(&'static str, Def)],
+}
 
 /// The "Vanilla+" baseline every preset starts from (FOV and the mod options are never touched by presets).
 const BASELINE: &[(&str, Def)] = &[
@@ -190,6 +245,7 @@ const BASELINE: &[(&str, Def)] = &[
     ("ping", Def::Bool(false)), ("bandwidth", Def::Bool(false)),
 ];
 
+/// Presets offered in the tweak editor.
 pub const PRESETS: &[Preset] = &[
     Preset { id: "vanilla", name: "Vanilla+", overrides: &[] },
     Preset { id: "performance", name: "Performance", overrides: &[
@@ -218,6 +274,7 @@ pub const PRESETS: &[Preset] = &[
     ] },
 ];
 
+/// Look up an available preset by its exact ID.
 pub fn preset(id: &str) -> Option<&'static Preset> { PRESETS.iter().find(|preset| preset.id == id) }
 
 impl Preset {
@@ -536,15 +593,23 @@ pub struct TweakSession {
     active_preset: Option<&'static str>,
 }
 
+/// Result of saving changes to the game INI pair.
 #[derive(Debug, Default)]
-pub struct SaveSummary { pub applied: usize, pub backups: Vec<PathBuf> }
+pub struct SaveSummary {
+    /// Number of applied edits reported by the session.
+    pub applied: usize,
+    /// Backup paths created for the changed INIs.
+    pub backups: Vec<PathBuf>,
+}
 impl SaveSummary {
     /// `Saved 3 option(s); 1 backup(s) made`, with `what` naming the things saved.
     pub fn message(&self, what: &str) -> String { format!("Saved {} {what}; {} backup(s) made", self.applied, self.backups.len()) }
 }
 
 impl TweakSession {
+    /// Load both game INIs and start an editing session.
     pub fn load(prefix: &Path) -> Self { Self::from_docs(IniDocs::load(prefix)) }
+    /// Start an editing session over an already loaded INI pair.
     pub fn from_docs(docs: IniDocs) -> Self {
         let mut session = Self { docs, direct_edits: false, conflict_reported: false, current: BTreeMap::new(), pending: BTreeMap::new(), active_preset: None };
         session.refresh_current();
@@ -555,7 +620,9 @@ impl TweakSession {
     }
     /// Re-read the INI files from disk and drop unsaved changes.
     pub fn reload(&mut self, prefix: &Path) { *self = Self::load(prefix); }
+    /// Borrow the current INI pair.
     pub fn docs(&self) -> &IniDocs { &self.docs }
+    /// Borrow the INI pair mutably and mark that the session may contain direct edits.
     pub fn docs_mut(&mut self) -> &mut IniDocs { self.direct_edits = true; &mut self.docs }
 
     /// The INI's value, if the INI sets one.
@@ -564,10 +631,13 @@ impl TweakSession {
     pub fn value(&self, id: &str) -> Value {
         self.pending.get(id).or_else(|| self.current.get(id)).cloned().or_else(|| find(id).map(|tweak| tweak.default_value())).unwrap_or(Value::Bool(false))
     }
+    /// Whether the specified tweak has a staged edit.
     pub fn is_pending(&self, id: &str) -> bool { self.pending.contains_key(id) }
+    /// Number of staged tweak edits.
     pub fn pending_count(&self) -> usize { self.pending.len() }
     /// Anything not yet on disk: staged tweaks, or INI edits made directly through [`docs_mut`](Self::docs_mut).
     pub fn is_dirty(&self) -> bool { !self.pending.is_empty() || self.docs.is_dirty() }
+    /// ID of the selected preset, if one is active.
     pub fn active_preset(&self) -> Option<&'static str> { self.active_preset }
 
     /// Stage a change. Choosing the value the INI already has simply clears the staged change.
@@ -585,6 +655,7 @@ impl TweakSession {
         self.active_preset = Some(preset.id);
         Ok(self.pending.len())
     }
+    /// Clear staged tweaks and the active preset selection.
     pub fn discard(&mut self) { self.pending.clear(); self.active_preset = None; }
 
     /// Notice INI edits made outside the manager. When the files changed, they are read again and the staged choices are kept on top

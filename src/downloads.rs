@@ -8,7 +8,14 @@ use std::{fs, path::{Path, PathBuf}, time::UNIX_EPOCH};
 
 /// A mod archive waiting in the downloads folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Download { pub path: PathBuf, pub name: String, pub size: u64 }
+pub struct Download {
+    /// Path to the candidate archive.
+    pub path: PathBuf,
+    /// Filename shown in the downloads view.
+    pub name: String,
+    /// Archive size in bytes.
+    pub size: u64,
+}
 
 fn is_mod_archive(path: &Path) -> bool { path.extension().is_some_and(|ext| ["zip", "7z", "rar", "ba2"].iter().any(|known| ext.eq_ignore_ascii_case(known))) }
 /// What a handled download is remembered by: its name, size and modification time.

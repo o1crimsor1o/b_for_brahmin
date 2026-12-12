@@ -10,11 +10,19 @@ use std::{ffi::OsStr, path::{Path, PathBuf}, process::{Command, Stdio}};
 /// Which Steam app the configured game folder belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Branch { Live, Pts }
+pub enum Branch {
+    /// Public game installation.
+    Live,
+    /// Public Test Server installation.
+    Pts,
+}
 
 impl Branch {
+    /// Supported Steam installations in UI order.
     pub const ALL: [Branch; 2] = [Branch::Live, Branch::Pts];
+    /// Return the Steam application ID for the branch.
     pub fn app_id(self) -> u32 { match self { Self::Live => 1151340, Self::Pts => 1836200 } }
+    /// Return the branch label used in the interface.
     pub fn name(self) -> &'static str { match self { Self::Live => "Live", Self::Pts => "PTS" } }
     /// The URL Steam handles to start the game.
     pub fn steam_url(self) -> String { format!("steam://rungameid/{}", self.app_id()) }
@@ -70,10 +78,18 @@ pub fn spawn_detached(program: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Result of preparing and starting the requested installation.
 #[derive(Debug)]
-pub struct LaunchReport { pub branch: Branch, pub deployed: Option<DeployReport>, /// The launch setup (profile) loaded first, if any.
-    pub setup: Option<String> }
+pub struct LaunchReport {
+    /// Branch requested from Steam.
+    pub branch: Branch,
+    /// Deployment report when launch first applied pending changes.
+    pub deployed: Option<DeployReport>,
+    /// The launch setup (profile) loaded first, if any.
+    pub setup: Option<String>,
+}
 impl LaunchReport {
+    /// Format a launch status message and include deployment details when available.
     pub fn summary(&self) -> String {
         let started = tr!("Asked Steam to start Fallout 76 ({name})", name = self.branch.name());
         let text = match &self.deployed { Some(report) => format!("{}. {started}", report.summary()), None => tr!("Deployment is up to date. {started}", started).to_string() };

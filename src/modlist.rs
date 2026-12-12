@@ -16,29 +16,45 @@ const VERSION: u32 = 1;
 /// Mod lists are small; anything bigger is not one.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Source kind in the portable mod-list format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Kind { Loose, Ba2 }
+pub enum Kind {
+    /// Directory of loose files.
+    Loose,
+    /// BA2 archive.
+    Ba2,
+}
 
+/// One mod entry in the portable list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedMod {
+    /// Mod name used for matching an installed entry.
     pub name: String,
+    /// Expected source kind.
     pub kind: Kind,
+    /// Whether this mod is enabled in the exported list.
     pub enabled: bool,
+    /// Group assigned to the entry, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub group: Option<String>,
+    /// Game archive list used for a BA2.
     #[serde(default)] pub archive_list: ArchiveList,
     /// Size in bytes when it was exported, to help find the same download. Not used when importing.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub size: Option<u64>,
 }
 
+/// Serializable load-order and group information for sharing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModList {
+    /// Identifier used to recognize the mod-list format.
     pub format: String,
+    /// Schema version of the exported list.
     pub version: u32,
     /// The manager version that wrote the file.
     #[serde(default)] pub exported_by: String,
     /// Mods in load order, first to last.
     pub mods: Vec<ListedMod>,
+    /// Group names declared by the export.
     #[serde(default)] pub groups: Vec<String>,
 }
 
@@ -71,6 +87,7 @@ pub fn read(path: &Path) -> Result<ModList> {
     Ok(list)
 }
 
+/// Counts and names describing the applied mod list.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Applied {
     /// Mods in the list that were found in the library and set as listed.
@@ -81,6 +98,7 @@ pub struct Applied {
     pub unlisted: Vec<String>,
 }
 impl Applied {
+    /// Summarize the import outcome for display.
     pub fn summary(&self) -> String {
         let mut text = tr!("Applied the mod list to {matched} mod(s)", matched = self.matched);
         if !self.unlisted.is_empty() { text += &tr!("; {unlisted} not in the list were disabled", unlisted = self.unlisted.len()); }

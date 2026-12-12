@@ -9,13 +9,25 @@ use std::{ffi::OsStr, fs, path::{Path, PathBuf}, process::{Child, Command, Stdio
 
 /// What a preview of an entry would show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Texture, Audio, Mesh, Animation, None }
+pub enum Kind {
+    /// Texture image preview.
+    Texture,
+    /// Audio playback.
+    Audio,
+    /// Rendered 3D mesh.
+    Mesh,
+    /// Skeletal animation.
+    Animation,
+    /// Unsupported preview type.
+    None,
+}
 
 const AUDIO_EXTENSIONS: [&str; 7] = ["wav", "xwm", "fuz", "ogg", "mp3", "flac", "opus"];
 /// Textures are decoded at the first mip level no larger than this on either side, which keeps big textures quick.
 pub const MAX_PREVIEW_SIDE: u32 = 2048;
 
 fn extension(name: &str) -> String { Path::new(&name.replace('\\', "/")).extension().map(|ext| ext.to_string_lossy().to_ascii_lowercase()).unwrap_or_default() }
+/// Choose the preview kind based on the entry extension.
 pub fn kind_of(name: &str) -> Kind {
     let ext = extension(name);
     if ext == "dds" { Kind::Texture } else if ext == "nif" { Kind::Mesh } else if ext == "hkx" { Kind::Animation } else if AUDIO_EXTENSIONS.contains(&ext.as_str()) { Kind::Audio } else { Kind::None }
@@ -23,14 +35,29 @@ pub fn kind_of(name: &str) -> Kind {
 
 /// A decoded image: `rgba` holds `width * height` pixels, four bytes each, not premultiplied.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Image { pub width: u32, pub height: u32, pub rgba: Vec<u8>, /// The texture's format, size and mip count, for a caption.
-    pub description: String }
+pub struct Image {
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// Four bytes per pixel in RGBA order.
+    pub rgba: Vec<u8>,
+    /// The texture's format, size and mip count, for a caption.
+    pub description: String,
+}
 
 /// What to show of an image: its colors as if opaque, or its alpha channel in gray.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum View { #[default] Color, Alpha }
+pub enum View {
+    /// Render the image's colors.
+    #[default] Color,
+    /// Render the image's alpha channel.
+    Alpha,
+}
 impl View {
+    /// Switch between color and alpha rendering.
     pub fn toggled(self) -> Self { match self { Self::Color => Self::Alpha, Self::Alpha => Self::Color } }
+    /// Return the caption for the selected channel view.
     pub fn label(self) -> &'static str { match self { Self::Color => "color", Self::Alpha => "alpha" } }
 }
 
@@ -172,7 +199,12 @@ pub fn audio_payload(name: &str, bytes: Vec<u8>) -> Result<(String, Vec<u8>)> {
 
 /// A program that plays a sound file given as its last argument.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Player { pub program: PathBuf, pub args: Vec<String> }
+pub struct Player {
+    /// Executable to start for sound playback.
+    pub program: PathBuf,
+    /// Arguments to pass before the temporary audio path.
+    pub args: Vec<String>,
+}
 
 /// The first player on `path_var` that handles `ext`. xWMA needs FFmpeg's decoder, so only `mpv` and `ffplay` take it.
 pub fn find_player(ext: &str, path_var: &OsStr) -> Result<Player> {
@@ -196,6 +228,7 @@ impl AudioPlayer {
         let player = find_player(&ext, &std::env::var_os("PATH").unwrap_or_default())?;
         self.play_with(&player, name, &ext, &sound, temp_dir)
     }
+    /// Write the audio to a temporary file and start the supplied player.
     pub fn play_with(&mut self, player: &Player, name: &str, ext: &str, sound: &[u8], temp_dir: &Path) -> Result<String> {
         self.stop();
         fs::create_dir_all(temp_dir)?;
@@ -214,6 +247,7 @@ impl AudioPlayer {
         if let Some((child, _, _)) = &mut self.playing { if !matches!(child.try_wait(), Ok(None)) { self.stop(); } }
         self.playing.as_ref().map(|(_, _, name)| name.as_str())
     }
+    /// Stop the active player and remove its temporary audio file.
     pub fn stop(&mut self) {
         if let Some((mut child, file, _)) = self.playing.take() { let _ = child.kill(); let _ = child.wait(); let _ = fs::remove_file(file); }
     }

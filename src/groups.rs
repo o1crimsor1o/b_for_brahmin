@@ -35,6 +35,7 @@ pub fn create(state: &mut State, state_file: &Path, name: &str) -> Result<String
     save(state, state_file, before, tr!("Created group {name}; assign mods to it on the Mods page", name))
 }
 
+/// Return the names of mods assigned to the group using case-insensitive group lookup.
 pub fn members(state: &State, group: &str) -> BTreeSet<String> {
     state.mods.iter().filter(|entry| is_member(group)(entry)).map(|entry| entry.name.clone()).collect()
 }
@@ -46,6 +47,7 @@ fn replace_members(state: &mut State, group: &str, selected: &BTreeSet<String>) 
     }
 }
 
+/// Replace a group's membership and persist it, reverting the edits if saving fails.
 pub fn edit_members(state: &mut State, state_file: &Path, group: &str, selected: &BTreeSet<String>) -> Result<String> {
     let group = state.groups.get(find(state, group).context(tr!("that group no longer exists"))?).unwrap().clone();
     anyhow::ensure!(selected.iter().all(|name| state.mods.iter().any(|entry| entry.name == *name)), "A selected mod is no longer in the library");
@@ -54,6 +56,7 @@ pub fn edit_members(state: &mut State, state_file: &Path, group: &str, selected:
     save(state, state_file, before, tr!("Saved").into())
 }
 
+/// Whether an installed mod included in this profile already belongs to a group.
 pub fn profile_members_already_grouped(state: &State, name: &str) -> bool {
     crate::profiles::position(state, name).is_some_and(|index| {
         state.mods.iter().any(|entry| entry.group.is_some() && crate::profiles::includes(&state.profiles[index], entry))

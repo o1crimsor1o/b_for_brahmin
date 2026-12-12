@@ -9,7 +9,10 @@ use std::{fs, path::{Path, PathBuf}};
 
 /// What the interface shows first, if anything.
 #[derive(Debug, Default)]
-pub struct Started { pub notice: Option<String> }
+pub struct Started {
+    /// Startup message to show in the frontend, when present.
+    pub notice: Option<String>,
+}
 
 /// Shared data directory for both frontends, including installations predating the rename.
 pub fn project_dirs() -> Option<directories::ProjectDirs> {

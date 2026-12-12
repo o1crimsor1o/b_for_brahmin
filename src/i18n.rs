@@ -8,12 +8,40 @@
 
 use std::{cell::Cell, collections::HashMap, ffi::OsString, sync::OnceLock};
 
+/// Available interface languages, including the English source text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Language { #[default] English, German, Spanish, French, Italian, Japanese, Korean, Polish, PortugueseBrazil, Russian, ChineseSimplified, ChineseTraditional }
+pub enum Language {
+    /// English source strings.
+    #[default] English,
+    /// German.
+    German,
+    /// Spanish.
+    Spanish,
+    /// French.
+    French,
+    /// Italian.
+    Italian,
+    /// Japanese.
+    Japanese,
+    /// Korean.
+    Korean,
+    /// Polish.
+    Polish,
+    /// Brazilian Portuguese.
+    PortugueseBrazil,
+    /// Russian.
+    Russian,
+    /// Simplified Chinese.
+    ChineseSimplified,
+    /// Traditional Chinese.
+    ChineseTraditional,
+}
 
 impl Language {
+    /// Languages in the order used by the interface.
     pub const ALL: [Language; 12] = [Language::English, Language::German, Language::Spanish, Language::French, Language::Italian, Language::Japanese, Language::Korean,
         Language::Polish, Language::PortugueseBrazil, Language::Russian, Language::ChineseSimplified, Language::ChineseTraditional];
+    /// Return the persisted locale code.
     pub fn code(self) -> &'static str {
         match self {
             Self::English => "en-US", Self::German => "de-DE", Self::Spanish => "es-ES", Self::French => "fr-FR", Self::Italian => "it-IT", Self::Japanese => "ja-JP",
@@ -62,7 +90,9 @@ impl Language {
 pub fn resolve(choice: Option<&str>, var: &dyn Fn(&str) -> Option<OsString>) -> Language { choice.and_then(Language::from_code).unwrap_or_else(|| Language::from_env(var)) }
 
 thread_local! { static CURRENT: Cell<Language> = const { Cell::new(Language::English) }; }
+/// Return the current thread's interface language.
 pub fn current() -> Language { CURRENT.with(Cell::get) }
+/// Set the language for lookups on the current thread.
 pub fn set(language: Language) { CURRENT.with(|current| current.set(language)); }
 /// Use the language the state file asks for (or the system's). Frontends call this at startup; [`crate::settings`] after a change.
 pub fn apply(state: &crate::State) { set(resolve(state.language.as_deref(), &|name| std::env::var_os(name))); }

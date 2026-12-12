@@ -213,6 +213,7 @@ impl<'a> Doc<'a> {
 struct Pose { t: [f32; 3], r: [f32; 4], s: [f32; 3] }
 impl Default for Pose { fn default() -> Self { Self { t: [0.0; 3], r: [0.0, 0.0, 0.0, 1.0], s: [1.0; 3] } } }
 
+/// Bone names, parent indices, and the reference pose used to pose a clip.
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton { names: Vec<String>, parents: Vec<Option<usize>>, reference: Vec<Pose> }
 
@@ -480,7 +481,13 @@ fn apply(m: &Affine, p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|row| m[row][0] * 
 /// A posed skeleton over time: bone positions for every frame.
 #[derive(Clone, Debug)]
 pub struct Animation {
-    parents: Vec<Option<usize>>, frames: Vec<Vec<[f32; 3]>>, pub duration: f32, pub description: String, bounds: ([f32; 3], f32),
+    parents: Vec<Option<usize>>,
+    frames: Vec<Vec<[f32; 3]>>,
+    /// Playback duration in seconds.
+    pub duration: f32,
+    /// Caption identifying the animation and its source.
+    pub description: String,
+    bounds: ([f32; 3], f32),
     /// Bone world transforms per frame and the inverse of each bone's rest (reference) transform, for posing a body.
     world: Vec<Vec<Pose>>, inverse_rest: Vec<Affine>, names: Vec<String>,
     /// The actor's body; each of its skin bones is mapped to the skeleton bone it follows, with the constant part of its skin matrix
@@ -489,6 +496,7 @@ pub struct Animation {
 }
 
 impl Animation {
+    /// Number of poses available for playback.
     pub fn frame_count(&self) -> usize { self.frames.len() }
     /// The frame to show `seconds` into playback, looping.
     pub fn frame_at(&self, seconds: f32) -> usize {
@@ -544,7 +552,12 @@ pub fn read_skeleton_file(bytes: &[u8]) -> Result<Skeleton> {
 }
 
 /// Where to look for a skeleton the animation does not carry: the archive it came from and the game's `Data` folder.
-pub struct Sources<'a> { pub archive: Option<&'a Path>, pub game_data: Option<&'a Path> }
+pub struct Sources<'a> {
+    /// Archive to search for the actor's skeleton or body.
+    pub archive: Option<&'a Path>,
+    /// Game Data directory to search for additional actor files.
+    pub game_data: Option<&'a Path>,
+}
 
 /// `meshes/actors/<name>/` from an entry path, which is where the actor's skeleton lives.
 fn actor_root(name: &str) -> Option<String> {
@@ -788,7 +801,7 @@ fn attach_body(animation: &mut Animation, body: Mesh, nif: &NifSkeleton) {
     }
 }
 
-/// Read the HKX entry `name` of `archive`, and pose the actor's body with it when one is found (see [`find_body`]).
+/// Read the HKX entry `name` of `archive`, and pose the actor's body with it when a matching body mesh is found.
 pub fn from_archive(archive: &Path, name: &str, game_data: Option<&Path>) -> Result<Animation> {
     let sources = Sources { archive: Some(archive), game_data };
     let mut animation = read_hkx(&ba2::read_entry(archive, name)?, name, &sources)?;

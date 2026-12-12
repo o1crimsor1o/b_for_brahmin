@@ -10,13 +10,26 @@ use std::{collections::HashSet, path::{Path, PathBuf}};
 
 /// One attached file: where it is in the library, and its path under the game's `Data` folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attached { pub source: PathBuf, pub path: PathBuf }
+pub struct Attached {
+    /// Path to the file in the library.
+    pub source: PathBuf,
+    /// Relative deployment path for the attached file.
+    pub path: PathBuf,
+}
 
 /// A file or a folder of files the selected mod can attach from the library's attachment folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice { pub path: PathBuf, pub directory: bool, pub attached: bool }
+pub struct Choice {
+    /// Path of the candidate within the selection tree.
+    pub path: PathBuf,
+    /// Whether the row represents a directory.
+    pub directory: bool,
+    /// Whether the file is selected, or all files in the directory are selected.
+    pub attached: bool,
+}
 
 impl Choice {
+    /// Format the selection row for display.
     pub fn label(&self) -> String {
         format!("{}{}", self.path.display(), if self.directory { "/" } else { "" })
     }
@@ -43,6 +56,7 @@ fn update_folders(choices: &mut [Choice]) {
     }
 }
 
+/// Collect selected file paths from the attachment picker.
 pub fn selected_files(choices: &[Choice]) -> Vec<PathBuf> {
     choices.iter().filter(|choice| !choice.directory && choice.attached).map(|choice| choice.path.clone()).collect()
 }

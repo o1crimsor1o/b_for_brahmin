@@ -8,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Default filename for the saved-profile handoff.
 pub const FILENAME: &str = "b_for_brahmin_export.json";
+/// Default filename for the publisher pack draft.
 pub const PACK_DRAFT_FILENAME: &str = "mod-pack-draft.json";
 
 #[derive(Serialize)]
@@ -61,6 +63,7 @@ fn profile_mods(state: &State, name: &str) -> Result<Vec<crate::ModEntry>> {
     Ok(configured.mods)
 }
 
+/// Write the named profile's export and return a display message.
 pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) -> Result<String> {
     let root = library::mods_dir(state, state_file)
         .canonicalize()
@@ -128,11 +131,14 @@ pub fn export_to(state: &State, state_file: &Path, name: &str, output: &Path) ->
     ))
 }
 
+/// Serializable publisher draft prepared from the current setup or a saved profile.
 #[derive(Serialize)]
 pub struct PackDraft {
     pack_id: &'static str,
     version: String,
+    /// Local sources and their destinations in the draft.
     pub files: Vec<PackSource>,
+    /// Dependency bundle names paired with their packaged paths.
     #[serde(skip)]
     pub bundles: Vec<(String, Vec<String>)>,
     nsfw_mods: OrderedModFiles,
@@ -146,10 +152,14 @@ struct PackArchives {
     index: Vec<String>,
 }
 
+/// A source file and its destination in the publisher's pack.
 #[derive(Serialize)]
 pub struct PackSource {
+    /// Path to the local file read by the publisher.
     pub source: PathBuf,
+    /// Publisher root identifier for the destination.
     pub root: &'static str,
+    /// Path of the file in the exported pack.
     pub destination: String,
 }
 
@@ -179,14 +189,17 @@ fn add_pack_source(files: &mut BTreeMap<String, PackSource>, source: &Path, dest
 }
 
 impl PackDraft {
+    /// Return the ordered list of mods and their packaged file paths.
     pub fn mods(&self) -> &[(String, Vec<String>)] {
         &self.mod_files.0
     }
 
+    /// Whether the named mod was marked for optional inclusion.
     pub fn is_optional(&self, name: &str) -> bool {
         self.nsfw_mods.0.iter().any(|(optional, _)| optional == name)
     }
 
+    /// Serialize the draft to the requested path.
     pub fn save(&self, output: &Path) -> Result<()> {
         atomic_write(output, &serde_json::to_vec_pretty(self)?)
     }
@@ -197,10 +210,12 @@ pub fn export_pack_draft(state: &State, output: &Path) -> Result<()> {
     prepare_pack_draft(state, None)?.save(output)
 }
 
+/// Prepare the named profile's publisher draft and write it to disk.
 pub fn export_profile_pack_draft(state: &State, profile: &str, output: &Path) -> Result<()> {
     prepare_pack_draft(state, Some(profile))?.save(output)
 }
 
+/// Prepare an in-memory draft, validating the selected sources and destinations.
 pub fn prepare_pack_draft(state: &State, profile: Option<&str>) -> Result<PackDraft> {
     let configured;
     let mods = if let Some(profile) = profile {

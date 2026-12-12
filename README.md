@@ -63,7 +63,7 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 
 ## What it does
 
-- **Mods:** import folders, ZIP/7z/RAR archives and BA2s, or drop them on the GUI window. Mods can be enabled, grouped, saved in profiles and exported as a mod list.
+- **Mods:** import folders, ZIP/7z/RAR archives and BA2s, or drop them on the GUI window. Mods can be enabled, grouped, saved in profiles and exported as a mod list. Find a mod by typing part of its name (the GUI's find box, or `/` in the TUI); the list jumps to it.
 - **Deploy:** mods go into the game's `Data` folder as symlinks (or copies). Enabled BA2s get short aliases (`f76i1.ba2`, `f76a1.ba2`, …), and the manager keeps both archive lists in `Fallout76Custom.ini` in step with them.
 - **Launch:** `G` / **Launch game** deploys anything queued and starts the game through Steam. It can load a profile first.
 - **Live and PTS:** each has its own game folder, prefix and deployed files. Mods, load order and profiles are shared.
@@ -142,6 +142,7 @@ Manager checks archive files before placing them in your mod library. See the [f
 
 ## More
 
+- See [the contributor guide](AGENTS.md) for the documentation standard and how to run `make check`.
 - `man b-for-brahmin-tui` and `man b-for-brahmin-gui`: every key and option.
 - [`docs/UPSTREAM.md`](docs/UPSTREAM.md): what the original app does that this port doesn't yet. The Nexus integration, the GPU frame limiter and Xbox/Game Pass support are not ported.
 - [`CHANGELOG.md`](CHANGELOG.md): changes per version.

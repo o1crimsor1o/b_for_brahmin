@@ -6,9 +6,9 @@ use anyhow::{Context, Result};
 use directories::BaseDirs;
 use std::{collections::{HashMap, HashSet}, ffi::OsString, fs, path::{Path, PathBuf}};
 
-/// Character count of the `sResourceIndexFileList=` line inside `[Archive]` (the engine truncates long lists); 0 when absent.
 /// The length of the prefix's `sResourceIndexFileList` line (0 when there is no prefix or no Custom.ini), for the Mods page.
 pub fn index_file_list_line_chars_for_prefix(prefix: Option<&Path>) -> usize { prefix.and_then(|prefix| fs::read_to_string(custom_ini_path(prefix)).ok()).map_or(0, |contents| index_file_list_line_chars(&contents)) }
+/// Count characters on the `sResourceIndexFileList=` line inside `[Archive]`, or return zero when absent.
 pub fn index_file_list_line_chars(text: &str) -> usize {
     let mut in_archive = false;
     for line in text.trim_start_matches('\u{feff}').lines() {
@@ -28,8 +28,19 @@ pub fn custom_ini_path(prefix: &Path) -> PathBuf {
     direct[0].clone()
 }
 
+/// Changes recorded while reconciling the initial game archive list with manager state.
 #[derive(Default)]
-pub struct IniBootstrap { pub imported: usize, pub discovered: usize, pub removed: usize, pub missing: Vec<String> }
+pub struct IniBootstrap {
+    /// Number of entries imported from the game INI.
+    pub imported: usize,
+    /// Number of additional archives discovered on disk.
+    pub discovered: usize,
+    /// Number of stale entries removed.
+    pub removed: usize,
+    /// Archive names referenced by the INI that could not be found.
+    pub missing: Vec<String>,
+}
+/// Import archive entries from the active installation and reconcile them with files on disk.
 pub fn bootstrap_ini_mods(state: &mut State, data_dir: &Path) -> Result<IniBootstrap> {
     let was_done = state.initial_ini_import_done;
     let mut result = IniBootstrap::default();
@@ -133,6 +144,7 @@ pub fn with_archive_lists(state: &State, text: &str, index: &[String], archive2:
     };
     update_list(&update_list(text, "sResourceIndexFileList", index), "sResourceArchive2List", archive2)
 }
+/// Update the manager's archive-list entries and track the names written.
 pub fn sync_managed_archive_list(state: &mut State, state_file: &Path) -> Result<()> {
     let index_aliases = ordered_ba2_aliases(&state.mods, ArchiveList::Index);
     let archive2_aliases = ordered_ba2_aliases(&state.mods, ArchiveList::Archive2);
@@ -160,6 +172,7 @@ pub fn sync_managed_archive_list(state: &mut State, state_file: &Path) -> Result
     Ok(())
 }
 
+/// Clear the manager's archive-list entries from the active prefix.
 pub fn clear_managed_archive_list(state: &mut State, state_file: &Path) -> Result<()> {
     let enabled = state.mods.iter().map(|entry| entry.enabled).collect::<Vec<_>>();
     for entry in &mut state.mods { if is_ba2_file(&entry.source) { entry.enabled = false; } }
@@ -171,8 +184,10 @@ pub fn clear_managed_archive_list(state: &mut State, state_file: &Path) -> Resul
 /// Environment lookup used by discovery; the real one is `std::env::var_os`, tests pass a fixed map.
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
+/// Find the game installation using the current home directory and process environment.
 pub fn discover_game() -> Option<PathBuf> { discover_game_in(BaseDirs::new()?.home_dir(), &|name| std::env::var_os(name)) }
 
+/// Find the game installation using an injected home directory and environment lookup.
 pub fn discover_game_in(home: &Path, var: EnvLookup) -> Option<PathBuf> {
     if let Some(value) = var("FALLOUT76_GAME_DIR").or_else(|| var("F76_GAME_DIR")) {
         let path = PathBuf::from(value);
@@ -193,8 +208,10 @@ pub fn discover_game_in(home: &Path, var: EnvLookup) -> Option<PathBuf> {
     candidates.extend([home.join("Games/Fallout 76"), home.join("Games/Fallout76"), home.join("Games/Heroic/Fallout 76"), home.join("Games/Heroic/Fallout76"), home.join("Heroic/Fallout 76")]);
     candidates.into_iter().find_map(|path| normalize_game_dir(&path))
 }
+/// Find the game prefix using the current home directory and process environment.
 pub fn discover_prefix() -> Option<PathBuf> { discover_prefix_in(BaseDirs::new()?.home_dir(), &|name| std::env::var_os(name)) }
 
+/// Find the game prefix using an injected home directory and environment lookup.
 pub fn discover_prefix_in(home: &Path, var: EnvLookup) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(path) = var("STEAM_COMPAT_DATA_PATH") { candidates.push(normalize_prefix(&PathBuf::from(path))); }
@@ -219,6 +236,7 @@ pub fn discover_prefix_in(home: &Path, var: EnvLookup) -> Option<PathBuf> {
     if let Some(found) = candidates.iter().find(|path| has_fallout_ini_dir(path)).cloned() { return Some(found); }
     candidates.into_iter().find(|path| path.join("drive_c").is_dir())
 }
+/// Normalize a candidate path to the installation directory if it looks like a game install.
 pub fn normalize_game_dir(path: &Path) -> Option<PathBuf> {
     if path.is_file() && path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("Fallout76.exe")) { return path.parent().map(Path::to_path_buf); }
     if path.file_name().is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("Data")) && path.is_dir() { return Some(path.to_path_buf()); }
@@ -264,6 +282,7 @@ pub(crate) fn manifest_field(manifest: &Path, field: &str) -> Option<String> {
 /// the same library as the game.
 pub fn steam_install(app_id: u32) -> Option<(PathBuf, Option<PathBuf>)> { steam_install_in(BaseDirs::new()?.home_dir(), &|name| std::env::var_os(name), app_id) }
 
+/// Find a Steam installation and its optional compatibility prefix for an application ID.
 pub fn steam_install_in(home: &Path, var: EnvLookup, app_id: u32) -> Option<(PathBuf, Option<PathBuf>)> {
     steam_libraries(home, var).into_iter().find_map(|library| {
         let steamapps = library.join("steamapps");

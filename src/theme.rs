@@ -9,14 +9,27 @@ use std::{fs, io::Read, path::{Path, PathBuf}};
 
 /// An RGBA color. Text form is `#RRGGBB` or `#RRGGBBAA`; `rgb()`/`rgba()` and `#RGB` are also accepted on input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Color { pub r: u8, pub g: u8, pub b: u8, pub a: u8 }
+pub struct Color {
+    /// Red intensity.
+    pub r: u8,
+    /// Green intensity.
+    pub g: u8,
+    /// Blue intensity.
+    pub b: u8,
+    /// Opacity from transparent at zero to opaque at 255.
+    pub a: u8,
+}
 
 impl Color {
+    /// Construct an opaque color.
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self { Self { r, g, b, a: 255 } }
+    /// Construct a color with an explicit opacity.
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self { Self { r, g, b, a } }
 
+    /// Format uppercase RGB hex, appending the alpha channel when it is translucent.
     pub fn to_hex(self) -> String { if self.a == 255 { format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b) } else { format!("#{:02X}{:02X}{:02X}{:02X}", self.r, self.g, self.b, self.a) } }
 
+    /// Parse a hexadecimal color or an RGB/RGBA function, returning an error for invalid input.
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
         if let Some(hex) = text.strip_prefix('#') {
@@ -52,10 +65,38 @@ impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> { let text = String::deserialize(deserializer)?; Color::parse(&text).map_err(serde::de::Error::custom) }
 }
 
+/// Semantic use of a palette color in the interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role { BackgroundDark, Surface, SurfaceLight, Primary, Accent, Text, TextMuted, Border, Danger, Success, Warning, OnPrimary }
+pub enum Role {
+    /// Background behind the main interface.
+    BackgroundDark,
+    /// Default panel and control surface.
+    Surface,
+    /// Raised or highlighted surface.
+    SurfaceLight,
+    /// Primary selection and action color.
+    Primary,
+    /// Secondary accent.
+    Accent,
+    /// Standard foreground text.
+    Text,
+    /// De-emphasized text.
+    TextMuted,
+    /// Panel and control outline.
+    Border,
+    /// Destructive action or error.
+    Danger,
+    /// Successful status.
+    Success,
+    /// Caution status.
+    Warning,
+    /// Foreground drawn on the primary color.
+    OnPrimary,
+}
 impl Role {
+    /// Palette roles in editor order.
     pub const ALL: [Role; 12] = [Role::BackgroundDark, Role::Surface, Role::SurfaceLight, Role::Primary, Role::Accent, Role::Text, Role::TextMuted, Role::Border, Role::Danger, Role::Success, Role::Warning, Role::OnPrimary];
+    /// Return the localized name of the color role.
     pub fn label(self) -> &'static str {
         match self { Self::BackgroundDark => tr!("Background"), Self::Surface => tr!("Panels"), Self::SurfaceLight => tr!("Raised panels"), Self::Primary => tr!("Primary"), Self::Accent => tr!("Accent"), Self::Text => tr!("Text"), Self::TextMuted => tr!("Muted text"), Self::Border => tr!("Borders"), Self::Danger => tr!("Errors"), Self::Success => tr!("Success"), Self::Warning => tr!("Warnings"), Self::OnPrimary => tr!("Text on primary") }
     }
@@ -63,34 +104,52 @@ impl Role {
     pub fn key(self) -> &'static str {
         match self { Self::BackgroundDark => "background", Self::Surface => "surface", Self::SurfaceLight => "raised", Self::Primary => "primary", Self::Accent => "accent", Self::Text => "text", Self::TextMuted => "muted", Self::Border => "border", Self::Danger => "danger", Self::Success => "success", Self::Warning => "warning", Self::OnPrimary => "onprimary" }
     }
+    /// Resolve a color role from its case-insensitive key.
     pub fn from_key(key: &str) -> Option<Role> { Role::ALL.into_iter().find(|role| role.key().eq_ignore_ascii_case(key.trim())) }
 }
 
+/// Named palette shared by the terminal and desktop interfaces.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Theme {
+    /// Stable identifier used to select and load the palette.
     pub id: String,
+    /// Display name of the theme.
     pub name: String,
+    /// Main interface background.
     pub background: Color,
+    /// Default panel and control background.
     pub surface: Color,
+    /// Raised or highlighted surface background.
     pub surface_light: Color,
+    /// Primary action and selection color.
     pub primary: Color,
+    /// Secondary highlight color.
     pub accent: Color,
+    /// Default text color.
     pub text: Color,
+    /// Color for secondary text.
     pub text_muted: Color,
+    /// Outline color.
     pub border: Color,
+    /// Error or destructive action color.
     pub danger: Color,
+    /// Success status color.
     pub success: Color,
+    /// Warning status color.
     pub warning: Color,
+    /// Foreground used against the primary color.
     pub on_primary: Color,
 }
 
 impl Theme {
+    /// Read the color assigned to a semantic role.
     pub fn color(&self, role: Role) -> Color {
         match role {
             Role::BackgroundDark => self.background, Role::Surface => self.surface, Role::SurfaceLight => self.surface_light, Role::Primary => self.primary, Role::Accent => self.accent, Role::Text => self.text,
             Role::TextMuted => self.text_muted, Role::Border => self.border, Role::Danger => self.danger, Role::Success => self.success, Role::Warning => self.warning, Role::OnPrimary => self.on_primary,
         }
     }
+    /// Replace the color assigned to a semantic role in memory.
     pub fn set_color(&mut self, role: Role, color: Color) {
         match role {
             Role::BackgroundDark => self.background = color, Role::Surface => self.surface = color, Role::SurfaceLight => self.surface_light = color, Role::Primary => self.primary = color, Role::Accent => self.accent = color, Role::Text => self.text = color,
@@ -158,6 +217,7 @@ fn classic_style(id: &str, name: &str, background: Color, panel: Color, accent: 
 /// stand out at least 3:1 from every panel they sit on.
 pub const DEFAULT_THEME_ID: &str = "brahmin";
 
+/// Return the palettes shipped with the application.
 pub fn builtin_themes() -> Vec<Theme> {
     vec![
         theme("brahmin", "Brahmin", [c(0x19, 0x12, 0x16), c(0x22, 0x1A, 0x1E), c(0x2C, 0x22, 0x28), c(0xF4, 0xA3, 0xBE), c(0xF4, 0xA3, 0xBE), c(0xF7, 0xE8, 0xEC), c(0xBD, 0xA3, 0xAD), c(0x9A, 0x5C, 0x72), c(0xFF, 0x7A, 0x4D), c(0xA6, 0xDB, 0x7E), c(0xFF, 0xC4, 0x6B), c(0x2B, 0x0F, 0x1C)]),
@@ -186,6 +246,7 @@ pub fn slug(name: &str) -> String {
     if trimmed.is_empty() { "theme".to_string() } else { trimmed }
 }
 
+/// Return the user palette directory beside the state file.
 pub fn themes_dir(state_file: &Path) -> PathBuf { state_file.parent().unwrap_or(Path::new(".")).join("themes") }
 
 /// Built-in themes followed by the user's, plus a warning for each theme file that could not be read.
@@ -205,6 +266,7 @@ pub fn load_all(dir: &Path) -> (Vec<Theme>, Vec<String>) {
     (themes, warnings)
 }
 
+/// Whether the ID belongs to a shipped theme.
 pub fn is_builtin(id: &str) -> bool { builtin_themes().iter().any(|theme| theme.id == id) }
 
 /// The theme with this id, else the default one.
@@ -222,6 +284,7 @@ pub fn save_user_theme(dir: &Path, theme: &Theme) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Delete the user theme file for the ID after checking that the theme can be removed.
 pub fn delete_user_theme(dir: &Path, id: &str) -> Result<()> {
     anyhow::ensure!(!is_builtin(id), "{}", tr!("built-in themes cannot be deleted"));
     let path = dir.join(format!("{}.json", slug(id)));
@@ -242,7 +305,7 @@ const MAX_THEME_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Import a theme file (see [`import_theme`]) into the user themes in `dir`.
 pub fn import_into(dir: &Path, path: &Path) -> Result<Theme> { let imported = import_theme(path, dir)?; save_user_theme(dir, &imported)?; Ok(imported) }
-/// Save `source` as a new user theme named `name` (blank: "<name> copy") with an id of its own.
+/// Save `source` as a new user theme named `name` (blank: `<name> copy`) with an id of its own.
 pub fn copy_as(dir: &Path, source: &Theme, name: &str) -> Result<Theme> {
     let name = if name.trim().is_empty() { tr!("{name} copy", name = source.name) } else { name.trim().to_string() };
     let copy = Theme { id: unique_id(dir, &name), name, ..source.clone() };
@@ -296,7 +359,10 @@ pub fn nearest_ansi256(r: u8, g: u8, b: u8) -> u8 {
     let gray = 8 + 10 * gray_step;
     if distance((gray, gray, gray)) < cube_distance { 232 + gray_step as u8 } else { (16 + 36 * ri + 6 * gi + bi) as u8 }
 }
-impl Color { pub fn ansi256(self) -> u8 { nearest_ansi256(self.r, self.g, self.b) } }
+impl Color {
+    /// Find the nearest xterm 256-color index using the RGB channels.
+    pub fn ansi256(self) -> u8 { nearest_ansi256(self.r, self.g, self.b) }
+}
 
 /// Whether the terminal advertises 24-bit color (`COLORTERM=truecolor` or `24bit`).
 pub fn truecolor_supported(var: EnvLookup) -> bool {

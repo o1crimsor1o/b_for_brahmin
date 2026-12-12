@@ -12,6 +12,7 @@ pub const TEXT_EXTENSIONS: [&str; 15] = ["txt", "ini", "json", "xml", "csv", "cf
 /// Bigger text than this is not something to edit by hand in the manager.
 pub const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
+/// Whether the entry extension is supported by the text editor, ignoring case.
 pub fn is_text_entry(name: &str) -> bool { Path::new(&name.replace('\\', "/")).extension().is_some_and(|ext| TEXT_EXTENSIONS.iter().any(|text| ext.eq_ignore_ascii_case(text))) }
 
 /// The text entries of an archive, sorted. A texture archive has none.

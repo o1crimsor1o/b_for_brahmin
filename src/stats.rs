@@ -8,9 +8,12 @@ use std::path::Path;
 /// A BA2 by its name alone (no disk access).
 fn is_archive(path: &Path) -> bool { path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ba2")) }
 
+/// A label and value for the dashboard's quick statistics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stat {
+    /// Display label of the statistic.
     pub label: &'static str,
+    /// Formatted statistic shown in the dashboard.
     pub value: String,
     /// A second line with more detail, when there is any.
     pub detail: Option<String>,

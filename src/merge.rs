@@ -19,6 +19,7 @@ pub const GAME_INIS: [&str; 2] = ["Fallout76Custom.ini", "Fallout76Prefs.ini"];
 /// Keys the manager writes itself on every deploy; a snippet cannot set them.
 const MANAGED_KEYS: [(&str, &str); 2] = [("Archive", "sResourceIndexFileList"), ("Archive", "sResourceArchive2List")];
 
+/// Identify a game INI by its filename.
 pub fn game_ini_target(file_name: &str) -> Option<IniTarget> {
     if file_name.eq_ignore_ascii_case(GAME_INIS[0]) { Some(IniTarget::Custom) } else if file_name.eq_ignore_ascii_case(GAME_INIS[1]) { Some(IniTarget::Prefs) } else { None }
 }
@@ -40,16 +41,29 @@ pub fn ini_entries(text: &str) -> Vec<(String, String, String)> {
 /// One key a mod's snippet set in a game INI file, and what it was before, so it can be put back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IniMerge {
+    /// Name of the game INI modified by the merge.
     pub file: String,
+    /// INI section containing the affected key.
     pub section: String,
+    /// Key modified or introduced by the merge.
     pub key: String,
+    /// Value written by the merge.
     pub value: String,
+    /// Value before the merge, if the key existed.
     pub previous: Option<String>,
+    /// Mod that supplied the applied value.
     pub owner: String,
 }
 
 /// A game INI snippet from an enabled mod.
-pub struct Snippet { pub owner: String, pub target: IniTarget, pub text: String }
+pub struct Snippet {
+    /// Mod that provided the snippet.
+    pub owner: String,
+    /// Game INI document affected by the snippet.
+    pub target: IniTarget,
+    /// Raw INI text supplied by the mod.
+    pub text: String,
+}
 
 /// Undo `old` (newest first) and apply `snippets` in load order. Returns the new records and notes for the status line: keys that
 /// were changed by hand and so left alone, and keys a snippet may not set.
@@ -85,8 +99,16 @@ pub fn wanted_settings(snippets: &[Snippet]) -> Vec<(String, String, String, Str
 
 /// The config formats that are merged instead of replaced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Format { Ini, Json, Text }
+pub enum Format {
+    /// Merge INI settings by section and key.
+    Ini,
+    /// Merge JSON objects.
+    Json,
+    /// Merge text by line.
+    Text,
+}
 
+/// Identify the supported merge format from the path extension.
 pub fn format_of(path: &Path) -> Option<Format> {
     match path.extension()?.to_string_lossy().to_ascii_lowercase().as_str() { "ini" => Some(Format::Ini), "json" | "jsonc" => Some(Format::Json), "txt" => Some(Format::Text), _ => None }
 }

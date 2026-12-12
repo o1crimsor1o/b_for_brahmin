@@ -314,9 +314,22 @@ fn sync_game_ini(state: &mut State, state_file: &Path, snippets: &[(String, IniT
 // Deploy / undeploy
 // ---------------------------------------------------------------------------------------------------------------------------
 
+/// The result of applying the enabled mods and synchronizing the game INIs.
 #[derive(Debug)]
-pub struct DeployReport { pub files: usize, pub data: PathBuf, pub conflicts: Vec<String>, pub ini_settings: usize, pub notes: Vec<String> }
+pub struct DeployReport {
+    /// Number of files owned by the manager after this deploy.
+    pub files: usize,
+    /// The active installation's Data directory.
+    pub data: PathBuf,
+    /// Descriptions of overlapping files resolved by load order or config merging.
+    pub conflicts: Vec<String>,
+    /// Number of game INI keys tracked as merged from mods.
+    pub ini_settings: usize,
+    /// Additional messages, such as how edited configs were handled.
+    pub notes: Vec<String>,
+}
 impl DeployReport {
+    /// Summarize the deployment for the status display and activity log.
     pub fn summary(&self) -> String {
         let (merged, conflicts): (Vec<&String>, Vec<&String>) = self.conflicts.iter().partition(|note| note.contains(": merged "));
         let mut text = if conflicts.is_empty() { format!("Deployed {} files into {}", self.files, self.data.display()) }
@@ -496,9 +509,16 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
     Ok(DeployReport { files: state.deployed_files.len(), data, conflicts, ini_settings: state.ini_merges.len(), notes })
 }
 
+/// The result of removing the manager's active deployment.
 #[derive(Debug)]
-pub struct UndeployReport { pub backup_dir: PathBuf, pub notes: Vec<String> }
+pub struct UndeployReport {
+    /// Directory for the snapshot of removed regular files.
+    pub backup_dir: PathBuf,
+    /// Additional messages about files or settings handled during undeploy.
+    pub notes: Vec<String>,
+}
 impl UndeployReport {
+    /// Summarize the removal and where regular files were backed up.
     pub fn summary(&self) -> String {
         let mut text = format!("Undeployed manager-owned files. Regular files were backed up under {}; symlinked files were skipped", self.backup_dir.display());
         for note in &self.notes { text += &format!("; {note}"); }
@@ -554,7 +574,14 @@ fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployRep
 
 /// What a deploy would do right now, without touching the game folder.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Preview { pub add: Vec<PathBuf>, pub remove: Vec<PathBuf>, pub update: Vec<PathBuf> }
+pub struct Preview {
+    /// Paths that the deployment would add.
+    pub add: Vec<PathBuf>,
+    /// Previously managed paths that the deployment would remove.
+    pub remove: Vec<PathBuf>,
+    /// Managed paths whose contents or symlink targets would change.
+    pub update: Vec<PathBuf>,
+}
 impl Preview {
     /// One line per file, for the activity log.
     pub fn items(&self) -> Vec<String> {
@@ -562,7 +589,9 @@ impl Preview {
             .chain(self.update.iter().map(|path| tr!("updated {path}", path = path.display()).to_string()))
             .chain(self.remove.iter().map(|path| tr!("removed {path}", path = path.display()).to_string())).collect()
     }
+    /// Whether the preview contains any file changes.
     pub fn is_empty(&self) -> bool { self.add.is_empty() && self.remove.is_empty() && self.update.is_empty() }
+    /// Format the count of additions, removals, and updates.
     pub fn summary(&self) -> String { format!("{} to add, {} to remove, {} to update", self.add.len(), self.remove.len(), self.update.len()) }
 }
 
@@ -610,13 +639,23 @@ pub fn preview(state: &State) -> Result<Preview> {
 // Backups
 // ---------------------------------------------------------------------------------------------------------------------------
 
+/// Determines which restore procedure applies to a backup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackupKind { Ini, Deployment }
+pub enum BackupKind {
+    /// Snapshot of a game INI in the active prefix.
+    Ini,
+    /// Snapshot of a file affected by deployment.
+    Deployment,
+}
 
+/// A backup shown to the user with enough information to locate its restore destination.
 #[derive(Clone, Debug)]
 pub struct BackupEntry {
+    /// Local path to the saved copy.
     pub path: PathBuf,
+    /// Display text used to identify the backup.
     pub label: String,
+    /// Which restore procedure this copy uses.
     pub kind: BackupKind,
     /// For INI backups, the file it restores to (needs a prefix to be known).
     pub target: Option<PathBuf>,
@@ -658,7 +697,13 @@ pub const BACKUP_WARNING_BYTES: u64 = 60_000_000_000;
 
 /// How much space the Backups folder takes, in total and by kind (largest first).
 #[derive(Debug, Default)]
-pub struct BackupUsage { pub total: u64, pub parts: Vec<(&'static str, u64)> }
+pub struct BackupUsage {
+    /// Total size of the scanned backup files in bytes.
+    pub total: u64,
+    /// Display label and size in bytes for each backup category.
+    pub parts: Vec<(&'static str, u64)>,
+}
+/// Estimate backup sizes without following symlinks. Unreadable entries may be omitted.
 pub fn backup_usage(state_file: &Path) -> BackupUsage {
     let Ok(root) = backups_root(state_file) else { return BackupUsage::default() };
     let mut parts: Vec<(&'static str, u64)> = Vec::new();
@@ -698,8 +743,10 @@ fn delete_backups_unlogged(state_file: &Path, paths: &[PathBuf]) -> Result<Strin
     Ok(tr!("Deleted {count} backup(s), freeing {size}", count = paths.len(), size = crate::library::format_size(freed)))
 }
 
+/// Result of restoring a backup.
 #[derive(Debug)]
 pub struct Restored {
+    /// Status message describing the restored file.
     pub message: String,
     /// Set when an INI file was restored, so an open editor can reload it.
     pub ini_target: Option<PathBuf>,
@@ -784,17 +831,22 @@ pub enum ConflictStatus {
 }
 
 impl ConflictStatus {
+    /// Localized label for the comparison result.
     pub fn label(self) -> &'static str { match self { Self::Differs => tr!("Differs"), Self::Identical => tr!("Identical"), Self::Unknown => tr!("Unknown") } }
     /// Identical copies are the only ones that never need attention.
     pub fn is_harmless(self) -> bool { self == Self::Identical }
 }
 
+/// An overlapping path provided by multiple mods.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
+    /// The conflicting path displayed by the conflict browser.
     pub path: String,
     /// Every mod that provides the path, in load order.
     pub mods: Vec<String>,
+    /// Description of how the overlap is resolved.
     pub resolution: String,
+    /// Result of comparing the competing copies.
     pub status: ConflictStatus,
     /// The mod that wins by load order when the copies are loose files. `None` when a BA2 is involved and the game decides.
     pub winner: Option<String>,

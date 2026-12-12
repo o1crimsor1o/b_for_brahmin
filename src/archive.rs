@@ -10,9 +10,17 @@ const GIB: u64 = 1024 * 1024 * 1024;
 
 /// Safety limits applied to every archive. The defaults are what the frontends use; tests inject small values.
 #[derive(Clone, Copy, Debug)]
-pub struct Limits { pub max_file: u64, pub max_total: u64, pub max_entries: usize }
+pub struct Limits {
+    /// Maximum expanded size in bytes of an individual file.
+    pub max_file: u64,
+    /// Maximum expanded size in bytes of all files.
+    pub max_total: u64,
+    /// Maximum number of archive entries accepted.
+    pub max_entries: usize,
+}
 impl Default for Limits { fn default() -> Self { Self { max_file: 2 * GIB, max_total: 8 * GIB, max_entries: 30_000 } } }
 impl Limits {
+    /// Reject a file or cumulative total that exceeds its expanded-size limit.
     pub fn check(&self, file_size: u64, total_size: u64) -> Result<()> {
         anyhow::ensure!(file_size <= self.max_file && total_size <= self.max_total, "archive expands beyond the configured safety limit");
         Ok(())
@@ -21,7 +29,12 @@ impl Limits {
 
 /// An archive that was extracted into the mod library.
 #[derive(Debug)]
-pub struct Imported { pub name: String, pub target: PathBuf }
+pub struct Imported {
+    /// Name assigned to the imported mod.
+    pub name: String,
+    /// Path to the extracted mod directory.
+    pub target: PathBuf,
+}
 
 /// Extract `archive_path` (.zip/.7z/.rar) into a new `<mods_dir>/<archive stem>` directory. A single top-level folder is flattened.
 /// Extraction happens in a staging directory that is removed on every failure, so nothing partial is ever left in the library.
@@ -29,6 +42,7 @@ pub fn import_archive(archive_path: &Path, mods_dir: &Path) -> Result<Imported> 
 /// [`import_archive`] with a chosen 7-Zip program (`None` looks on `PATH`).
 pub fn import_archive_using(archive_path: &Path, mods_dir: &Path, tool: Option<&Path>) -> Result<Imported> { import_archive_with(archive_path, mods_dir, &Limits::default(), tool) }
 
+/// Import an archive using caller-supplied limits and an optional 7-Zip executable.
 pub fn import_archive_with(archive_path: &Path, mods_dir: &Path, limits: &Limits, tool: Option<&Path>) -> Result<Imported> {
     let archive_path = archive_path.canonicalize().context("archive not found")?;
     anyhow::ensure!(archive_path.is_file(), "archive path is not a file");
@@ -206,6 +220,7 @@ pub fn parse_seven_zip_listing(listing: &str, limits: &Limits) -> Result<(Vec<St
     Ok((entries, total_size))
 }
 
+/// Find a supported 7-Zip executable on the process search path.
 pub fn find_archive_tool() -> Option<PathBuf> { archive_tool(None) }
 
 /// The 7-Zip program to use: `preferred` when it is an executable file, otherwise the first `7zz`, `7z` or `7za` on `PATH`.
