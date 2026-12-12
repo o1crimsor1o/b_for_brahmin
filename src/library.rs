@@ -317,43 +317,74 @@ fn move_library_unlogged(state: &mut State, state_file: &Path, to: &Path) -> Res
     fs::create_dir_all(parent)?;
     let target = parent.canonicalize()?.join(to.file_name().context(tr!("the library folder has no name"))?);
     anyhow::ensure!(!target.starts_with(&from) && !from.starts_with(&target), "{}", tr!("the new library folder cannot be inside the old one, or the other way round"));
+    let before: State = serde_json::from_value(serde_json::to_value(&*state)?)?;
     if target.is_dir() { fs::remove_dir(&target)?; }
     let copied = match fs::rename(&from, &target) {
         Ok(()) => false,
         Err(_) => { deploy::copy_tree(&from, &target)?; true }
     };
     let moved = |path: &Path| path.strip_prefix(&from).ok().map(|rest| target.join(rest));
-    let before: State = serde_json::from_value(serde_json::to_value(&*state)?)?;
-    for entry in &mut state.mods { if let Some(path) = moved(&entry.source) { entry.source = path; } }
-    for file in state.attached_files.values_mut().flatten() { if let Some(path) = moved(&file.source) { file.source = path; } }
-    if let Some(path) = state.mod_configs_dir.as_deref().and_then(&moved) { state.mod_configs_dir = Some(path); }
-    // the manager's links in the game, for the active install and the parked one
-    let mut relinked = 0;
-    let data_dirs: Vec<(Option<PathBuf>, usize)> = std::iter::once((state.data_dir().ok(), usize::MAX)).chain(state.parked_branches.iter().enumerate().map(|(at, parked)| (parked.game_dir.as_deref().and_then(crate::normalize_game_dir).map(|game| game.join("Data")), at))).collect();
-    for (data, which) in data_dirs {
-        let Some(data) = data else { continue };
-        let files = if which == usize::MAX { &mut state.deployed_files } else { &mut state.parked_branches[which].deployed_files };
-        for owned in files.iter_mut() {
-            let Some(new_source) = owned.symlink_target.as_deref().and_then(&moved) else { continue };
-            let link = deploy::target_of(&data, &owned.path);
-            if fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
-                let temporary = link.with_file_name(format!(".b-for-brahmin-relink-{}", nanos()));
-                #[cfg(unix)] std::os::unix::fs::symlink(&new_source, &temporary)?;
-                fs::rename(&temporary, &link)?;
-                relinked += 1;
-            }
-            owned.symlink_target = Some(new_source.clone());
-            owned.source_path = Some(new_source);
+    let mut relinked = Vec::new();
+    let operation = (|| -> Result<()> {
+        for entry in &mut state.mods {
+            if let Some(path) = moved(&entry.source) { entry.source = path; }
         }
-    }
-    state.library_dir = Some(target.clone());
-    if let Err(error) = state.save_to(state_file) {
+        for file in state.attached_files.values_mut().flatten() {
+            if let Some(path) = moved(&file.source) { file.source = path; }
+        }
+        if let Some(path) = state.mod_configs_dir.as_deref().and_then(&moved) {
+            state.mod_configs_dir = Some(path);
+        }
+        // Use each branch's own Data path so the inactive installation follows the move too.
+        let active_data = state.data_dir().ok();
+        let active = std::iter::once((active_data, &mut state.deployed_files));
+        let parked = state.parked_branches.iter_mut().map(|branch| {
+            let data = branch.game_dir.as_deref().and_then(crate::normalize_game_dir).map(|game| game.join("Data"));
+            (data, &mut branch.deployed_files)
+        });
+        for (data, files) in active.chain(parked) {
+            let Some(data) = data else { continue };
+            for owned in files {
+                let Some(old_source) = &owned.symlink_target else { continue };
+                let Some(new_source) = moved(old_source) else { continue };
+                let link = deploy::target_of(&data, &owned.path);
+                if fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                    deploy::verify_deployed(&data, owned)?;
+                    deploy::install_source(&new_source, &link, true)?;
+                    relinked.push((link, old_source.clone()));
+                }
+                owned.symlink_target = Some(new_source.clone());
+                owned.source_path = Some(new_source);
+            }
+        }
+        state.library_dir = Some(target.clone());
+        state.save_to(state_file)
+    })();
+    if let Err(error) = operation {
+        // Restore the old source directory before recreating links that depend on it.
         *state = before;
-        if !copied { let _ = fs::rename(&target, &from); }
-        return Err(error);
+        let mut rollback_errors = Vec::new();
+        if !copied {
+            if let Err(rollback) = fs::rename(&target, &from) {
+                rollback_errors.push(rollback.to_string());
+            }
+        }
+        for (link, old_source) in relinked.into_iter().rev() {
+            if let Err(rollback) = deploy::install_source(&old_source, &link, true) {
+                rollback_errors.push(rollback.to_string());
+            }
+        }
+        // Keep the copied library if any link could still depend on it.
+        if copied && rollback_errors.is_empty() {
+            if let Err(rollback) = fs::remove_dir_all(&target) {
+                rollback_errors.push(rollback.to_string());
+            }
+        }
+        if rollback_errors.is_empty() { return Err(error); }
+        return Err(error.context(format!("Could not fully roll back the library move: {}", rollback_errors.join("; "))));
     }
     if copied { fs::remove_dir_all(&from)?; }
-    Ok(tr!("Moved the mod library to {path} ({mods} mod(s), {links} game link(s) updated)", path = target.display(), mods = state.mods.len(), links = relinked))
+    Ok(tr!("Moved the mod library to {path} ({mods} mod(s), {links} game link(s) updated)", path = target.display(), mods = state.mods.len(), links = relinked.len()))
 }
 
 /// Copy a `.ba2` into the library after checking that it can be read.
@@ -816,6 +847,29 @@ mod tests {
         assert!(move_library(&mut state, &state_file, &dir.path().join("busy")).unwrap_err().to_string().contains("not empty"));
         assert!(move_library(&mut state, &state_file, &to.join("inner")).is_err(), "not inside itself");
         assert!(move_library(&mut state, &state_file, &to).unwrap().contains("already"));
+    }
+
+    #[test]
+    fn failed_library_move_restores_the_original_directory_and_deployed_link() {
+        let (dir, mut state, state_file) = setup("lib-move-save-fails");
+        state.game_dir = Some(dir.path().join("game"));
+        dir.write("game/Data/.keep", b"");
+        dir.write("drop/Rocks/Meshes/rock.nif", b"mesh");
+        import_folder(&mut state, &state_file, &dir.path().join("drop/Rocks")).unwrap();
+        deploy::deploy(&mut state, &state_file).unwrap();
+        let link = dir.path().join("game/Data/Meshes/rock.nif");
+        let original = fs::read_link(&link).unwrap();
+        let target = dir.path().join("new-library");
+        // A directory at the state path makes the atomic save fail after relinking.
+        fs::remove_file(&state_file).unwrap();
+        fs::create_dir(&state_file).unwrap();
+
+        assert!(move_library(&mut state, &state_file, &target).is_err());
+        assert_eq!(fs::read_link(&link).unwrap(), original);
+        assert_eq!(fs::read(&link).unwrap(), b"mesh");
+        assert_eq!(state.mods[0].source, legacy_mods_dir(&state_file).join("Rocks"));
+        assert_eq!(state.deployed_files[0].symlink_target.as_ref(), Some(&original));
+        assert!(!target.exists());
     }
 
     #[test]

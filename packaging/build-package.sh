@@ -10,6 +10,10 @@ set -eu
 
 usage="usage: $0 deb|rpm|aur"
 kind=${1:?$usage}
+case $kind in
+    deb|rpm|aur) ;;
+    *) echo "$usage" >&2; exit 2 ;;
+esac
 : "${PACKAGE:?}" "${VERSION:?}" "${RPM_SPEC:?}" "${PKGBUILD:?}" "${FETCH:?}"
 root=$(pwd)
 dist=$root/dist
@@ -55,10 +59,6 @@ aur)
         -e "s|^source=(.*|source=(\"\$_repo::git+file://$root#commit=$(git rev-parse HEAD)\")|" \
         "$PKGBUILD" >"$work/PKGBUILD"
     (cd "$work" && PKGDEST="$dist" SRCDEST="$work" BUILDDIR="$work" makepkg -f ${MAKEPKG_ARGS:-})
-    ;;
-*)
-    echo "$usage" >&2
-    exit 2
     ;;
 esac
 echo "Packages are in $dist"

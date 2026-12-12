@@ -63,8 +63,13 @@ pub fn import_all(state: &mut State, state_file: &Path) -> Result<library::Impor
 pub fn skip_all(state: &mut State, state_file: &Path) -> Result<String> {
     let downloads = pending(state);
     anyhow::ensure!(!downloads.is_empty(), "{}", tr!("No new downloads to import"));
+    // Remembering downloads only appends to the list. Restore its old length if persistence fails.
+    let previous_len = state.handled_downloads.len();
     remember(state, &downloads.iter().map(|download| download.path.clone()).collect::<Vec<_>>());
-    state.save_to(state_file).context("saving the skipped downloads")?;
+    if let Err(error) = state.save_to(state_file).context("saving the skipped downloads") {
+        state.handled_downloads.truncate(previous_len);
+        return Err(error);
+    }
     Ok(tr!("Skipped {count} download(s); they will not be offered again", count = downloads.len()))
 }
 
@@ -79,6 +84,21 @@ pub fn summary(downloads: &[Download]) -> String {
 mod tests {
     use super::*;
     use crate::test_util::TempDir;
+
+    #[test]
+    fn failed_skip_leaves_downloads_pending() {
+        let dir = TempDir::new("downloads-skip-save-fails");
+        dir.write("Downloads/Rocks.zip", b"archive");
+        let state_file = dir.path().join("state.json");
+        fs::create_dir(&state_file).unwrap();
+        let mut state = State {
+            downloads_dir: Some(dir.path().join("Downloads")),
+            ..State::default()
+        };
+
+        assert!(skip_all(&mut state, &state_file).is_err());
+        assert_eq!(pending(&state)[0].name, "Rocks.zip");
+    }
 
     #[test]
     fn new_archives_in_the_downloads_folder_are_offered_once_and_imported_or_skipped() {
