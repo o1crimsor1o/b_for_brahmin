@@ -1,1 +1,38 @@
-target/
+# Cargo build output
+/target/
+
+# Local Arch package builds
+/packaging/aur/src/
+/packaging/aur/pkg/
+/packaging/aur/*.pkg.tar.*
+/packaging/aur/*.log
+
+# Rust development tools
+*.rs.bk
+rustc-ice-*.txt
+mutants.out*/
+
+# Python bytecode, virtual environments, and tool caches
+__pycache__/
+*.pyc
+/.venv/
+/venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# OS metadata and editor swap files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+
+# Package builds (make deb / rpm / aur)
+/dist/

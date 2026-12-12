@@ -1,8 +1,26 @@
-<p align="center"><img src="docs/banner.png" alt="B for brahmin with a pink two-headed brahmin badge" width="100%"></p>
+<p align="center"><img src="docs/banner.png" alt="B for Brahmin with a pink two-headed brahmin badge" width="100%"></p>
 
-# B for brahmin
+# B for Brahmin
 
-B for brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) offer the same features and share one state file and mod library. Only one can run at a time.
+B for Brahmin brings together tools for Fallout 76 on Linux and Steam Proton. It grew out of a Rust port of [ModdedWolf/F76Manager](https://github.com/ModdedWolf/F76Manager) and includes mod management, game configuration and archive tools. The terminal app (`b-for-brahmin-tui`) and desktop app (`b-for-brahmin-gui`) share one mod library and the same saved settings. Only one can run at a time.
+
+## Start here
+
+1. Open the desktop Manager from your app menu, or run `b-for-brahmin-gui`. Use `b-for-brahmin-tui` if you prefer a terminal.
+2. Open **Dashboard**. If it says the game is missing, open **Settings** and choose your Fallout 76 game folder.
+3. Go to **Mods**. Drop a mod folder or archive on the desktop window to add it. Turn the mods you want on.
+4. Choose **Deploy** to apply them, or **Launch game** to apply them and start Fallout 76.
+5. If a mod causes trouble, turn it off and deploy again. Use **Backups** to find a saved copy of your settings.
+
+For help, press **?** in the terminal or read `man b-for-brahmin-gui` or `man b-for-brahmin-tui`.
+
+## Share a mod pack with friends
+
+Open **Mods** and turn on the mods you want to share. Mark any adult-content mods **NSFW**. In **Pack files and dependencies**, create a bundle and use **Add files** to select the files you want to share, such as xScal’s loader, configs, plugins, address libraries, and load order. Check each **Install as** path relative to the game folder. Select **Always include in pack** for pack-wide files, or select the mods that need the bundle. Save the bundle before exporting.
+
+On **Mods**, choose **Currently enabled mods** or a saved profile, then select **Make mod pack**. You can also open the same review directly from a profile row. Check the mods in load order and the install paths for bundles such as xScal. With Publisher configured, the review shows what needs uploading, what can be reused, and what will leave the pack. Choose **Publish pack** to publish from Manager, or **Save draft** to keep a copy of `mod-pack-draft.json`. After publishing, use the Publisher desktop app to make the Windows EXE your friends can reopen for updates. [Publisher and Pack Installer](https://github.com/o1crimsor1o/b_for_brahmin_downloader)
+
+In the terminal Manager, press **P** on **Mods** or on a selected profile to save a pack draft. On **Mods**, press **N** to mark the selected mod as NSFW or **D** to link or add a dependency. Enter `name|source|destination|all` to add a file to every export. Use `name|all` to toggle that setting for a saved bundle.
 
 ## Install
 
@@ -18,11 +36,19 @@ make tui / make gui                 # install only one
 make uninstall                      # remove everything again
 ```
 
-Arch users can use `packaging/aur/PKGBUILD` (`makepkg -si`). ZIP import is built in; 7z and RAR import need `7zz`, `7z` or `7za` on `PATH`.
+To install it as a system package instead, build one from the committed checkout. Each target needs that distro's packaging tools (`devscripts` and `debhelper`, `rpm-build`, or `base-devel`), and the package lands in `dist/`:
+
+```sh
+make deb && sudo apt install ./dist/b-for-brahmin_*.deb      # Debian and Ubuntu
+make rpm && sudo dnf install ./dist/b-for-brahmin-*.rpm      # Fedora
+make aur && sudo pacman -U dist/b-for-brahmin-*.pkg.tar.zst  # Arch
+```
+
+`packaging/aur/PKGBUILD` alone (`makepkg -si`) builds the latest release tag from GitHub. ZIP import is built in; 7z and RAR import need `7zz`, `7z` or `7za` on `PATH`.
 
 The desktop app uses your XDG Desktop Portal for file pickers. Install Zenity for message dialogs and as a fallback when the portal is unavailable.
 
-If you installed F76 Manager with `make install`, run `make uninstall` from the old checkout with the same install prefix to remove its launchers and man pages. Use the new command names below in scripts and shortcuts. Existing settings, mods, backups and exported mod lists work with B for brahmin.
+If you installed F76 Manager with `make install`, run `make uninstall` from the old checkout with the same install prefix to remove its launchers and man pages. Use the new command names below in scripts and shortcuts. Existing settings, mods, backups and exported mod lists work with B for Brahmin.
 
 ## Run
 
@@ -37,7 +63,7 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 
 ## What it does
 
-- **Mods:** import folders, ZIP/7z/RAR archives and BA2s, or drop them on the GUI window. Mods can be enabled, grouped, saved in profiles and exported as a mod list.
+- **Mods:** import folders, ZIP/7z/RAR archives and BA2s, or drop them on the GUI window. Mods can be enabled, grouped, saved in profiles and exported as a mod list. Find a mod by typing part of its name (the GUI's find box, or `/` in the TUI); the list jumps to it.
 - **Deploy:** mods go into the game's `Data` folder as symlinks (or copies). Enabled BA2s get short aliases (`f76i1.ba2`, `f76a1.ba2`, …), and the manager keeps both archive lists in `Fallout76Custom.ini` in step with them.
 - **Launch:** `G` / **Launch game** deploys anything queued and starts the game through Steam. It can load a profile first.
 - **Live and PTS:** each has its own game folder, prefix and deployed files. Mods, load order and profiles are shared.
@@ -85,10 +111,9 @@ The Mods attachment editor highlights and validates JSON, JSONC, and XML before 
 
 Open **Mods → Profiles** and choose **Create group from profile** to put the profile's enabled mods into a standalone group. Use **Profile groups** to link groups to a profile. Loading a profile enables the mods saved individually and the current members of every linked group.
 
-To send a profile to the downloader's publisher, choose **Export profile for
-publisher…** on the profile row, or highlight it and press **X** in the TUI.
+To send a profile to the downloader's publisher, choose **More → Export for Publisher profile import…** on the profile row, or highlight it and press **X** in the TUI.
 Import the resulting `b_for_brahmin_export.json` in the publisher. The
-export carries the mod list, enabled flags, and saved order. The publisher
+export carries the mod list, enabled flags, NSFW marks, and saved order. The publisher
 reads mod files from the same library or a copy with the same layout.
 
 ![Desktop Profiles page showing Create group from profile and Profile groups on the Daily play profile](docs/screenshots/profiles.png)
@@ -111,10 +136,21 @@ The list order is the load order. The **bottom** of the list loads last and wins
 
 Mods live in `~/fo76mods` (changeable in Settings). State, backups, themes and the activity log live in the XDG data folder; the Settings and About pages show the exact paths.
 
+## Security check
+
+Manager checks archive files before placing them in your mod library. See the [family security check](https://github.com/o1crimsor1o/b_for_brahmin_downloader/blob/development/docs/security-audit.md) for what was tested and what is still open.
+
 ## More
 
+- See [the contributor guide](AGENTS.md) for the documentation standard and how to run `make check`.
 - `man b-for-brahmin-tui` and `man b-for-brahmin-gui`: every key and option.
 - [`docs/UPSTREAM.md`](docs/UPSTREAM.md): what the original app does that this port doesn't yet. The Nexus integration, the GPU frame limiter and Xbox/Game Pass support are not ported.
 - [`CHANGELOG.md`](CHANGELOG.md): changes per version.
 
 The original app's MIT license is in `LICENSE.upstream`.
+
+## Mod pack publishing
+
+**Make mod pack** in the GUI exports enabled files, saved NSFW settings, and both archive lists using real filenames. To publish directly, put `brahmin-admin` on PATH and set `BRAHMIN_PACK_SIGNING_SEED`, `BRAHMIN_PACK_DRIVE_ROOT`, and `BRAHMIN_SHARE_URL` in the launch environment. The GUI reviews the files before handing the pack to the publisher. Linux publishing and Windows installation status are tracked in the [Make mod pack implementation plan](docs/mod-pack-plan.md).
+
+Choose **Mods → Dependency bundles** to add a reusable set of files. Enter each game-relative destination, such as `dxgi.dll` or `Data/XSCAL/Plugins/example.dll`, and link the bundle to the mods that need it. Shared files are published once. The GUI window icon, About page, and terminal logo use the shared pink mascot. The shared artwork are generated in the sibling B for Brahmin branding repo. The manager terminal renders the shared badge in half blocks and fits it into available space.

@@ -15,19 +15,68 @@ pub const DEPLOY_BACKUPS_KEPT: usize = 10;
 
 /// The headings the Settings page is split into, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Group { Game, Live, Pts, Mods, Interface, Upkeep }
+pub enum Group {
+    /// Active game and deployment settings.
+    Game,
+    /// Live installation paths.
+    Live,
+    /// Public Test Server installation paths.
+    Pts,
+    /// Mod and download locations.
+    Mods,
+    /// Display preferences.
+    Interface,
+    /// Maintenance actions.
+    Upkeep,
+}
 impl Group {
+    /// Return the localized group heading.
     pub fn label(self) -> &'static str {
         match self { Self::Game => tr!("Game install"), Self::Live => tr!("Live"), Self::Pts => tr!("PTS (Public Test Server)"), Self::Mods => tr!("Mods and deployment"), Self::Interface => tr!("Interface"), Self::Upkeep => tr!("Upkeep") }
     }
 }
 
+/// An editable preference or maintenance action in the Settings page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setting { Branch, Redetect, GameDir, Prefix, PtsGameDir, PtsPrefix, Library, ModConfigs, Downloads, DeployMode, SevenZip, Language, EmptyTrash, PruneBackups, ClearActivity, Reset }
+pub enum Setting {
+    /// Select the active installation branch.
+    Branch,
+    /// Run installation discovery again.
+    Redetect,
+    /// Set the active installation's game directory.
+    GameDir,
+    /// Set the active installation's prefix.
+    Prefix,
+    /// Set the PTS game directory.
+    PtsGameDir,
+    /// Set the PTS prefix.
+    PtsPrefix,
+    /// Set the mod library location.
+    Library,
+    /// Set the attached configuration directory.
+    ModConfigs,
+    /// Set the directory watched for mod downloads.
+    Downloads,
+    /// Choose managed symlinks or copies for deployment.
+    DeployMode,
+    /// Set the external 7-Zip executable.
+    SevenZip,
+    /// Choose the interface language.
+    Language,
+    /// Remove files from the manager trash.
+    EmptyTrash,
+    /// Prune old INI backups.
+    PruneBackups,
+    /// Clear the activity log.
+    ClearActivity,
+    /// Reset manager preferences.
+    Reset,
+}
 
 impl Setting {
     /// Every setting, grouped (see [`Setting::group`]) in page order.
     pub const ALL: [Setting; 16] = [Setting::Branch, Setting::Redetect, Setting::GameDir, Setting::Prefix, Setting::PtsGameDir, Setting::PtsPrefix, Setting::Library, Setting::ModConfigs, Setting::Downloads, Setting::DeployMode, Setting::SevenZip, Setting::Language, Setting::EmptyTrash, Setting::PruneBackups, Setting::ClearActivity, Setting::Reset];
+    /// Return the settings section that owns this row.
     pub fn group(self) -> Group {
         match self {
             Self::Branch | Self::Redetect => Group::Game, Self::GameDir | Self::Prefix => Group::Live, Self::PtsGameDir | Self::PtsPrefix => Group::Pts,
@@ -37,6 +86,7 @@ impl Setting {
     }
     /// The install a path setting belongs to.
     pub fn branch(self) -> Option<Branch> { match self { Self::GameDir | Self::Prefix => Some(Branch::Live), Self::PtsGameDir | Self::PtsPrefix => Some(Branch::Pts), _ => None } }
+    /// Return the localized row label.
     pub fn label(self) -> &'static str {
         match self {
             Self::Branch => tr!("Active install"), Self::GameDir => tr!("Live game folder"), Self::Prefix => tr!("Live Proton prefix"), Self::PtsGameDir => tr!("PTS game folder"), Self::PtsPrefix => tr!("PTS Proton prefix"), Self::Library => tr!("Mod library"), Self::Redetect => tr!("Detect paths again"), Self::DeployMode => tr!("Deployment mode"), Self::Language => tr!("Language"),
@@ -44,6 +94,7 @@ impl Setting {
             Self::ClearActivity => tr!("Clear the activity log"), Self::Reset => tr!("Reset settings"),
         }
     }
+    /// Return localized help for using the preference or action.
     pub fn hint(self) -> &'static str {
         match self {
             Self::Branch => tr!("The install the manager works on now. Enter switches between Live and PTS; each keeps its own folders, INI files and deployed mods"),

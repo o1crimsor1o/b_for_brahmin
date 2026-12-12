@@ -5,9 +5,16 @@ use crate::{atomic_write, backup_ini, custom_ini_path, ini_value, normalize_ini,
 use anyhow::Result;
 use std::{fs, path::{Path, PathBuf}, time::SystemTime};
 
+/// Select one of the game's two INI documents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IniTarget { Custom, Prefs }
+pub enum IniTarget {
+    /// User overrides in Fallout76Custom.ini.
+    Custom,
+    /// Game preferences in Fallout76Prefs.ini.
+    Prefs,
+}
 
+/// In-memory INI pair with the original text retained for change detection.
 pub struct IniDocs {
     custom_path: PathBuf,
     prefs_path: PathBuf,
@@ -44,7 +51,10 @@ fn stamp(path: &Path) -> Stamp { fs::metadata(path).ok().map(|metadata| (metadat
 /// An INI file opened in an editor for the whole text, and when it was read: saving refuses to write over anything that changed it
 /// since (a deploy rewriting the archive lists, a tweak or Pip-Boy save, a profile load, another program).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OpenedIni { pub path: PathBuf, stamp: Stamp }
+pub struct OpenedIni {
+    /// Path of the file loaded into the raw editor.
+    pub path: PathBuf, stamp: Stamp,
+}
 
 impl OpenedIni {
     /// Read `path` (empty when it does not exist yet; see [`read_text`]).
@@ -53,6 +63,7 @@ impl OpenedIni {
         let text = read_text(path)?;
         Ok((Self { path: path.to_path_buf(), stamp }, text))
     }
+    /// Whether the observed file stamp differs from the one recorded on open.
     pub fn changed_on_disk(&self) -> bool { stamp(&self.path) != self.stamp }
     /// Write `text` after a backup (see [`write_text`]), unless the file changed since it was read.
     pub fn save(&mut self, text: &str, backups_dir: &Path) -> Result<Option<PathBuf>> {
@@ -69,7 +80,10 @@ pub enum DiskSync {
     /// The files are as they were read.
     Unchanged,
     /// The files changed outside the manager and were read again; `kept` unsaved choices still apply on top of them.
-    Reloaded { kept: usize },
+    Reloaded {
+        /// Number of pending edits retained during reload.
+        kept: usize,
+    },
     /// The files changed outside the manager, but there are unsaved direct INI edits that cannot be re-applied, so nothing was re-read.
     /// Saving is refused until the edits are discarded. Reported once per change.
     Conflict,
@@ -108,10 +122,13 @@ impl IniDocs {
         Self { custom_path: PathBuf::new(), prefs_path: PathBuf::new(), original_custom: custom.clone(), original_prefs: prefs.clone(), custom, prefs, unreadable: Vec::new(), disk: [None, None] }
     }
 
+    /// Return the path for the selected INI.
     pub fn path(&self, target: IniTarget) -> &Path { match target { IniTarget::Custom => &self.custom_path, IniTarget::Prefs => &self.prefs_path } }
+    /// Return the current in-memory text for the selected INI.
     pub fn text(&self, target: IniTarget) -> &str { match target { IniTarget::Custom => &self.custom, IniTarget::Prefs => &self.prefs } }
     fn text_mut(&mut self, target: IniTarget) -> &mut String { match target { IniTarget::Custom => &mut self.custom, IniTarget::Prefs => &mut self.prefs } }
 
+    /// Look up a key in the selected INI without consulting the other document.
     pub fn get(&self, target: IniTarget, section: &str, key: &str) -> Option<String> { ini_value(self.text(target), section, key) }
 
     /// The value the game effectively sees: Custom.ini wins when it holds a non-empty value, otherwise Prefs.ini.
@@ -119,6 +136,7 @@ impl IniDocs {
         match self.get(IniTarget::Custom, section, key) { Some(value) if !value.is_empty() => Some(value), _ => self.get(IniTarget::Prefs, section, key) }
     }
 
+    /// Edit a key in memory in the selected INI.
     pub fn set(&mut self, target: IniTarget, section: &str, key: &str, value: &str) {
         let updated = set_ini_value(self.text(target), section, key, value);
         *self.text_mut(target) = updated;
@@ -126,13 +144,17 @@ impl IniDocs {
     /// Write to Custom.ini and Prefs.ini.
     pub fn set_both(&mut self, section: &str, key: &str, value: &str) { self.set(IniTarget::Custom, section, key, value); self.set(IniTarget::Prefs, section, key, value); }
 
+    /// Remove a key in memory from the selected INI.
     pub fn remove(&mut self, target: IniTarget, section: &str, key: &str) {
         let updated = remove_ini_value(self.text(target), section, key);
         *self.text_mut(target) = updated;
     }
+    /// Remove a key from both in-memory documents.
     pub fn remove_both(&mut self, section: &str, key: &str) { self.remove(IniTarget::Custom, section, key); self.remove(IniTarget::Prefs, section, key); }
 
+    /// Whether the selected INI differs from its original text.
     pub fn is_changed(&self, target: IniTarget) -> bool { match target { IniTarget::Custom => self.custom != self.original_custom, IniTarget::Prefs => self.prefs != self.original_prefs } }
+    /// Whether either INI has changed in memory.
     pub fn is_dirty(&self) -> bool { self.is_changed(IniTarget::Custom) || self.is_changed(IniTarget::Prefs) }
 
     fn backed_by_files(&self) -> bool { !self.custom_path.as_os_str().is_empty() }

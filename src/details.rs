@@ -5,12 +5,16 @@ use crate::{ba2, deploy, fold_path, is_ba2_file, tr, State};
 use anyhow::{Context, Result};
 use std::{collections::{BTreeMap, HashSet}, path::{Path, PathBuf}};
 
+/// File and conflict information for one registered mod.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Details {
+    /// Display name of the mod.
     pub name: String,
     /// `Loose files`, or the BA2 kind.
     pub kind: String,
+    /// Number of files reported for the mod.
     pub files: usize,
+    /// Total reported size in bytes.
     pub bytes: u64,
     /// File counts by top folder (`Textures`, `Meshes`…), largest first.
     pub folders: Vec<(String, usize)>,
@@ -18,6 +22,7 @@ pub struct Details {
     pub game_files: usize,
     /// Other mods and how many of their files this one overrides (it loads later), or that override it.
     pub overrides: Vec<(String, usize)>,
+    /// Mod names paired with the number of paths they override.
     pub overridden_by: Vec<(String, usize)>,
     /// Files other mods also ship with identical contents.
     pub identical: usize,

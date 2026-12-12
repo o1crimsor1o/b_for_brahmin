@@ -14,18 +14,24 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Metadata for a mod configuration supported by the in-game editor.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Config {
+    /// Mod name shown in the interface.
     pub name: &'static str,
+    /// Expected configuration filename.
     pub file: &'static str,
+    /// Upstream documentation or sample configuration URL.
     pub source: &'static str,
 }
 impl Config {
+    /// Whether this config contains the VATS target priority schema.
     pub fn is_vats(self) -> bool {
         self.file == "VATSPriorityConfig.json"
     }
 }
 
+/// Supported mod configuration definitions in catalog order.
 pub const CONFIGS: [Config; 6] = [
     Config { name: "Better Inventory", file: "BetterInventoryConfig.json", source: "https://github.com/MsZelia/BetterInventory/blob/main/Config/BetterInventoryConfig.json" },
     Config { name: "Improved Pipboy Stats", file: "ImprovedPipboyStatsConfig.json", source: "https://github.com/MsZelia/Improved-Pipboy-Stats/blob/main/Config/ImprovedPipboyStatsConfig.json" },
@@ -35,9 +41,11 @@ pub const CONFIGS: [Config; 6] = [
     Config { name: "VATS Target Limb Priorities", file: "VATSPriorityConfig.json", source: "https://www.nexusmods.com/fallout76/mods/3297?tab=description" },
 ];
 
+/// Upstream reference for VATS limb names.
 pub const LIMB_REFERENCE: &str = "https://docs.google.com/spreadsheets/d/1nhyLhFYhvvrJJPaA43EuP9Rh2PksuIP_N6rOo4NZU7I/edit?gid=1464792946";
 const LIMB_DATA: &str = include_str!("../share/data/vats-limbs.tsv");
 
+/// Iterate over the bundled VATS limb reference rows.
 pub fn limbs() -> impl Iterator<
     Item = (
         &'static str,
@@ -59,13 +67,18 @@ pub fn limbs() -> impl Iterator<
     })
 }
 
+/// Whether the configuration is available for editing.
 pub enum Availability {
+    /// No matching configuration was found.
     Missing,
+    /// A matching configuration is available at this path.
     Ready(PathBuf),
+    /// A match exists but cannot be opened safely and unambiguously.
     Blocked,
 }
 
 impl Availability {
+    /// Return the configuration path when the entry is ready.
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::Ready(path) => Some(path),
@@ -73,6 +86,7 @@ impl Availability {
         }
     }
 
+    /// Return the localized availability label.
     pub fn label(&self) -> &'static str {
         match self {
             Self::Missing => tr!("File missing"),
@@ -89,6 +103,7 @@ fn matching_names(names: &[OsString], config: Config) -> impl Iterator<Item = &O
         .filter(move |name| name.eq_ignore_ascii_case(config.file))
 }
 
+/// Inspect the game Data directory for supported configuration files.
 pub fn installed(state: &State) -> Result<Vec<(Config, Availability)>> {
     let data = state.data_dir()?;
     let folder = Folder::open(&data, false)?;
@@ -109,15 +124,22 @@ pub fn installed(state: &State) -> Result<Vec<(Config, Availability)>> {
         .collect())
 }
 
+/// Identity of an installed or library configuration selected in the interface.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Selection {
+    /// Metadata for the supported configuration type.
     pub config: Config,
+    /// Library path if the selection refers to a library copy.
     pub library: Option<PathBuf>,
 }
 
+/// Catalog entry describing one editable configuration or unavailable candidate.
 pub struct ListedConfig {
+    /// Identity to pass to the editor when opening this row.
     pub selection: Selection,
+    /// Result of checking whether this row is editable.
     pub availability: Availability,
+    /// Display name for the configuration and its location.
     pub label: String,
 }
 
@@ -128,6 +150,7 @@ fn source_roots(state: &State, state_file: &Path) -> [PathBuf; 2] {
     ]
 }
 
+/// Ensure the configured library directory can be prepared for configuration files.
 pub fn prepare_library(state: &State, state_file: &Path) -> Result<()> {
     Folder::open(&crate::library::mod_configs_dir(state, state_file), true)?;
     Ok(())
@@ -152,6 +175,7 @@ fn ignored_directory(name: &OsStr) -> bool {
         .any(|ignored| name.eq_ignore_ascii_case(ignored))
 }
 
+/// List installed and library configurations along with any discovery errors.
 pub fn catalog(state: &State, state_file: &Path) -> (Vec<ListedConfig>, Vec<String>) {
     let mut errors = Vec::new();
     let installed = installed(state).unwrap_or_else(|error| {
@@ -319,14 +343,18 @@ fn text(bytes: Vec<u8>) -> Result<String> {
     String::from_utf8(bytes).context("The config is not UTF-8 text")
 }
 
+/// An open configuration document with an original snapshot for change detection.
 pub struct Editor {
+    /// Configuration schema used for this document.
     pub config: Config,
     target: Target,
     library: bool,
     original: String,
+    /// Editable JSON5 text, including comments and whitespace.
     pub text: String,
 }
 impl Editor {
+    /// Open an installed configuration and reject inconsistent managed copies.
     pub fn open(state: &State, config: Config) -> Result<Self> {
         let target = target(state, config)?;
         let original = text(read(&target.source)?)?;
@@ -343,6 +371,7 @@ impl Editor {
             original,
         })
     }
+    /// Open a catalog selection after validating its library path, or open the installed configuration.
     pub fn open_selection(state: &State, state_file: &Path, selection: &Selection) -> Result<Self> {
         let Some(source) = &selection.library else {
             return Self::open(state, selection.config);
@@ -363,6 +392,7 @@ impl Editor {
         })
     }
 
+    /// Return the identity required to reopen this document.
     pub fn selection(&self) -> Selection {
         Selection {
             config: self.config,
@@ -370,13 +400,16 @@ impl Editor {
         }
     }
 
+    /// Validate the buffer using the selected mod's configuration rules.
     pub fn validate(&self) -> Vec<configs::Problem> {
         check(self.config, &self.text)
     }
 
+    /// Return the editor's displayed path, which is the installed destination for deployed files.
     pub fn path(&self) -> &Path {
         &self.target.game
     }
+    /// Whether the buffer differs from the text loaded or last saved.
     pub fn dirty(&self) -> bool {
         self.text != self.original
     }
@@ -393,6 +426,7 @@ impl Editor {
             .join("in-game-configs")
             .join(key))
     }
+    /// List regular backup files for this document, newest first.
     pub fn backups(&self, state_file: &Path) -> Result<Vec<PathBuf>> {
         let path = self.backup_dir(state_file)?;
         let folder = match Folder::open(&path, false) {
@@ -414,6 +448,7 @@ impl Editor {
         Ok(files)
     }
 
+    /// Read a backup only from this configuration's designated backup directory.
     pub fn backup_text(&self, state_file: &Path, path: &Path) -> Result<String> {
         anyhow::ensure!(
             path.parent() == Some(self.backup_dir(state_file)?.as_path()),
@@ -422,6 +457,7 @@ impl Editor {
         text(read(path)?)
     }
 
+    /// Validate and back up the configuration before saving, rejecting edits based on stale content.
     pub fn save(&mut self, state: &mut State, state_file: &Path) -> Result<String> {
         if !self.dirty() {
             return Ok(tr!("No changes to save").to_string());
@@ -648,6 +684,7 @@ fn adobe_syntax(text: &str) -> Option<configs::Problem> {
     None
 }
 
+/// Check JSON5 syntax and configuration rules and return issues for the editor.
 pub fn check(config: Config, text: &str) -> Vec<configs::Problem> {
     let value = match parse(text) {
         Ok(value) => value,
@@ -707,36 +744,51 @@ fn problem(message: impl Into<String>, error: bool) -> configs::Problem {
 
 /// Every node records its byte range so a structured edit preserves comments and rule order.
 pub struct Node {
+    /// Path segments identifying the node from the root of the document.
     pub path: Vec<String>,
+    /// Parsed value or collection metadata.
     pub value: NodeValue,
+    /// Byte span in the original JSON5 text.
     pub span: Range<usize>,
 }
 
+/// Parsed value of a document node.
 pub enum NodeValue {
+    /// A leaf holding a JSON scalar.
     Scalar(Value),
+    /// An object or array with source locations for edits.
     Collection {
+        /// Whether the collection is an array.
         array: bool,
+        /// Children in their source order.
         entries: Vec<Entry>,
+        /// Byte offset of the closing delimiter.
         closing: usize,
     },
 }
 
+/// One object property or array item.
 pub struct Entry {
+    /// Property name for an object entry, or None for an array item.
     pub key: Option<String>,
+    /// Parsed child value and its location in the source.
     pub node: Node,
     start: usize,
     comma: Option<Range<usize>>,
 }
 
 impl Node {
+    /// Return the last path segment, or an empty label for the root.
     pub fn label(&self) -> &str {
         self.path.last().map_or("", String::as_str)
     }
+    /// Whether the node is a top-level VATS default or a named target's priority.
     pub fn is_priority(&self) -> bool {
         matches!(self.path.as_slice(), [key] if key == "defaultPriority")
             || matches!(self.path.as_slice(), [key, _] if key == "priorities")
     }
 
+    /// Whether the node describes a VATS limb or its priority.
     pub fn is_limb(&self) -> bool {
         match self.path.as_slice() {
             [key] => key == "defaultPriority",
@@ -755,6 +807,7 @@ impl Node {
         }
     }
 
+    /// Insert a valid JSON5 value using offsets from the text that produced this collection.
     pub fn insert(&self, text: &str, key: &str, value: &str) -> Result<String> {
         let NodeValue::Collection {
             array,
@@ -806,6 +859,7 @@ impl Node {
         Ok(updated)
     }
 
+    /// Remove the indexed child from the original text and adjust its separator.
     pub fn remove(&self, text: &str, index: usize) -> Option<String> {
         let NodeValue::Collection { entries, .. } = &self.value else {
             return None;
@@ -824,6 +878,7 @@ impl Node {
         Some(updated)
     }
 
+    /// Find a descendant by relative path segments, with an empty path selecting this node.
     pub fn at(&self, path: &[String]) -> Option<&Self> {
         if path.is_empty() {
             return Some(self);
@@ -855,6 +910,7 @@ impl Node {
     }
 }
 
+/// Parse valid JSON5 into a source-mapped tree suitable for preserving formatting during edits.
 pub fn document(text: &str) -> Option<Node> {
     parse(text).ok()?;
     parse_node(text, &mut Tokens { rest: text }, Vec::new())

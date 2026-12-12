@@ -5,8 +5,14 @@ use crate::{tr, State};
 
 /// A game update since the last deploy: the build ids before and now.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Update { pub from: String, pub to: String }
+pub struct Update {
+    /// Previously recorded Steam build ID.
+    pub from: String,
+    /// Current Steam build ID.
+    pub to: String,
+}
 impl Update {
+    /// Format the build change for display.
     pub fn message(&self) -> String {
         tr!("Fallout 76 was updated (build {from} to {to}). Deploy again so the archive lists and replaced game files are checked; some mods may need an update too", from = self.from, to = self.to)
     }

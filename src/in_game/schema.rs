@@ -10,6 +10,7 @@ use super::Config;
 use serde_json::Value;
 use std::{borrow::Cow, collections::HashMap, sync::OnceLock};
 
+/// Return the supported top-level fields for a mod configuration.
 pub fn definitions(config: Config) -> &'static [Definition] {
     match config.file {
         "BetterInventoryConfig.json" => &[
@@ -64,33 +65,56 @@ pub fn definitions(config: Config) -> &'static [Definition] {
     }
 }
 
+/// Field name, UI description, and accepted value kind.
 pub type Definition = (&'static str, &'static str, Kind);
 
+/// A configuration field's data shape and default settings.
 #[derive(Clone, Copy)]
 pub enum Kind {
+    /// Boolean with the specified default.
     Toggle(bool),
+    /// JSON object.
     Object,
+    /// JSON array.
     Array,
+    /// Optional boolean condition on a perk.
     PerkCondition,
+    /// VATS limb selection or structured priority rules.
     LimbPriority,
+    /// Boolean or the special hasTormentor condition.
     Recheck,
+    /// Bounded text with the specified default.
     Text(&'static str),
+    /// List of strings.
     List,
+    /// Object whose values are strings, or lists of strings when the flag is true.
     Map(bool),
+    /// Integer with a default and inclusive minimum and maximum.
     Integer(i64, i64, i64),
+    /// Number with a default and inclusive minimum and maximum.
     Number(f64, f64, f64),
+    /// Left, center, or right alignment with the specified default.
     Alignment(&'static str),
+    /// Packed RGB color with a configured default.
     Color(&'static str),
+    /// Object mapping names to quantities.
     QuantityMap,
+    /// Optional list of items.
     OptionalList,
+    /// Keyboard shortcut with a numeric or named default.
     Hotkey(&'static str),
+    /// Single selection with a default and the list of allowed values.
     Choice(&'static str, &'static [&'static str]),
+    /// List of selections with initial values and the list of allowed values.
     ChoiceList(&'static [&'static str], &'static [&'static str]),
+    /// Array of individual names or groups of alternatives.
     Alternatives,
+    /// Array of profile objects.
     Profiles,
 }
 
 impl Kind {
+    /// Construct the JSON value used when inserting a field of this kind.
     pub fn default(self) -> Value {
         match self {
             Self::Toggle(value) => value.into(),
@@ -114,6 +138,7 @@ impl Kind {
         }
     }
 
+    /// Whether a parsed JSON value conforms to the field's rules.
     pub fn accepts(self, value: &Value) -> bool {
         match self {
             Self::Toggle(_) => value.is_boolean(),
@@ -438,6 +463,7 @@ const VATS: &[Definition] = &[
     ),
 ];
 
+/// Fields allowed inside a VATS target priority rule.
 pub const VATS_RULE: &[Definition] = &[
     ("partName", "Limb name", Kind::Text("HEAD")),
     ("notCrippled", "Skip crippled limbs", Kind::Toggle(false)),
@@ -506,6 +532,7 @@ fn definition_scope(config: Config, path: &[String]) -> (Cow<'static, [Definitio
     (Cow::Borrowed(definitions(config)), path)
 }
 
+/// Look up the field definition at a path within the configuration.
 pub fn definition(config: Config, path: &[String]) -> Option<Definition> {
     if config.is_vats() && path == ["defaultPriority"] {
         return VATS
@@ -520,6 +547,7 @@ pub fn definition(config: Config, path: &[String]) -> Option<Definition> {
         .find(|(field, _, _)| field.split('.').eq(path.iter().map(String::as_str)))
 }
 
+/// Return the permitted strings for an array item when the schema defines a choice list.
 pub fn choices_for_array_value(config: Config, path: &[String]) -> Option<&'static [&'static str]> {
     let (index, parent) = path.split_last()?;
     if !index.starts_with('[') {
@@ -531,6 +559,7 @@ pub fn choices_for_array_value(config: Config, path: &[String]) -> Option<&'stat
     }
 }
 
+/// List the field definitions that the editor can offer at the selected path.
 pub fn additions(config: Config, path: &[String]) -> Vec<Definition> {
     let (definitions, path) = definition_scope(config, path);
     let mut known: Vec<_> = definitions
@@ -581,6 +610,7 @@ pub fn additions(config: Config, path: &[String]) -> Vec<Definition> {
     known
 }
 
+/// Validate the value and its descendants, appending issues with their paths.
 pub fn validate(
     config: Config,
     value: &Value,
@@ -652,6 +682,7 @@ pub fn validate(
 }
 
 impl Kind {
+    /// Describe the value or range accepted by this field.
     pub fn expected(self) -> String {
         match self {
             Self::Toggle(_) => "expected true or false".into(),

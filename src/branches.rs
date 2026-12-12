@@ -14,12 +14,19 @@ use std::path::{Path, PathBuf};
 /// Everything the manager keeps per install, for the branch that is not active.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Parked {
+    /// Steam installation represented by this record.
     pub branch: Branch,
+    /// Saved game directory for this branch.
     pub game_dir: Option<PathBuf>,
+    /// Saved Wine or Proton prefix for this branch.
     pub prefix: Option<PathBuf>,
+    /// Manager-owned files tracked for this installation.
     #[serde(default)] pub deployed_files: Vec<DeployedFile>,
+    /// Short archive aliases tracked for INI synchronization.
     #[serde(default)] pub managed_archive_aliases: Vec<String>,
+    /// Original archive filenames tracked for INI reconciliation.
     #[serde(default)] pub managed_source_archive_names: Vec<String>,
+    /// Whether deployment changes are queued for this branch.
     #[serde(default)] pub deployment_pending: bool,
     /// The game INI keys mods' snippets set in this install's prefix, with their previous values (see [`crate::merge`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub ini_merges: Vec<crate::merge::IniMerge>,

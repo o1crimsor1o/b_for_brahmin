@@ -1,3 +1,5 @@
+//! Workbench configuration fields and numeric bounds used by the editor.
+
 use super::{Definition, Kind};
 
 const MIN_COORDINATE: f64 = i32::MIN as f64;

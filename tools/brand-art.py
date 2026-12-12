@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """
-The B for brahmin artwork (pink two-headed brahmin on berry), drawn with Pillow. The drawing comes from tools/brahmin_art.py (github.com/o1crimsor1o/b_for_brahmin); keep the
+The B for Brahmin artwork (pink two-headed brahmin on berry), drawn with Pillow. The drawing comes from tools/brahmin_art.py (github.com/o1crimsor1o/b_for_brahmin); keep the
 two in step when the brand changes.
 
     python3 tools/brand-art.py      -> rewrites everything below
 
-    share/icons/b-for-brahmin-gui-<size>.png   the app icon at each size the Makefile installs (the GUI embeds the 256)
+The app icons (share/icons/b-for-brahmin-gui-<size>.png), the README banner (docs/banner.png) and the window badge come from the shared badge in
+b_for_brahmin_branding (tools/build_assets.py there), not from this script.
+
     share/icons/b-for-brahmin-tui-logo-64.rgba the same icon as raw 64x64 RGBA for the TUI's Dashboard
     share/icons/brahmin-walk.rgba            the About and status animation frames
-    docs/banner.png                         the README's header
 """
 import math
 import os
-import subprocess
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw
 
-ICON_SIZES = (32, 48, 64, 128, 256, 512)
 SS = 4                      # supersampling: draw 4x, then shrink with a good filter for smooth edges
 INK, PAPER = (34, 34, 34), (255, 255, 255)
 PINK, SPOT = (244, 163, 190), (168, 70, 111)
@@ -178,38 +177,6 @@ def icon(size):
     return im.convert("RGBa").resize((size, size), Image.LANCZOS).convert("RGBA")
 
 
-def font(size):
-    """Roboto Condensed Bold, falling back to DejaVu Sans Condensed Bold."""
-    for name in ("Roboto Condensed:style=Bold", "DejaVu Sans Condensed:style=Bold"):
-        try:
-            path = subprocess.run(["fc-match", "-f", "%{file}", name], capture_output=True, text=True).stdout
-        except OSError:
-            break
-        if path and name.split(":")[0].replace(" ", "").lower() in os.path.basename(path).replace("-", "").lower():
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default(size)
-
-
-def banner(w=1280, h=320):
-    """The README header: badge and name on the berry band, with the side brahmin on the right."""
-    im = Image.new("RGBA", (w, h), BERRY_DEEP + (255,))
-    d = ImageDraw.Draw(im)
-    for y in range(h):
-        t = y / h
-        d.line((0, y, w, y), fill=tuple(round(a + (b - a) * t) for a, b in zip(BERRY, BERRY_DEEP)) + (255,))
-    d.rectangle((0, h - 8, w, h), fill=PINK + (255,))
-    size = round(h * 0.70)
-    badge = Image.new("RGBA", (size, size), PINK + (255,))
-    badge.putalpha(mask_of(emblem(size)))
-    im.alpha_composite(badge, (round(h * 0.16), round((h - 8 - size) / 2)))
-    x = round(h * 0.16 + size + h * 0.12)
-    d.text((x, h * 0.24), "B for brahmin", font=font(round(h * 0.27)), fill=(247, 232, 236))
-    d.text((x + 4, h * 0.59), "Fallout 76 tools for Linux", font=font(round(h * 0.11)), fill=PINK)
-    side = side_brahmin(round(w * 0.20))
-    im.alpha_composite(side, (w - side.width - round(h * 0.14), h - 8 - side.height - round(h * 0.10)))
-    return im
-
-
 def write_walk(root):
     path = os.path.join(root, "share", "icons", "brahmin-walk.rgba")
     with open(path, "wb") as out:
@@ -222,13 +189,9 @@ def write_walk(root):
 
 def write_all(root):
     icons = os.path.join(root, "share", "icons")
-    for size in ICON_SIZES:
-        icon(size).save(os.path.join(icons, f"b-for-brahmin-gui-{size}.png"), optimize=True)
     with open(os.path.join(icons, "b-for-brahmin-tui-logo-64.rgba"), "wb") as out:
         out.write(icon(64).tobytes())
     write_walk(root)
-    os.makedirs(os.path.join(root, "docs"), exist_ok=True)
-    banner().save(os.path.join(root, "docs", "banner.png"), optimize=True)
 
 
 if __name__ == "__main__":

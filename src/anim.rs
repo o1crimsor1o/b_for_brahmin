@@ -29,6 +29,9 @@ mod sub { pub const STRING: u32 = 3; pub const INT: u32 = 4; pub const FLOAT: u3
 
 /// The most values one document may yield; real animations and skeletons need far fewer.
 const MAX_VALUES: usize = 20_000_000;
+/// The most poses (frames × tracks) a clip may decompress to, about 160 MB: a 1000-bone clip of a minute at 30 fps needs 1.8M.
+const MAX_POSES: usize = 4_000_000;
+fn poses_fit(frames: usize, tracks: usize) -> bool { frames.checked_mul(tracks).is_some_and(|poses| poses <= MAX_POSES) }
 struct Reader<'a> { data: &'a [u8], at: usize }
 impl Reader<'_> {
     fn byte(&mut self) -> Result<u32> { let value = *self.data.get(self.at).context("the tagfile is cut short")?; self.at += 1; Ok(u32::from(value)) }
@@ -210,6 +213,7 @@ impl<'a> Doc<'a> {
 struct Pose { t: [f32; 3], r: [f32; 4], s: [f32; 3] }
 impl Default for Pose { fn default() -> Self { Self { t: [0.0; 3], r: [0.0, 0.0, 0.0, 1.0], s: [1.0; 3] } } }
 
+/// Bone names, parent indices, and the reference pose used to pose a clip.
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton { names: Vec<String>, parents: Vec<Option<usize>>, reference: Vec<Pose> }
 
@@ -477,7 +481,13 @@ fn apply(m: &Affine, p: [f32; 3]) -> [f32; 3] { [0, 1, 2].map(|row| m[row][0] * 
 /// A posed skeleton over time: bone positions for every frame.
 #[derive(Clone, Debug)]
 pub struct Animation {
-    parents: Vec<Option<usize>>, frames: Vec<Vec<[f32; 3]>>, pub duration: f32, pub description: String, bounds: ([f32; 3], f32),
+    parents: Vec<Option<usize>>,
+    frames: Vec<Vec<[f32; 3]>>,
+    /// Playback duration in seconds.
+    pub duration: f32,
+    /// Caption identifying the animation and its source.
+    pub description: String,
+    bounds: ([f32; 3], f32),
     /// Bone world transforms per frame and the inverse of each bone's rest (reference) transform, for posing a body.
     world: Vec<Vec<Pose>>, inverse_rest: Vec<Affine>, names: Vec<String>,
     /// The actor's body; each of its skin bones is mapped to the skeleton bone it follows, with the constant part of its skin matrix
@@ -486,6 +496,7 @@ pub struct Animation {
 }
 
 impl Animation {
+    /// Number of poses available for playback.
     pub fn frame_count(&self) -> usize { self.frames.len() }
     /// The frame to show `seconds` into playback, looping.
     pub fn frame_at(&self, seconds: f32) -> usize {
@@ -541,7 +552,12 @@ pub fn read_skeleton_file(bytes: &[u8]) -> Result<Skeleton> {
 }
 
 /// Where to look for a skeleton the animation does not carry: the archive it came from and the game's `Data` folder.
-pub struct Sources<'a> { pub archive: Option<&'a Path>, pub game_data: Option<&'a Path> }
+pub struct Sources<'a> {
+    /// Archive to search for the actor's skeleton or body.
+    pub archive: Option<&'a Path>,
+    /// Game Data directory to search for additional actor files.
+    pub game_data: Option<&'a Path>,
+}
 
 /// `meshes/actors/<name>/` from an entry path, which is where the actor's skeleton lives.
 fn actor_root(name: &str) -> Option<String> {
@@ -597,6 +613,7 @@ pub fn read_hkx(bytes: &[u8], name: &str, sources: &Sources) -> Result<Animation
         let skeleton = own.context("the file has neither an animation nor a skeleton")?;
         return Ok(build(&skeleton, vec![skeleton.reference.clone()], 0.0, tr!("skeleton, {bones} bones, rest pose", bones = skeleton.names.len())));
     };
+    anyhow::ensure!(poses_fit(clip.frames, clip.tracks), "{name} declares {} frames of {} tracks, too many to preview", clip.frames, clip.tracks);
     let (skeleton, from) = match own {
         Some(skeleton) => (Arc::new(skeleton), tr!("its own skeleton").to_string()),
         None => find_skeleton(name, sources).context("the animation has no skeleton and none was found for its actor (meshes/actors/<name>/characterassets/skeleton.hkx in this archive or the game's)")?,
@@ -784,7 +801,7 @@ fn attach_body(animation: &mut Animation, body: Mesh, nif: &NifSkeleton) {
     }
 }
 
-/// Read the HKX entry `name` of `archive`, and pose the actor's body with it when one is found (see [`find_body`]).
+/// Read the HKX entry `name` of `archive`, and pose the actor's body with it when a matching body mesh is found.
 pub fn from_archive(archive: &Path, name: &str, game_data: Option<&Path>) -> Result<Animation> {
     let sources = Sources { archive: Some(archive), game_data };
     let mut animation = read_hkx(&ba2::read_entry(archive, name)?, name, &sources)?;
@@ -944,6 +961,13 @@ mod tests {
         assert_eq!(best(&[&format!("{dir}scorchedheadreplace.nif"), &format!("{dir}basemaleheadscorched02.nif"), &format!("{dir}basemaleheadscorched.nif"), &format!("{dir}basefemaleheadscorched.nif")]), Some(format!("{dir}basemaleheadscorched.nif")));
         for not_a_head in ["gibattachhead.nif", "basemalehead_facebones.nif", "faceparts/maleheadrear.nif", "basefemalehead.nif", "childmalehead.nif", "basemalebody.nif"] { assert_eq!(head_rank(&format!("{dir}{not_a_head}"), body), None, "{not_a_head}"); }
         assert!(head_rank("meshes/actors/feralghoul/characterassets/feralghoulhead1.nif", "meshes/actors/feralghoul/characterassets/feralghoulbase.nif") > head_rank("meshes/actors/feralghoul/characterassets/feralghoulhead3.nif", "meshes/actors/feralghoul/characterassets/feralghoulbase.nif"));
+    }
+
+    #[test]
+    fn clip_sizes_from_the_header_are_bounded_before_decompressing() {
+        assert!(poses_fit(1800, 1000), "a minute of a 1000-bone clip at 30 fps");
+        assert!(!poses_fit(10_000_000, 10_000));
+        assert!(!poses_fit(usize::MAX, 2), "an overflowing product is refused");
     }
 
     #[test]

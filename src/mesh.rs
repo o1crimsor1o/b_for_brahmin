@@ -16,11 +16,15 @@ const NODES: [&str; 3] = ["NiNode", "BSFadeNode", "BSLeafAnimNode"];
 /// What a NIF holds that can be drawn: triangles in world space, or the bones of a skeleton (a position and a parent).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mesh {
+    /// Vertex positions used for rendering.
     pub positions: Vec<[f32; 3]>,
+    /// Triangle indices into the vertex array.
     pub triangles: Vec<[u32; 3]>,
+    /// Bone positions and optional parent indices.
     pub bones: Vec<([f32; 3], Option<usize>)>,
     /// The node name of each of `bones` (a skeleton NIF's bone names) and its world transform (rows of x, y, z, translation).
     pub bone_names: Vec<String>,
+    /// Bone world transforms as three-row affine matrices.
     pub bone_world: Vec<[[f32; 4]; 3]>,
     /// Shape count, vertices and triangles (or bones), for a caption.
     pub description: String,
@@ -30,7 +34,9 @@ pub struct Mesh {
     pub uvs: Vec<[f32; 2]>,
     /// The shape each triangle belongs to, and per shape where its texture may be found and the texture once loaded.
     pub triangle_shape: Vec<u32>,
+    /// Texture references for each shape.
     pub shape_textures: Vec<TextureRef>,
+    /// Decoded images cached for each shape.
     pub textures: Vec<Option<Arc<Image>>>,
     /// Skinning, when any shape is weighted to bones (a body, armor): used to pose it with an animation.
     pub skin: Option<Skin>,
@@ -43,13 +49,16 @@ pub struct Skin {
     /// data is in that shape's own space), the shape each entry belongs to, and each bone's ancestors in the NIF's node tree (nearest
     /// first), for helper bones a skeleton does not have.
     pub bones: Vec<String>,
+    /// Shape index associated with each skin bone.
     pub bone_shape: Vec<u32>,
+    /// Ancestor names used when matching a bone to a skeleton.
     pub ancestors: Vec<Vec<String>>,
     /// Each bone's skin transform from the NIF's `BSSkin::BoneData` (mesh space to bone space, rows of x, y, z, translation): the
     /// inverse of the bone's rest pose the body was skinned in.
     pub to_bone: Vec<Option<[[f32; 4]; 3]>>,
     /// Up to four bones per vertex (indices into `bones`) and their weights.
     pub joints: Vec<[u16; 4]>,
+    /// Blend weights for the vertex's bone influences.
     pub weights: Vec<[f32; 4]>,
     /// Vertex positions as stored, before the node transforms: the bind pose the bones move.
     pub rest: Vec<[f32; 3]>,
@@ -59,14 +68,28 @@ pub struct Skin {
 
 /// What a shape's shader names: a material file and texture paths, the likely diffuse texture first.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextureRef { pub material: Option<String>, pub textures: Vec<String> }
+pub struct TextureRef {
+    /// Optional game material path.
+    pub material: Option<String>,
+    /// Texture paths recorded by the shape.
+    pub textures: Vec<String>,
+}
 
 /// How the mesh is looked at: turned by `yaw` around the up axis, tilted by `pitch`, and magnified by `zoom`. Angles in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Camera { pub yaw: f32, pub pitch: f32, pub zoom: f32 }
+pub struct Camera {
+    /// Horizontal rotation in degrees.
+    pub yaw: f32,
+    /// Vertical rotation in degrees.
+    pub pitch: f32,
+    /// Magnification factor.
+    pub zoom: f32,
+}
 impl Default for Camera { fn default() -> Self { Self { yaw: 30.0, pitch: 20.0, zoom: 1.0 } } }
 impl Camera {
+    /// Adjust the view angles, wrapping yaw and limiting pitch.
     pub fn turned(self, yaw: f32, pitch: f32) -> Self { Self { yaw: (self.yaw + yaw).rem_euclid(360.0), pitch: (self.pitch + pitch).clamp(-89.0, 89.0), zoom: self.zoom } }
+    /// Multiply zoom by the requested factor and clamp it to the supported range.
     pub fn zoomed(self, factor: f32) -> Self { Self { zoom: (self.zoom * factor).clamp(0.2, 20.0), ..self } }
 }
 
@@ -209,7 +232,12 @@ pub fn from_archive(archive: &Path, name: &str, game_data: Option<&Path>) -> Res
 }
 
 /// Where a mesh's textures and materials are looked for.
-pub struct Sources<'a> { pub archive: Option<&'a Path>, pub game_data: Option<&'a Path> }
+pub struct Sources<'a> {
+    /// Archive containing the source mesh and possibly its resources.
+    pub archive: Option<&'a Path>,
+    /// Game Data directory used for resource lookup.
+    pub game_data: Option<&'a Path>,
+}
 
 /// A texture or material path the way archives store it: lower case, forward slashes, under `textures/` or `materials/`.
 pub fn asset_key(path: &str) -> String {
@@ -440,6 +468,7 @@ impl Mesh {
         self.shape_textures.extend(other.shape_textures);
         self.textures.extend(other.textures);
     }
+    /// Resolve and load the shape textures from the available sources.
     pub fn load_textures(&mut self, sources: &Sources) {
         if self.shape_textures.iter().all(|reference| reference.material.is_none() && reference.textures.is_empty()) { return; }
         let archives = search_archives(sources);

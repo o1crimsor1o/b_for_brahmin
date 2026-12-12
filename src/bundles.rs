@@ -16,8 +16,10 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
+/// A named collection of loose mods and their generated outputs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bundle {
+    /// Name used to identify the bundle and derive output names.
     pub name: String,
     /// Member mod names, in the order they were added. Building uses their load order, not this order.
     pub members: Vec<String>,
@@ -29,9 +31,13 @@ pub struct Bundle {
 fn yes() -> bool { true }
 
 impl Bundle {
+    /// Return the generated filename for the general BA2.
     pub fn general_name(&self) -> String { format!("{} - Bundle.ba2", self.name) }
+    /// Return the generated filename for the texture BA2.
     pub fn texture_name(&self) -> String { format!("{} - Bundle - Textures.ba2", self.name) }
+    /// Return the generated name for the loose-file output.
     pub fn extras_name(&self) -> String { format!("{} - Extra files", self.name) }
+    /// Whether a previous build recorded generated archives.
     pub fn is_built(&self) -> bool { !self.archives.is_empty() }
     /// One line for lists: members, whether it is built and current.
     pub fn describe(&self) -> String {

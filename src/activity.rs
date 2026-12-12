@@ -9,15 +9,21 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
+/// Entry count above which the activity log is trimmed.
 pub const MAX: usize = 2000;
+/// Number of recent entries retained after trimming.
 pub const KEEP: usize = 1000;
 
+/// One recorded manager operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// Seconds since the Unix epoch.
     pub at: u64,
+    /// Operation name used in the activity view.
     pub action: String,
+    /// Whether the operation succeeded.
     pub ok: bool,
+    /// Description of the result or failure.
     pub detail: String,
     /// The specifics, one per line: the files a deploy added, updated or removed, the mods a profile turned on or off, and so on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub items: Vec<String>,
@@ -37,6 +43,7 @@ impl Entry {
 /// The most specifics kept with one entry, so a deploy of hundreds of files keeps the log small.
 pub const MAX_ITEMS: usize = 40;
 
+/// Return the activity log path beside the state file.
 pub fn log_path(state_file: &Path) -> PathBuf { state_file.parent().unwrap_or(Path::new(".")).join("activity.jsonl") }
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_secs()).unwrap_or_default() }

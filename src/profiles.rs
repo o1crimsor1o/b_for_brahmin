@@ -18,6 +18,7 @@ pub struct ProfileSettings {
     #[serde(default)] pub pipboy: BTreeMap<String, String>,
 }
 impl ProfileSettings {
+    /// Whether the profile has no stored tweak values or colors.
     pub fn is_empty(&self) -> bool { self.tweaks.is_empty() && self.pipboy.is_empty() }
 }
 
@@ -44,9 +45,22 @@ pub fn capture_settings(prefix: &Path) -> ProfileSettings {
     }
 }
 
+/// Result of saving a profile from the current setup.
 #[derive(Debug)]
-pub struct Saved { pub name: String, pub replaced: bool, pub enabled: usize, pub tweaks: usize, pub colors: usize }
+pub struct Saved {
+    /// Name of the saved profile.
+    pub name: String,
+    /// Whether an existing profile was replaced.
+    pub replaced: bool,
+    /// Number of enabled mods in the snapshot.
+    pub enabled: usize,
+    /// Number of tweak values stored.
+    pub tweaks: usize,
+    /// Number of colors stored.
+    pub colors: usize,
+}
 impl Saved {
+    /// Format the saved profile's name and capture counts for display.
     pub fn summary(&self) -> String {
         let (name, enabled, tweaks, colors) = (&self.name, self.enabled, self.tweaks, self.colors);
         if self.replaced { tr!("Updated profile '{name}': {enabled} enabled mod(s), {tweaks} tweak(s), {colors} Pip-Boy color(s)", name, enabled, tweaks, colors) }
@@ -86,6 +100,7 @@ pub fn update_profile(state: &mut State, name: &str) -> Result<Saved> {
     save_profile(state, &existing, true)
 }
 
+/// Rename a profile in memory after checking the new name.
 pub fn rename_profile(state: &mut State, name: &str, new_name: &str) -> Result<()> {
     let index = position(state, name).with_context(|| format!("no profile named '{name}'"))?;
     let new_name = clean_name(new_name)?;
@@ -95,6 +110,7 @@ pub fn rename_profile(state: &mut State, name: &str, new_name: &str) -> Result<(
     Ok(())
 }
 
+/// Remove a named profile in memory and clear any launch selection that refers to it.
 pub fn delete_profile(state: &mut State, name: &str) -> Result<()> {
     let index = position(state, name).with_context(|| format!("no profile named '{name}'"))?;
     if state.launch_setup.as_deref() == Some(state.profiles[index].name.as_str()) { state.launch_setup = None; }
@@ -131,6 +147,7 @@ fn group_includes(profile: &Profile, entry: &crate::ModEntry) -> bool {
     entry.group.as_ref().is_some_and(|group| profile.groups.iter().any(|saved| saved.eq_ignore_ascii_case(group)))
 }
 
+/// Replace a profile's groups and restore the original selection if persisting fails.
 pub fn set_groups(state: &mut State, state_file: &Path, profile: &str, groups: &std::collections::BTreeSet<String>) -> Result<String> {
     let index = position(state, profile).context(tr!("that profile no longer exists"))?;
     let selected: Vec<_> = state.groups.iter().filter(|group| groups.contains(*group)).cloned().collect();
@@ -143,8 +160,16 @@ pub fn set_groups(state: &mut State, state_file: &Path, profile: &str, groups: &
     Ok(tr!("Saved").into())
 }
 
+/// Result of applying a profile to the mod list in memory.
 #[derive(Debug, Default)]
-pub struct ModsOutcome { pub enabled: usize, pub missing: Vec<String>, pub changed: bool }
+pub struct ModsOutcome {
+    /// Number of mods enabled after applying the profile.
+    pub enabled: usize,
+    /// Names referenced by the profile that are missing from the library.
+    pub missing: Vec<String>,
+    /// Whether applying the profile changed the mod list.
+    pub changed: bool,
+}
 
 /// Apply a profile's enabled mods and load order. Mods the profile does not list are disabled and placed last; mods it lists that no
 /// longer exist are reported.
@@ -164,8 +189,18 @@ pub fn load_profile_mods(state: &mut State, name: &str) -> Result<ModsOutcome> {
     Ok(ModsOutcome { enabled: state.mods.iter().filter(|entry| entry.enabled).count(), missing, changed })
 }
 
+/// Result of applying saved game INI settings.
 #[derive(Debug, Default)]
-pub struct SettingsOutcome { pub tweaks: usize, pub colors: usize, pub skipped: Vec<String>, pub backups: Vec<PathBuf> }
+pub struct SettingsOutcome {
+    /// Number of saved tweaks applied.
+    pub tweaks: usize,
+    /// Number of saved colors applied.
+    pub colors: usize,
+    /// Settings skipped during application.
+    pub skipped: Vec<String>,
+    /// Paths of INI backups made while writing the settings.
+    pub backups: Vec<PathBuf>,
+}
 
 /// Write a profile's settings into the INI files. Only values that differ from what is there are written, with a backup first.
 /// Entries that no longer exist or are not valid (a tweak that was removed, a bad color) are skipped and listed.
@@ -196,18 +231,24 @@ pub fn apply_settings(prefix: &Path, settings: &ProfileSettings, backups_dir: &P
     Ok(outcome)
 }
 
+/// Result of loading the requested profile.
 #[derive(Debug)]
 pub struct LoadReport {
+    /// Name of the loaded profile.
     pub name: String,
+    /// Outcome of applying its mod selection and order.
     pub mods: ModsOutcome,
     /// `None` when settings were not applied (mods-only load, an old profile without settings, or no prefix set).
     pub settings: Option<SettingsOutcome>,
+    /// Settings error recorded after the mod selection was applied.
     pub settings_error: Option<String>,
+    /// Informational message when settings are left unapplied.
     pub settings_note: Option<&'static str>,
     /// Enabled mods changed while BA2s are deployed, so the frontend should run its deploy to keep the INI lists in step.
     pub redeploy: bool,
 }
 impl LoadReport {
+    /// Summarize the mod and settings results for display.
     pub fn summary(&self) -> String {
         let mut text = tr!("Loaded profile '{name}': {enabled} enabled mod(s)", name = self.name, enabled = self.mods.enabled);
         if !self.mods.missing.is_empty() { text += &tr!(", {missing} saved mod(s) no longer exist ({missing2})", missing = self.mods.missing.len(), missing2 = self.mods.missing.join(", ")); }
@@ -250,28 +291,67 @@ pub fn describe(profile: &Profile) -> String {
 
 /// What the user asked for on the Profiles page. Both frontends build one of these and hand it to [`perform`].
 #[derive(Clone, Copy, Debug)]
-pub enum Action<'a> { SaveNew(&'a str), Update(&'a str), Rename(&'a str, &'a str), Delete(&'a str), Load { name: &'a str, mods_only: bool }, SetBranch(&'a str, Option<Branch>) }
+pub enum Action<'a> {
+    /// Capture the current setup under a new name.
+    SaveNew(&'a str),
+    /// Replace the named profile with the current setup.
+    Update(&'a str),
+    /// Rename the existing profile to the second name.
+    Rename(&'a str, &'a str),
+    /// Remove the named profile.
+    Delete(&'a str),
+    /// Apply a saved setup.
+    Load {
+        /// Name of the profile to apply.
+        name: &'a str,
+        /// Whether to leave saved game settings unapplied.
+        mods_only: bool,
+    },
+    /// Associate the named profile with an optional installation branch.
+    SetBranch(&'a str, Option<Branch>),
+}
 
 /// The kinds of profile action, for building UI. Frontends `match` on this without a wildcard arm, so a new kind cannot be forgotten.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActionKind { SaveNew, Update, Rename, Delete, Load, LoadModsOnly, SetBranch }
+pub enum ActionKind {
+    /// Save under a new name.
+    SaveNew,
+    /// Replace an existing profile from the current setup.
+    Update,
+    /// Rename an existing profile.
+    Rename,
+    /// Delete an existing profile.
+    Delete,
+    /// Apply the saved mods and available game settings.
+    Load,
+    /// Apply the mod selection and order only.
+    LoadModsOnly,
+    /// Choose the installation associated with the profile.
+    SetBranch,
+}
 impl ActionKind {
+    /// All profile actions in menu order.
     pub const ALL: [ActionKind; 7] = [ActionKind::SaveNew, ActionKind::Update, ActionKind::Rename, ActionKind::Delete, ActionKind::Load, ActionKind::LoadModsOnly, ActionKind::SetBranch];
+    /// Return the localized action label.
     pub fn label(self) -> &'static str {
         match self { Self::SaveNew => tr!("Save as new profile"), Self::Update => tr!("Update from current"), Self::Rename => tr!("Rename"), Self::Delete => tr!("Delete"), Self::Load => tr!("Load"), Self::LoadModsOnly => tr!("Load mods only"), Self::SetBranch => tr!("Live or PTS") }
     }
+    /// Return the action's position in the menu.
     pub fn index(self) -> usize { match self { Self::SaveNew => 0, Self::Update => 1, Self::Rename => 2, Self::Delete => 3, Self::Load => 4, Self::LoadModsOnly => 5, Self::SetBranch => 6 } }
     /// Everything except saving a new profile works on an existing one.
     pub fn needs_existing_profile(self) -> bool { !matches!(self, Self::SaveNew) }
 }
 impl Action<'_> {
+    /// Return the interface action kind corresponding to the request.
     pub fn kind(&self) -> ActionKind {
         match self { Action::SaveNew(_) => ActionKind::SaveNew, Action::Update(_) => ActionKind::Update, Action::Rename(..) => ActionKind::Rename, Action::Delete(_) => ActionKind::Delete, Action::Load { mods_only: false, .. } => ActionKind::Load, Action::Load { mods_only: true, .. } => ActionKind::LoadModsOnly, Action::SetBranch(..) => ActionKind::SetBranch }
     }
 }
 
+/// Result of executing a Profiles page action.
 #[derive(Debug)]
 pub struct Done {
+    /// Display message describing the outcome.
     pub message: String,
     /// Enabled mods changed while BA2s are deployed: run the frontend's deploy.
     pub redeploy: bool,

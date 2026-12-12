@@ -1,14 +1,37 @@
-.TH B-FOR-BRAHMIN-GUI 1 "2026-12-01" "b-for-brahmin-gui 0.38.0" "User Commands"
+.TH B-FOR-BRAHMIN-GUI 1 "2026-12-12" "b-for-brahmin-gui 0.40.3" "User Commands"
 .SH NAME
-b-for-brahmin-gui \- B for brahmin desktop tools for Fallout 76 on Linux
+b-for-brahmin-gui \- B for Brahmin desktop tools for Fallout 76 on Linux
 .SH SYNOPSIS
 .B b-for-brahmin-gui
+.SH START HERE
+Open Dashboard to check that the Manager found Fallout 76.
+In Settings, choose the game folder if it did not.
+On Mods, add your files and turn on the mods you want.
+Deploy puts those mods into the game. Launch game deploys and starts Fallout 76.
+If a mod causes trouble, turn it off and deploy again.
+Open Backups to find a saved copy of your settings.
+.SH MAKE A MOD PACK
+Turn on the mods you want to share and mark any adult-content mods NSFW.
+Use Dependency bundles for files used by several mods.
+Keep xScal's loadorder.txt with its bundle if you include one.
+Choose Make mod pack, review what will upload or leave the pack, then publish.
+Use Brahmin Publisher to make the Windows installer you send to friends.
 .SH DESCRIPTION
 .B b-for-brahmin-gui
 is the native desktop interface for the Linux Fallout 76 mod manager. It shares the manager state file and mod library with
 .BR b-for-brahmin-tui (1).
 .PP
-The GUI supports choosing a game install and Proton/Wine prefix, importing mod folders, toggling mods and reordering them (by dragging a row's handle, with up, down, top and end buttons on each row, and a button that moves all enabled mods to the top), assigning mods to groups, enabling or disabling a group, saving, updating, renaming, deleting and loading profiles (enabled mods, load order, and the tweak and Pip-Boy settings in the INI files), deploying loose files and numbered BA2 symlinks, editing INI files, showing the same health check as the TUI, changing the original F76Manager's performance, graphics, network and mod tweaks with presets, setting true RGB Pip-Boy, Quick-Boy and Power Armor colors with sliders, and choosing, importing and editing interface themes. Existing INI files are backed up before saving. On first startup, BA2s named in both Fallout76Custom.ini lists are matched against f76manager-mods, retaining their list and load order. New archives default to sResourceIndexFileList. Each BA2 row can be switched to sResourceArchive2List. Enabled archives receive compact sequential aliases such as f76i1.ba2 or f76a1.ba2. The GUI displays each source archive name, shows the current character count of the sResourceIndexFileList line, and updates both INI lists when BA2 order, enabled state, or list assignment changes. Source archives remain in the f76manager-mods directory. Delete… and then Confirm delete on a mod row disables the mod, takes it out of the game and moves it, with its attached files, into one folder in f76-manager-trash; Empty the Trash in Settings frees the space. The lists for choosing a BA2 to inspect, a loose mod to pack or a mod for a bundle open with a search field on top, and search fields narrow the entries of an inspected archive and the list of bundles.
+Use Mods to import files, turn mods on or off, put them in groups, and change their order.
+Drag a mod or use its move buttons to reorder it.
+Use Profiles to save which mods are on, their order, and your game settings.
+.PP
+Manager makes a backup before saving an INI file.
+It gives each enabled BA2 archive a short name in the game's settings so more archives can fit.
+The original archives stay in your mod library.
+Use the archive-list switch on a mod row to change which of the game's two archive lists it uses.
+.PP
+Deleting a mod turns it off, takes it out of the game, and moves it and its attached files to the Manager Trash.
+Empty the Trash in Settings when you are sure you no longer need those files.
 .PP
 The GUI also supports ZIP/7z/RAR import, BA2 inspection, extraction and creation, editing text files inside a BA2 (Edit beside each .ini, .json, .xml, .txt or similar entry of an inspected archive opens it in a text box; Save repacks the archive after backing up the old one under Backups/ba2-edit-*, and Cancel leaves it alone), previewing BA2 entries (Preview beside a .dds texture shows it above the list with a Color/Alpha switch, at a smaller mip level when it is larger than 2048 pixels, and beside a .nif mesh shows it shaded with its own textures (looked up in the archive, its - Textures.ba2 sibling, the library and the game's Data), turned by dragging and zoomed with the scroll wheel; Play beside a .hkx animation plays it on its skeleton (or the actor's, found in the archive or the game's Data), with Pause, posed on the actor's body mesh when one is found; Play beside a .wav, .xwm or .fuz sound plays it through mpv or ffplay, with a Stop button), conflict analysis (identical copies are separated from real conflicts, and a Make winner button moves a mod below the others), and listing/restoring INI and deployment backups. Virtual symlink deployment is the default.
 .PP
@@ -38,7 +61,7 @@ Each loose-file mod row has Files… and Folder… buttons that copy files into 
 .PP
 The Launch game button at the top of the window deploys queued changes and then starts Fallout 76 through Steam. The Live game or the Public Test Server is chosen from the Steam app manifest of the configured game folder. Nothing is started when the deploy fails, and installs outside a Steam library are refused.
 .PP
-Click a mod's name on the Mods page for what it contains (files by top folder, size, game files it would replace) and which enabled mods it overrides or is overridden by. When a downloads folder is chosen in Settings, new .zip, .7z, .rar and .ba2 files in it are listed above the mods with Import downloads and Skip them buttons. When Steam has updated the game since the last deploy, the Dashboard says so with a Deploy now button.
+Type in Find a mod by name on the Mods page to jump to the first mod whose name contains the typed words; it is highlighted and scrolled into view, and Enter or the arrow buttons go to the next or previous match. Click a mod's name on the Mods page for what it contains (files by top folder, size, game files it would replace) and which enabled mods it overrides or is overridden by. When a downloads folder is chosen in Settings, new .zip, .7z, .rar and .ba2 files in it are listed above the mods with Import downloads and Skip them buttons. When Steam has updated the game since the last deploy, the Dashboard says so with a Deploy now button.
 .PP
 Attach… on a mod row lists the files in the Data folder of the mod library; tick the config files the mod needs and they are linked into the game while it is enabled. Edit opens an INI, JSON, or XML file in an editor with syntax colors that refuses to save while the file has errors. The Mod library setting moves the library (new installs use ~/fo76mods). The Backups page has tick boxes to delete several backups at once. With saved profiles, a list next to Launch game picks the launch setup whose mods and settings are loaded and deployed before the game starts.
 .PP

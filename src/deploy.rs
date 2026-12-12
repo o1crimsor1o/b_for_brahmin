@@ -125,8 +125,19 @@ fn create_symlink(source: &Path, target: &Path) -> Result<()> { std::os::unix::f
 #[cfg(not(unix))]
 fn create_symlink(_source: &Path, _target: &Path) -> Result<()> { anyhow::bail!("{}", tr!("virtual deployment requires a Unix filesystem")) }
 
+/// Restore a symlink's exact target text, even if the linked file is now absent.
+fn restore_symlink(source: &Path, target: &Path) -> Result<()> {
+    let temporary = target.with_file_name(format!(".b-for-brahmin-restore-link-{}", nanos()?));
+    create_symlink(source, &temporary)?;
+    if let Err(error) = fs::rename(&temporary, target) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 /// Put `source` at `target` through a temporary name and a rename, as a symlink (virtual mode) or a copy. Returns the symlink target.
-fn install_source(source: &Path, target: &Path, virtual_mode: bool) -> Result<Option<PathBuf>> {
+pub(crate) fn install_source(source: &Path, target: &Path, virtual_mode: bool) -> Result<Option<PathBuf>> {
     let parent = target.parent().context(tr!("deployment target has no parent"))?;
     let temporary = parent.join(format!(".b-for-brahmin-install-{}", nanos()?));
     let symlink_target = if virtual_mode {
@@ -261,12 +272,20 @@ fn plan(mods: &[ModEntry], attached: &BTreeMap<String, Vec<crate::attached::Atta
 
 /// Reuse deployment's layout rules for a single mod, keeping original archive filenames.
 pub(crate) fn profile_export_files(entry: &ModEntry, attached: &BTreeMap<String, Vec<crate::attached::Attached>>) -> Result<Vec<(PathBuf, PathBuf)>> {
+    export_files(entry, attached, false)
+}
+
+pub(crate) fn pack_export_files(entry: &ModEntry, attached: &BTreeMap<String, Vec<crate::attached::Attached>>) -> Result<Vec<(PathBuf, PathBuf)>> {
+    export_files(entry, attached, true)
+}
+
+fn export_files(entry: &ModEntry, attached: &BTreeMap<String, Vec<crate::attached::Attached>>, include_game_root: bool) -> Result<Vec<(PathBuf, PathBuf)>> {
     let mut enabled = entry.clone();
     enabled.enabled = true;
     let planned = plan(std::slice::from_ref(&enabled), attached)?;
     let mut files = Vec::new();
     for item in planned.wanted.into_values() {
-        if item.relative.starts_with(GAME_ROOT) || is_snippet_name(&item.relative) { continue; }
+        if (!include_game_root && item.relative.starts_with(GAME_ROOT)) || is_snippet_name(&item.relative) { continue; }
         let archive = entry.source.is_file() && item.source == entry.source;
         let destination = if archive {
             PathBuf::from(entry.source.file_name().context("archive has no filename")?)
@@ -306,9 +325,22 @@ fn sync_game_ini(state: &mut State, state_file: &Path, snippets: &[(String, IniT
 // Deploy / undeploy
 // ---------------------------------------------------------------------------------------------------------------------------
 
+/// The result of applying the enabled mods and synchronizing the game INIs.
 #[derive(Debug)]
-pub struct DeployReport { pub files: usize, pub data: PathBuf, pub conflicts: Vec<String>, pub ini_settings: usize, pub notes: Vec<String> }
+pub struct DeployReport {
+    /// Number of files owned by the manager after this deploy.
+    pub files: usize,
+    /// The active installation's Data directory.
+    pub data: PathBuf,
+    /// Descriptions of overlapping files resolved by load order or config merging.
+    pub conflicts: Vec<String>,
+    /// Number of game INI keys tracked as merged from mods.
+    pub ini_settings: usize,
+    /// Additional messages, such as how edited configs were handled.
+    pub notes: Vec<String>,
+}
 impl DeployReport {
+    /// Summarize the deployment for the status display and activity log.
     pub fn summary(&self) -> String {
         let (merged, conflicts): (Vec<&String>, Vec<&String>) = self.conflicts.iter().partition(|note| note.contains(": merged "));
         let mut text = if conflicts.is_empty() { format!("Deployed {} files into {}", self.files, self.data.display()) }
@@ -358,13 +390,30 @@ fn reclaim_saved_configs(state: &mut State, state_file: &Path, data: &Path, reli
 }
 
 /// Make the game's `Data` folder match the enabled mods. Nothing the manager did not put there is ever overwritten or removed, a file
-/// that changed since the last deploy stops the run, replaced files are backed up, and a failure part-way restores what was touched.
+/// that changed since the last deploy stops the run and replaced files are backed up.
+/// File installation and state save failures attempt to restore touched files and INIs. If INI synchronization fails after
+/// installing the files and ownership can still be saved, deployment stays pending so synchronization can be retried.
 pub fn deploy(state: &mut State, state_file: &Path) -> Result<DeployReport> {
     let planned = preview(state).ok();
     let result = deploy_unlogged(state, state_file);
     crate::activity::logged_with(state_file, "Deploy", result, |value| (value.summary(), planned.map(|planned| planned.items()).unwrap_or_default()))
 }
 fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport> {
+    deploy_with_save(state, state_file, State::save_to)
+}
+
+enum IniBeforeDeploy {
+    Absent,
+    File(Vec<u8>),
+    Symlink(PathBuf),
+}
+
+/// Apply the deployment and commit its ownership records. The save callback is injectable for rollback tests.
+fn deploy_with_save(
+    state: &mut State,
+    state_file: &Path,
+    save: impl FnOnce(&State, &Path) -> Result<()>,
+) -> Result<DeployReport> {
     let data = state.data_dir()?;
     anyhow::ensure!(data.is_dir(), "game Data directory does not exist: {}", data.display());
     let reclaimed = reclaim_saved_configs(state, state_file, &data, true)?;
@@ -389,7 +438,7 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
                 },
                 None if merge::format_of(&item.relative).is_some() && metadata.is_file() => unmanaged_configs.push(key.clone()),
                 None if state.may_replace_game_files(&item.owner) && metadata.is_file() => game_files.push(key.clone()),
-                None => anyhow::bail!("{} already exists in the game and is not managed by B for brahmin. To let {} replace it (after a backup), allow it to replace game files on the Mods page", target.display(), item.owner),
+                None => anyhow::bail!("{} already exists in the game and is not managed by B for Brahmin. To let {} replace it (after a backup), allow it to replace game files on the Mods page", target.display(), item.owner),
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -415,7 +464,9 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
     let mut taken: HashMap<String, (PathBuf, Option<String>)> = HashMap::new();
     let mut next = Vec::new();
     let mut touched: Vec<PathBuf> = Vec::new();
-    let operation = (|| -> Result<()> {
+    let mut missing = HashSet::new();
+    let mut ini_rollback = Vec::new();
+    let operation = (|| -> Result<Option<anyhow::Error>> {
         for owned in &state.deployed_files {
             let target = target_of(&data, &owned.path);
             if fs::symlink_metadata(&target).is_ok() && owned.symlink_target.is_none() && !updated_by_game.contains(&fold_path(&owned.path)) {
@@ -436,6 +487,7 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
             #[cfg(test)] check_fault()?;
             let target = target_of(&data, &item.relative);
             if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
+            if !target.exists() && !target.is_symlink() { missing.insert(item.relative.clone()); }
             if !touched.contains(&item.relative) { touched.push(item.relative.clone()); }
             let (original, original_build) = match taken.get(key) { Some((path, build)) => (Some(path.clone()), build.clone()), None => previous.get(key).map_or((None, None), |owned| (owned.original.clone(), owned.original_build.clone())) };
             match merge::format_of(&item.relative).filter(|_| item.layers.len() > 1 || original.is_some()) {
@@ -465,32 +517,100 @@ fn deploy_unlogged(state: &mut State, state_file: &Path) -> Result<DeployReport>
                 }
             }
         }
-        Ok(())
-    })();
-    if let Err(error) = operation {
-        for relative in &touched {
-            let target = target_of(&data, relative);
-            let backup = backup_dir.join(relative);
-            let prior = state.deployed_files.iter().find(|owned| owned.path == *relative);
-            if let Some(source) = prior.and_then(|owned| owned.symlink_target.as_deref()) { let _ = fs::remove_file(&target); let _ = create_symlink(source, &target); }
-            else if backup.is_file() { let _ = fs::remove_file(&target); let _ = fs::copy(&backup, &target); }
-            else if let Some((original, _)) = taken.get(&fold_path(relative)) { let _ = fs::remove_file(&target); let _ = fs::copy(original, &target); }
-            else { let _ = fs::remove_file(&target); }
+        // INI synchronization can make partial progress. Keep that progress on a
+        // successful state save, but restore the original INIs if the save fails.
+        if let Some(prefix) = &state.prefix {
+            let custom = custom_ini_path(prefix);
+            for path in [custom.with_file_name("Fallout76Prefs.ini"), custom] {
+                if let Ok(source) = fs::read_link(&path) {
+                    ini_rollback.push((path, IniBeforeDeploy::Symlink(source)));
+                    continue;
+                }
+                match fs::read(&path) {
+                    Ok(bytes) => ini_rollback.push((path, IniBeforeDeploy::File(bytes))),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => ini_rollback.push((path, IniBeforeDeploy::Absent)),
+                    // The sync functions refuse to overwrite an unreadable INI.
+                    Err(_) => {}
+                }
+            }
         }
-        return Err(error);
+        let old_files = std::mem::replace(&mut state.deployed_files, next);
+        let old_merges = state.ini_merges.clone();
+        let old_aliases = state.managed_archive_aliases.clone();
+        let old_source_names = state.managed_source_archive_names.clone();
+        let old_pending = state.deployment_pending;
+        let old_builds = state.seen_builds.clone();
+        let sync = sync_game_ini(state, state_file, &snippets, &mut notes)
+            .and_then(|()| sync_managed_archive_list(state, state_file));
+        state.deployment_pending = sync.is_err();
+        if sync.is_ok() { crate::updates::acknowledge(state); }
+        if let Err(error) = save(state, state_file) {
+            state.deployed_files = old_files;
+            state.ini_merges = old_merges;
+            state.managed_archive_aliases = old_aliases;
+            state.managed_source_archive_names = old_source_names;
+            state.deployment_pending = old_pending;
+            state.seen_builds = old_builds;
+            return Err(error.context("saving deployment ownership"));
+        }
+        Ok(sync.err())
+    })();
+    match operation {
+        Ok(Some(sync_error)) => return Err(sync_error),
+        Ok(None) => {}
+        Err(error) => {
+            let mut rollback_errors = Vec::new();
+            for (path, original) in ini_rollback {
+                let restored = match original {
+                    IniBeforeDeploy::File(bytes) if fs::read(&path).ok().as_ref() != Some(&bytes) => atomic_write(&path, &bytes),
+                    IniBeforeDeploy::Symlink(source) if fs::read_link(&path).ok().as_ref() != Some(&source) => restore_symlink(&source, &path),
+                    IniBeforeDeploy::Absent => remove_if_present(&path),
+                    _ => Ok(()),
+                };
+                if let Err(error) = restored { rollback_errors.push(format!("{}: {error}", path.display())); }
+            }
+            for relative in touched.iter().rev() {
+                let target = target_of(&data, relative);
+                let backup = backup_dir.join(relative);
+                let prior = state.deployed_files.iter().find(|owned| owned.path == *relative);
+                let restored = if missing.contains(relative) {
+                    remove_if_present(&target)
+                } else if let Some(source) = prior.and_then(|owned| owned.symlink_target.as_deref()) {
+                    restore_symlink(source, &target)
+                } else if backup.is_file() {
+                    install_source(&backup, &target, false).map(|_| ())
+                } else if let Some((original, _)) = taken.get(&fold_path(relative)) {
+                    install_source(original, &target, false).map(|_| ())
+                } else {
+                    remove_if_present(&target)
+                };
+                if let Err(error) = restored { rollback_errors.push(format!("{}: {error}", target.display())); }
+            }
+            if rollback_errors.is_empty() { return Err(error); }
+            return Err(error.context(format!("Could not fully roll back the deployment: {}", rollback_errors.join("; "))));
+        }
     }
-    state.deployed_files = next;
-    if let Err(error) = sync_game_ini(state, state_file, &snippets, &mut notes) { state.deployment_pending = true; state.save_to(state_file)?; return Err(error); }
-    if let Err(error) = sync_managed_archive_list(state, state_file) { state.deployment_pending = true; state.save_to(state_file)?; return Err(error); }
-    state.deployment_pending = false;
-    crate::updates::acknowledge(state);
-    state.save_to(state_file)?;
     Ok(DeployReport { files: state.deployed_files.len(), data, conflicts, ini_settings: state.ini_merges.len(), notes })
 }
 
+/// Remove a newly installed file during rollback, accepting a path that is already absent.
+fn remove_if_present(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => Ok(result?),
+    }
+}
+
+/// The result of removing the manager's active deployment.
 #[derive(Debug)]
-pub struct UndeployReport { pub backup_dir: PathBuf, pub notes: Vec<String> }
+pub struct UndeployReport {
+    /// Directory for the snapshot of removed regular files.
+    pub backup_dir: PathBuf,
+    /// Additional messages about files or settings handled during undeploy.
+    pub notes: Vec<String>,
+}
 impl UndeployReport {
+    /// Summarize the removal and where regular files were backed up.
     pub fn summary(&self) -> String {
         let mut text = format!("Undeployed manager-owned files. Regular files were backed up under {}; symlinked files were skipped", self.backup_dir.display());
         for note in &self.notes { text += &format!("; {note}"); }
@@ -546,7 +666,14 @@ fn undeploy_unlogged(state: &mut State, state_file: &Path) -> Result<UndeployRep
 
 /// What a deploy would do right now, without touching the game folder.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Preview { pub add: Vec<PathBuf>, pub remove: Vec<PathBuf>, pub update: Vec<PathBuf> }
+pub struct Preview {
+    /// Paths that the deployment would add.
+    pub add: Vec<PathBuf>,
+    /// Previously managed paths that the deployment would remove.
+    pub remove: Vec<PathBuf>,
+    /// Managed paths whose contents or symlink targets would change.
+    pub update: Vec<PathBuf>,
+}
 impl Preview {
     /// One line per file, for the activity log.
     pub fn items(&self) -> Vec<String> {
@@ -554,7 +681,9 @@ impl Preview {
             .chain(self.update.iter().map(|path| tr!("updated {path}", path = path.display()).to_string()))
             .chain(self.remove.iter().map(|path| tr!("removed {path}", path = path.display()).to_string())).collect()
     }
+    /// Whether the preview contains any file changes.
     pub fn is_empty(&self) -> bool { self.add.is_empty() && self.remove.is_empty() && self.update.is_empty() }
+    /// Format the count of additions, removals, and updates.
     pub fn summary(&self) -> String { format!("{} to add, {} to remove, {} to update", self.add.len(), self.remove.len(), self.update.len()) }
 }
 
@@ -602,13 +731,23 @@ pub fn preview(state: &State) -> Result<Preview> {
 // Backups
 // ---------------------------------------------------------------------------------------------------------------------------
 
+/// Determines which restore procedure applies to a backup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackupKind { Ini, Deployment }
+pub enum BackupKind {
+    /// Snapshot of a game INI in the active prefix.
+    Ini,
+    /// Snapshot of a file affected by deployment.
+    Deployment,
+}
 
+/// A backup shown to the user with enough information to locate its restore destination.
 #[derive(Clone, Debug)]
 pub struct BackupEntry {
+    /// Local path to the saved copy.
     pub path: PathBuf,
+    /// Display text used to identify the backup.
     pub label: String,
+    /// Which restore procedure this copy uses.
     pub kind: BackupKind,
     /// For INI backups, the file it restores to (needs a prefix to be known).
     pub target: Option<PathBuf>,
@@ -650,7 +789,13 @@ pub const BACKUP_WARNING_BYTES: u64 = 60_000_000_000;
 
 /// How much space the Backups folder takes, in total and by kind (largest first).
 #[derive(Debug, Default)]
-pub struct BackupUsage { pub total: u64, pub parts: Vec<(&'static str, u64)> }
+pub struct BackupUsage {
+    /// Total size of the scanned backup files in bytes.
+    pub total: u64,
+    /// Display label and size in bytes for each backup category.
+    pub parts: Vec<(&'static str, u64)>,
+}
+/// Estimate backup sizes without following symlinks. Unreadable entries may be omitted.
 pub fn backup_usage(state_file: &Path) -> BackupUsage {
     let Ok(root) = backups_root(state_file) else { return BackupUsage::default() };
     let mut parts: Vec<(&'static str, u64)> = Vec::new();
@@ -690,8 +835,10 @@ fn delete_backups_unlogged(state_file: &Path, paths: &[PathBuf]) -> Result<Strin
     Ok(tr!("Deleted {count} backup(s), freeing {size}", count = paths.len(), size = crate::library::format_size(freed)))
 }
 
+/// Result of restoring a backup.
 #[derive(Debug)]
 pub struct Restored {
+    /// Status message describing the restored file.
     pub message: String,
     /// Set when an INI file was restored, so an open editor can reload it.
     pub ini_target: Option<PathBuf>,
@@ -776,17 +923,22 @@ pub enum ConflictStatus {
 }
 
 impl ConflictStatus {
+    /// Localized label for the comparison result.
     pub fn label(self) -> &'static str { match self { Self::Differs => tr!("Differs"), Self::Identical => tr!("Identical"), Self::Unknown => tr!("Unknown") } }
     /// Identical copies are the only ones that never need attention.
     pub fn is_harmless(self) -> bool { self == Self::Identical }
 }
 
+/// An overlapping path provided by multiple mods.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
+    /// The conflicting path displayed by the conflict browser.
     pub path: String,
     /// Every mod that provides the path, in load order.
     pub mods: Vec<String>,
+    /// Description of how the overlap is resolved.
     pub resolution: String,
+    /// Result of comparing the competing copies.
     pub status: ConflictStatus,
     /// The mod that wins by load order when the copies are loose files. `None` when a BA2 is involved and the game decides.
     pub winner: Option<String>,
@@ -998,6 +1150,50 @@ mod tests {
     // ---- config merging, game INI snippets and the install folder
 
     #[test]
+    fn failed_deployment_save_restores_game_files_inis_and_ownership() {
+        let mut f = fixture();
+        f.virtual_off();
+        let prefix = f.dir.path().join("prefix");
+        let custom = custom_ini_path(&prefix);
+        fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        let original_ini = b"[Display]\r\nKeep=original\r\n";
+        fs::write(&custom, original_ini).unwrap();
+        f.state.prefix = Some(prefix);
+        f.add_loose("Old", &[("Meshes/old.nif", "old"), ("Meshes/shared.nif", "original")]);
+        f.deploy().unwrap();
+        f.enable("Old", false);
+        f.add_loose("New", &[
+            ("Meshes/shared.nif", "replacement"),
+            ("Meshes/new.nif", "new"),
+            ("Fallout76Custom.ini", "[Display]\nKeep=modified\n"),
+            ("Fallout76Prefs.ini", "[Display]\nNewKey=1\n"),
+        ]);
+        f.state.deployment_pending = true;
+        f.state.save_to(&f.state_file).unwrap();
+        let persisted = fs::read(&f.state_file).unwrap();
+        let data = f.data();
+        let prefs = custom.with_file_name("Fallout76Prefs.ini");
+
+        let result = deploy_with_save(&mut f.state, &f.state_file, |state, _| {
+            assert_eq!(state.deployed_files.len(), 2);
+            assert_eq!(fs::read(data.join("Meshes/shared.nif")).unwrap(), b"replacement");
+            assert!(!data.join("Meshes/old.nif").exists());
+            assert!(prefs.is_file());
+            anyhow::bail!("injected state save failure");
+        });
+
+        assert!(format!("{:#}", result.unwrap_err()).contains("injected state save failure"));
+        assert_eq!(fs::read(&f.state_file).unwrap(), persisted);
+        assert_eq!(serde_json::to_vec_pretty(&f.state).unwrap(), persisted);
+        assert_eq!(f.read("Meshes/old.nif"), "old");
+        assert_eq!(f.read("Meshes/shared.nif"), "original");
+        assert!(!data.join("Meshes/new.nif").exists());
+        assert_eq!(fs::read(&custom).unwrap(), original_ini);
+        assert!(!prefs.exists());
+        f.deploy().unwrap();
+    }
+
+    #[test]
     fn a_config_file_already_in_the_game_is_merged_onto_and_put_back_on_undeploy() {
         let mut f = fixture();
         f.dir.write("game/Data/Interface/Chat.ini", b"[Chat]\r\nfontSize=12\r\nkeep=yes\r\n");
@@ -1034,7 +1230,7 @@ mod tests {
         let mut f = fixture();
         f.dir.write("game/Data/Meshes/vanilla.nif", b"vanilla");
         f.add_loose("Rocks", &[("Meshes/vanilla.nif", "mod")]);
-        assert!(f.deploy().unwrap_err().to_string().contains("not managed by B for brahmin"));
+        assert!(f.deploy().unwrap_err().to_string().contains("not managed by B for Brahmin"));
         assert_eq!(f.read("Meshes/vanilla.nif"), "vanilla");
         let mut f = fixture();
         f.dir.write("game/Data/Interface/a.json", b"{\"keep\":true}");
@@ -1086,7 +1282,7 @@ mod tests {
         assert!(f.state.deployed_files.iter().any(|owned| owned.path == Path::new("@game/dxgi.dll")));
         f.dir.write("game/dinput8.dll", b"someone else's");
         f.add_loose("Clash", &[("Root/dinput8.dll", "mine")]);
-        assert!(f.deploy().unwrap_err().to_string().contains("not managed by B for brahmin"), "an install-folder file the manager did not put there is never replaced");
+        assert!(f.deploy().unwrap_err().to_string().contains("not managed by B for Brahmin"), "an install-folder file the manager did not put there is never replaced");
         f.enable("Clash", false);
         let findings = crate::health::check(&f.state, &f.state_file, crate::health::Scan::Cheap);
         assert!(findings.iter().any(|finding| finding.title == "Deployment" && finding.detail.contains("present and unchanged")), "install-folder files are checked where they are");
@@ -1309,7 +1505,7 @@ mod tests {
         f.dir.write("game/Data/Meshes/rock.nif", b"the user's own file");
         f.add_loose("Rocks", &[("Meshes/rock.nif", "mod"), ("other.txt", "o")]);
         let error = f.deploy().unwrap_err().to_string();
-        assert!(error.contains("not managed by B for brahmin"), "{error}");
+        assert!(error.contains("not managed by B for Brahmin"), "{error}");
         assert_eq!(f.read("Meshes/rock.nif"), "the user's own file");
         assert_eq!(f.files(), vec!["Meshes/rock.nif"], "nothing else was installed either");
         assert!(f.state.deployed_files.is_empty());

@@ -1,3 +1,6 @@
+//! List, read, extract, and build Fallout 76 BA2 archives.
+//! Browsing uses an index, while extraction and packing apply separate size limits.
+
 use anyhow::{Context, Result};
 use btdx::{Archive, Entries, Dx10Writer, GnrlWriter};
 use std::{collections::HashSet, fs, io::Write, path::{Component, Path, PathBuf}};
@@ -48,7 +51,9 @@ fn entry_key(name: &str) -> String { name.replace('\\', "/").to_lowercase() }
 impl Index {
     /// The entry names as stored.
     pub fn names(&self) -> &[String] { &self.names }
+    /// Whether the archive stores general files (`GNRL`). Otherwise it stores textures (`DX10`).
     pub fn is_general(&self) -> bool { self.general }
+    /// Check for an entry by name, ignoring case and slash direction.
     pub fn contains(&self, name: &str) -> bool { self.by_key.contains_key(&entry_key(name)) }
     fn find(&self, name: &str) -> Option<&Record> { self.by_key.get(&entry_key(name)).map(|at| &self.records[*at]) }
 
@@ -170,6 +175,7 @@ fn read_index(path: &Path, size: u64) -> Result<Index> {
 pub struct EntryInfo {
     /// Unpacked size in bytes. For a texture this includes the DDS header that extraction adds.
     pub size: u64,
+    /// Whether extraction wraps this entry in a DDS header.
     pub texture: bool,
     /// Hex SHA-256 of the unpacked bytes, only when asked for and the entry is small enough to read safely.
     pub sha256: Option<String>,
@@ -203,8 +209,11 @@ pub fn entry_info(path: &Path, wanted: &HashSet<String>, hash: bool) -> Result<V
     Ok(found)
 }
 
+/// Extract into a staging directory with the default size limits. Return the archive kind and file count.
 pub fn extract(path: &Path, target: &Path) -> Result<(String, usize)> { extract_with_limits(path, target, &ExtractLimits::default()) }
 
+/// Extract with caller-supplied limits on decompressed data.
+/// Extraction writes entries in sequence, so callers should discard the staging directory on error.
 pub fn extract_with_limits(path: &Path, target: &Path, limits: &ExtractLimits) -> Result<(String, usize)> {
     let bytes = read_archive(path)?;
     let archive = Archive::read(&bytes).context("invalid or unsupported BA2 archive")?;
@@ -247,6 +256,8 @@ pub fn extract_with_limits(path: &Path, target: &Path, limits: &ExtractLimits) -
     }
 }
 
+/// Pack loose files into the requested general and texture archives. Return their entry counts in that order.
+/// Outputs are written in sequence. Use staging paths if both archives must be published together.
 pub fn pack(source: &Path, general_output: Option<&Path>, texture_output: Option<&Path>) -> Result<(usize, usize)> {
     let mut general = GnrlWriter::new();
     let mut textures = Dx10Writer::new();
@@ -291,6 +302,8 @@ pub fn pack(source: &Path, general_output: Option<&Path>, texture_output: Option
     Ok((general_count, texture_count))
 }
 
+/// Report whether the tree contains general files and DDS textures, in that order.
+/// Return an error for unreadable paths or symbolic links.
 pub fn source_kinds(source: &Path) -> Result<(bool, bool)> {
     let mut has_general = false;
     let mut has_textures = false;
@@ -329,7 +342,12 @@ fn validate(path: &Path) -> Result<()> {
 
 /// Extraction limits; the defaults are what the frontends use, tests inject small values.
 #[derive(Clone, Copy, Debug)]
-pub struct ExtractLimits { pub max_entry: u64, pub max_total: u64 }
+pub struct ExtractLimits {
+    /// Maximum expanded size in bytes for one entry.
+    pub max_entry: u64,
+    /// Maximum cumulative expanded size in bytes for the archive.
+    pub max_total: u64,
+}
 impl Default for ExtractLimits { fn default() -> Self { Self { max_entry: MAX_ENTRY_BYTES, max_total: MAX_TOTAL_BYTES } } }
 
 fn check_size(size: u64, total: &mut u64, limits: &ExtractLimits) -> Result<()> {

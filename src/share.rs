@@ -7,12 +7,21 @@ use crate::{active_ba2s, atomic_write, custom_ini_path, deploy, library, merge, 
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}};
 
+/// Name of the INI included in a sharing export.
 pub const INI_NAME: &str = "Fallout76Custom.ini";
+/// Name of the installation guide included in a sharing export.
 pub const GUIDE_NAME: &str = "How to install.txt";
 
 /// What the export wrote, and a line for the status bar.
 #[derive(Debug)]
-pub struct Exported { pub ini: PathBuf, pub guide: PathBuf, pub message: String }
+pub struct Exported {
+    /// Path to the generated INI.
+    pub ini: PathBuf,
+    /// Path to the generated installation guide.
+    pub guide: PathBuf,
+    /// Message reporting where the export was written.
+    pub message: String,
+}
 
 /// Write the sharing copy of `Fallout76Custom.ini` and the install guide into `folder` (created when missing). Earlier exports in it
 /// are replaced; the prefix's own `Fallout76Custom.ini` never is.
@@ -102,7 +111,7 @@ fn guide(state: &State, state_file: &Path, index: &[String], archive2: &[String]
     }
     let loose = enabled.iter().filter(|entry| entry.source.is_dir()).count();
     let mut out = vec![
-        tr!("Fallout 76 mods shared with B for brahmin {version}", version = crate::about::VERSION),
+        tr!("Fallout 76 mods shared with B for Brahmin {version}", version = crate::about::VERSION),
         String::new(),
         tr!("{archives} archive(s) and {loose} loose-file mod(s). The paths on the left are inside the zip of the mod library that came with this file. \"The game folder\" is where Fallout 76 is installed (with Steam: steamapps/common/Fallout76); Data is the folder inside it.", archives = index.len() + archive2.len(), loose),
         String::new(),

@@ -1,4 +1,9 @@
-//! Shared manager model and file operations used by the TUI and desktop front ends.
+//! Shared manager model and file operations used by the TUI and desktop frontends.
+//!
+//! Both frontends open the same state file and hold an exclusive lock while editing it.
+//! [startup] prepares the saved state, [library] owns imported files, and [deploy]
+//! applies the enabled mods to the active installation. [branches] parks deployment
+//! records for each inactive installation while the library and profiles stay shared.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -35,6 +40,7 @@ pub mod preview;
 pub mod pipboy;
 pub mod profiles;
 pub mod publisher_export;
+pub mod pack_dependencies;
 pub mod search;
 pub mod theme;
 pub mod tweaks;
@@ -46,42 +52,77 @@ pub mod startup;
 pub mod stats;
 pub use shared_config::{bootstrap_ini_mods, clear_managed_archive_list, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars, index_file_list_line_chars_for_prefix, normalize_game_dir, sync_managed_archive_list, IniBootstrap};
 
+/// A library entry backed by a BA2 file or a directory of loose files.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ModEntry {
+    /// Name used to refer to this entry from profiles and other state records.
     pub name: String,
+    /// Path to the archive or loose-file directory in the library.
     pub source: PathBuf,
+    /// Whether the mod is selected for the next deployment.
     pub enabled: bool,
-    #[serde(default)] pub load_order: usize,
+    /// Placement in deployment order. Later entries take precedence.
+    #[serde(default)]
+    pub load_order: usize,
+    /// Optional name of the group that contains this mod.
     #[serde(default)] pub group: Option<String>,
-    #[serde(default)] pub deploy_name: Option<String>,
-    #[serde(default)] pub archive_list: ArchiveList,
+    /// Optional override for the deployed filename.
+    #[serde(default)]
+    pub deploy_name: Option<String>,
+    /// INI archive list used when this entry is a BA2.
+    #[serde(default)]
+    pub archive_list: ArchiveList,
 }
 
+/// The two INI lists for loading BA2 archives.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
-pub enum ArchiveList { #[default] Index, Archive2 }
+pub enum ArchiveList {
+    /// Load through sResourceIndexFileList.
+    #[default]
+    Index,
+    /// Load through sResourceArchive2List.
+    Archive2,
+}
 
+/// A named snapshot of the enabled mods, their order, and optional game settings.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Profile {
+    /// Name used to select the profile in the frontends and publisher.
     pub name: String,
+    /// Names of the mods enabled by this profile.
     pub enabled: Vec<String>,
+    /// Names of the groups enabled by this profile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub groups: Vec<String>,
-    #[serde(default)] pub order: Vec<String>,
+    /// Saved mod names in load order.
+    #[serde(default)]
+    pub order: Vec<String>,
     /// Tweak and Pip-Boy values saved with the profile. Absent in profiles made before settings were saved.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub settings: Option<profiles::ProfileSettings>,
     /// The install the profile is for: loading or launching it switches to that branch first. `None` uses whichever is active.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub branch: Option<launch::Branch>,
 }
 
+/// Ownership record for a file installed by the manager.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DeployedFile {
+    /// Path relative to Data, or prefixed with @game/ for an install-root file.
     pub path: PathBuf,
+    /// Digest recorded when the manager installed the file.
     pub sha256: String,
-    #[serde(default)] pub symlink_target: Option<PathBuf>,
-    #[serde(default)] pub source_path: Option<PathBuf>,
-    #[serde(default)] pub source_size: Option<u64>,
-    #[serde(default)] pub source_mtime_ns: Option<u128>,
+    /// Expected target of a deployment made as a symlink.
+    #[serde(default)]
+    pub symlink_target: Option<PathBuf>,
+    /// Canonical source path used to look up a cached digest.
+    #[serde(default)]
+    pub source_path: Option<PathBuf>,
+    /// Source length in bytes when the digest was recorded.
+    #[serde(default)]
+    pub source_size: Option<u64>,
+    /// Source modification time in nanoseconds since the Unix epoch, when available.
+    #[serde(default)]
+    pub source_mtime_ns: Option<u128>,
     /// A backup of the file that was in the game before the manager deployed this one (a config file it merged onto). It is put
     /// back when the manager's file is removed.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub original: Option<PathBuf>,
@@ -89,33 +130,72 @@ pub struct DeployedFile {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub original_build: Option<String>,
 }
 
+/// Built-in theme choices used by the legacy terminal theme setting.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
-pub enum ThemeId { #[default] Classic, Amber, Ocean, Forest, Rose, Mono }
+pub enum ThemeId {
+    /// The legacy default palette.
+    #[default]
+    Classic,
+    /// The warm amber palette.
+    Amber,
+    /// The blue ocean palette.
+    Ocean,
+    /// The green forest palette.
+    Forest,
+    /// The pink rose palette.
+    Rose,
+    /// The monochrome palette.
+    Mono,
+}
 impl ThemeId {
+    /// Advance through the legacy theme choices, wrapping to Classic after Mono.
     pub fn next(self) -> Self { match self { Self::Classic => Self::Amber, Self::Amber => Self::Ocean, Self::Ocean => Self::Forest, Self::Forest => Self::Rose, Self::Rose => Self::Mono, Self::Mono => Self::Classic } }
+    /// English display name of the legacy theme.
     pub fn name(self) -> &'static str { match self { Self::Classic => "Classic", Self::Amber => "Amber", Self::Ocean => "Ocean", Self::Forest => "Forest", Self::Rose => "Rose", Self::Mono => "Mono" } }
 }
 
+/// Persistent manager state shared by the terminal and desktop frontends.
 #[derive(Serialize, Deserialize)]
 pub struct State {
+    /// Configured Fallout 76 installation for the active branch.
     pub game_dir: Option<PathBuf>,
+    /// Configured Wine or Proton prefix for the active branch.
     pub prefix: Option<PathBuf>,
     /// The TUI-only theme setting from before shared themes existed. Kept so old state files load; see [`State::active_theme_id`].
     #[serde(default)] pub theme: ThemeId,
     /// Id of the selected theme (built-in or user). Empty in old state files, which then fall back to `theme`.
     #[serde(default)] pub theme_id: String,
-    #[serde(default = "default_virtual_mode")] pub virtual_mode: bool,
-    #[serde(default)] pub virtual_mode_configured: bool,
-    #[serde(default)] pub managed_archive_aliases: Vec<String>,
-    #[serde(default)] pub managed_source_archive_names: Vec<String>,
-    #[serde(default)] pub initial_ini_import_done: bool,
-    #[serde(default)] pub mods: Vec<ModEntry>,
+    /// Whether deployment uses managed symlinks for files it can link.
+    #[serde(default = "default_virtual_mode")]
+    pub virtual_mode: bool,
+    /// Whether startup has applied the virtual-mode default migration.
+    #[serde(default)]
+    pub virtual_mode_configured: bool,
+    /// BA2 aliases managed by the last INI synchronization.
+    #[serde(default)]
+    pub managed_archive_aliases: Vec<String>,
+    /// Source archive names tracked for archive-list reconciliation.
+    #[serde(default)]
+    pub managed_source_archive_names: Vec<String>,
+    /// Whether initial import from the existing INI is complete.
+    #[serde(default)]
+    pub initial_ini_import_done: bool,
+    /// Mods registered in the local library.
+    #[serde(default)]
+    pub mods: Vec<ModEntry>,
+    /// Names of the groups configured in the manager.
     #[serde(default)] pub groups: Vec<String>,
-    #[serde(default)] pub profiles: Vec<Profile>,
-    #[serde(default)] pub deployed_files: Vec<DeployedFile>,
-    #[serde(default)] pub deployment_pending: bool,
+    /// Saved configurations available from either frontend.
+    #[serde(default)]
+    pub profiles: Vec<Profile>,
+    /// Ownership records for the active installation.
+    #[serde(default)]
+    pub deployed_files: Vec<DeployedFile>,
+    /// Whether changes are queued for deployment.
+    #[serde(default)]
+    pub deployment_pending: bool,
     /// The Live or PTS install that is not active, with its own deployment record (see [`branches`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub parked_branches: Vec<branches::Parked>,
     /// The 7-Zip program chosen in Settings; `None` looks for `7zz`, `7z` or `7za` on `PATH`.
@@ -130,14 +210,26 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub replace_game_files: Vec<String>,
     /// The Steam build id of each install (by game folder) at the last deploy or when first seen (see [`updates`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub seen_builds: std::collections::BTreeMap<String, String>,
-    /// The folder watched for downloaded mod archives (see [`downloads`]), and the downloads already imported or skipped.
+    /// The folder watched for downloaded mod archives. See [`downloads`].
     #[serde(default, skip_serializing_if = "Option::is_none")] pub downloads_dir: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub handled_downloads: Vec<String>,
-    /// The mod library folder chosen in Settings; `None` is the old place next to the state file (see [`library::mods_dir`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub mod_configs_dir: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub library_dir: Option<PathBuf>,
-    /// Loose files attached to mods, by mod name (see [`attached`]).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub attached_files: std::collections::BTreeMap<String, Vec<attached::Attached>>,
+    /// Downloads already imported or skipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handled_downloads: Vec<String>,
+    /// Override for the attached configuration folder, which defaults to MOD_CONFIGS inside the library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_configs_dir: Option<PathBuf>,
+    /// Library folder selected in Settings. Older state files use the fallback in [library::mods_dir].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_dir: Option<PathBuf>,
+    /// Shared files available to publisher pack drafts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pack_dependencies: Vec<pack_dependencies::Bundle>,
+    /// Mod names marked as NSFW for optional inclusion in published packs.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub nsfw_mods: std::collections::BTreeSet<String>,
+    /// Loose files attached to mods, keyed by mod name. See [attached].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attached_files: std::collections::BTreeMap<String, Vec<attached::Attached>>,
     /// The launch setup (a profile name) chosen last; `None` launches the current setup (see [`launch::launch_setup`]).
     #[serde(default, skip_serializing_if = "Option::is_none")] pub launch_setup: Option<String>,
 }
@@ -154,9 +246,10 @@ impl State {
     }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), launch_setup: None } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), nsfw_mods: Default::default(), pack_dependencies: Vec::new(), launch_setup: None } }
 }
 
+/// Return the game INI key for an archive list.
 pub fn archive_list_key(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "sResourceIndexFileList", ArchiveList::Archive2 => "sResourceArchive2List" } }
 /// Relative path made only of normal components (no `..`, root or prefix), as required for anything written under the game or library.
 pub fn validate_relative(path: &Path) -> anyhow::Result<()> {
@@ -179,6 +272,16 @@ pub fn load_state(path: &Path) -> anyhow::Result<(State, bool)> {
 /// A path as typed or pasted into the TUI: surrounding spaces and one pair of matching quotes go, and a leading `~` is the home
 /// folder (`~/fo76mods`), as in a shell. Anything else is taken as written.
 pub fn typed_path(text: &str) -> PathBuf { typed_path_in(text, directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()).as_deref()) }
+/// Parse a typed path using the supplied home directory for a leading tilde.
+///
+/// ```
+/// use b_for_brahmin_tui::typed_path_in;
+/// use std::path::{Path, PathBuf};
+///
+/// let home = Path::new("/home/player");
+/// assert_eq!(typed_path_in(" '~/mods' ", Some(home)), home.join("mods"));
+/// assert_eq!(typed_path_in("~/mods", None), PathBuf::from("~/mods"));
+/// ```
 pub fn typed_path_in(text: &str, home: Option<&Path>) -> PathBuf {
     let text = text.trim();
     let text = ['"', '\''].iter().find_map(|quote| text.strip_prefix(*quote).and_then(|inner| inner.strip_suffix(*quote))).unwrap_or(text);
@@ -192,6 +295,7 @@ pub fn typed_path_in(text: &str, home: Option<&Path>) -> PathBuf {
 /// Case- and separator-insensitive comparison key for archive/deployment paths.
 pub fn fold_path(path: &Path) -> String { path.to_string_lossy().replace('\\', "/").to_lowercase() }
 
+/// Return the filename prefix used for managed aliases in this archive list.
 pub fn archive_alias_prefix(list: ArchiveList) -> &'static str { match list { ArchiveList::Index => "f76i", ArchiveList::Archive2 => "f76a" } }
 /// True for an existing `.ba2` file (extension match is case-insensitive).
 pub fn is_ba2_file(path: &Path) -> bool {
@@ -206,6 +310,7 @@ pub fn active_ba2s(mods: &[ModEntry], list: ArchiveList) -> Vec<&ModEntry> {
     active
 }
 
+/// Return the aliases in INI order for the enabled, present archives in this list.
 pub fn ordered_ba2_aliases(mods: &[ModEntry], list: ArchiveList) -> Vec<String> {
     (1..=active_ba2s(mods, list).len()).map(|position| format!("{}{position}.ba2", archive_alias_prefix(list))).collect()
 }
@@ -217,6 +322,7 @@ pub fn ba2_alias_for(mods: &[ModEntry], index: usize) -> Option<String> {
     Some(format!("{}{position}.ba2", archive_alias_prefix(entry.archive_list)))
 }
 
+/// Read the first matching INI value using case-insensitive section and key names.
 pub fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
     let normalized = text.trim_start_matches('\u{feff}').replace('\r', "");
     let mut in_section = false;
@@ -228,6 +334,7 @@ pub fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Update the first matching key or insert it into the requested section, creating the section when needed.
 pub fn set_ini_value(text: &str, section: &str, key: &str, value: &str) -> String {
     let normalized = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = normalized.lines().map(str::to_owned).collect::<Vec<_>>();
@@ -250,7 +357,7 @@ pub fn set_ini_value(text: &str, section: &str, key: &str, value: &str) -> Strin
     lines.join("\n") + "\n"
 }
 
-/// BOM-less, LF-only INI text that ends in exactly one newline (empty input stays empty).
+/// Strip a leading BOM, convert line endings to LF, and terminate the last line when text remains.
 pub fn normalize_ini(text: &str) -> String {
     let normalized = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let lines = normalized.lines().collect::<Vec<_>>();
@@ -337,12 +444,15 @@ pub fn prune_ini_backups(backups_dir: &Path, keep: usize) -> Result<usize> {
     Ok(removed)
 }
 
+/// Stream the file into SHA-256 and return the lowercase hexadecimal digest.
 pub fn hash_file(path: &Path) -> Result<String> {
     let mut file = fs::File::open(path)?; let mut hasher = Sha256::new(); let mut buffer = [0_u8; 64 * 1024];
     loop { let read = file.read(&mut buffer)?; if read == 0 { break; } hasher.update(&buffer[..read]); }
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// Return the digest, canonical path, length, and modification time for a deployment source.
+/// A prior digest can be reused after the source timestamp has settled and its metadata still matches.
 pub fn deployment_source_info(source: &Path, previous: &[DeployedFile]) -> Result<(String, PathBuf, u64, Option<u128>)> {
     let metadata = fs::metadata(source)?;
     let canonical = source.canonicalize()?;

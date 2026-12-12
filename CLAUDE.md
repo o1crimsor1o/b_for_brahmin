@@ -1,16 +1,18 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Follow [AGENTS.md](AGENTS.md) for the shared documentation and verification standard.
 
 ## What this is
 
-B for brahmin provides Fallout 76 tools for Linux and Steam Proton. It grew out of a Rust port of ModdedWolf/F76Manager. One crate (`b-for-brahmin-tui`) builds a library plus two binaries: the ratatui TUI (`src/main.rs`, bin `b-for-brahmin-tui`) and the eframe/egui desktop GUI (`src/bin/b-for-brahmin-gui.rs`). `docs/UPSTREAM.md` lists what the original app does that the port doesn't do yet.
+B for Brahmin provides Fallout 76 tools for Linux and Steam Proton. It grew out of a Rust port of ModdedWolf/F76Manager. One crate (`b-for-brahmin-tui`) builds a library plus two binaries: the ratatui TUI (`src/main.rs`, bin `b-for-brahmin-tui`) and the eframe/egui desktop GUI (`src/bin/b-for-brahmin-gui.rs`). `docs/UPSTREAM.md` lists what the original app does that the port doesn't do yet.
 
 ## Commands
 
 ```sh
 make                     # cargo build --release --bins (both binaries)
 make test                # cargo test --all-targets (lib + TUI + GUI tests)
+make check               # Clippy, tests, rustdoc, and Git diff whitespace checks
 cargo test <name>        # run tests whose name contains <name>
 cargo test --lib conflicts::        # tests in one library module
 cargo test --bin b-for-brahmin-tui <name>   # TUI-only tests (also --bin b-for-brahmin-gui)
@@ -67,7 +69,6 @@ The README covers game/prefix discovery and its env overrides (`FALLOUT76_GAME_D
 
 ## Conventions
 
-- Code style is dense: long lines and many one-line `fn`/`match` bodies. Follow the style of the file you're editing.
 - Tests are inline `#[cfg(test)]` modules. Filesystem tests use `test_util::TempDir` (in `lib.rs`; it cleans up on drop) or the similar sandbox helpers in the binaries, never real game paths.
-- Work happens on the `development` branch; `main` changes only through pull requests from it. On a release, bump the version in `Cargo.toml` and in both man pages (`man/*.1`) together with a new `CHANGELOG.md` entry (newest first) on `development`; once the pull request is merged, put an annotated `vX.Y.Z` tag on the merge commit on `main`. Also bump `pkgver` in `packaging/aur/PKGBUILD` (and regenerate `.SRCINFO`). There is no CI workflow on purpose (it costs money); run `make test` locally before tagging.
+- Work happens on the `development` branch; `main` changes only through pull requests from it. On a release, bump the version in `Cargo.toml` and in both man pages (`man/*.1`) together with a new `CHANGELOG.md` entry (newest first) on `development`; once the pull request is merged, put an annotated `vX.Y.Z` tag on the merge commit on `main`. Also bump `pkgver` in `packaging/aur/PKGBUILD` (and regenerate `.SRCINFO`). Run `make check` locally before tagging.
 - User-facing behavior changes usually need matching updates to `README.md` and the man pages.

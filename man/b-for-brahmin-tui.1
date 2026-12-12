@@ -1,14 +1,26 @@
-.TH B-FOR-BRAHMIN-TUI 1 "2026-12-01" "b-for-brahmin-tui 0.38.0" "User Commands"
+.TH B-FOR-BRAHMIN-TUI 1 "2026-12-12" "b-for-brahmin-tui 0.40.3" "User Commands"
 .SH NAME
-b-for-brahmin-tui \- B for brahmin tools for Fallout 76 in a Linux terminal
+b-for-brahmin-tui \- B for Brahmin tools for Fallout 76 in a Linux terminal
 .SH SYNOPSIS
 .B b-for-brahmin-tui
 .RI [ OPTIONS ]
+.SH START HERE
+Open Dashboard to check that the Manager found Fallout 76.
+In Settings, choose the game folder if it did not.
+On Mods, add your files and turn on the mods you want.
+Deploy puts those mods into the game. Launch game deploys and starts Fallout 76.
+If a mod causes trouble, turn it off and deploy again.
+Open Backups to find a saved copy of your settings.
+.SH MAKE A MOD PACK
+On Mods, press P to save a pack draft, N to mark the selected mod as NSFW,
+or D to link or add a dependency.
+Use the desktop Manager to see the full publishing review.
+Press ? in the terminal to see the keys for the page you are on.
 .SH DESCRIPTION
 .B b-for-brahmin-tui
 is a terminal user interface for managing a local Fallout 76 mod library and profiles on Linux. It is intended for Fallout 76 running through Steam Proton.
 .P
-The current port imports mod folders, ZIP/7z/RAR archives, and BA2 files into manager-owned storage; saves and loads profiles; and deploys enabled loose or BA2 mods into the game's
+Manager imports mod folders, ZIP/7z/RAR archives, and BA2 files into your mod library. It saves and loads profiles and deploys enabled loose or BA2 mods into the game's
 .B Data
 directory. The Dashboard runs a health check at startup and can be refreshed with r. It reports game and prefix readiness, mod source and BA2 validity, deployment hash status, whether the game Data folder and the INI archive lists match the enabled mods, INI structure problems, stale profile references, detectable conflicts, backup counts, and optional archive tools. Select a finding with j/k and press Enter to open a related page when available. The BA2 page lists and extracts archives and edits text files inside them (e); GNRL and DX10 archives are built from the selected loose mod on the Mods page. ZIP and 7z extraction validates paths and links and applies size limits. 7z/RAR import requires a 7-Zip CLI on PATH. BA2 operations cap input archives at 1 GiB and build inputs at 1 GiB. The conflict browser reports duplicate Data paths and contained asset overlaps among enabled mods. Deployment collisions identify the later load-order winner; BA2 asset precedence follows game loading rules. Deployment refuses unmanaged existing files and files modified outside the manager. Files removed or replaced during deployment are backed up in the manager's data directory. The app can edit Fallout76Custom.ini and Fallout76Prefs.ini by key or in a full-file editor, with backups. The Tweaks page changes the original F76Manager's performance, graphics, network and mod options, with Vanilla+, Performance, Ultra and Potato PC presets; changes are staged and written only on save. The Pip-Boy page edits true RGB colors for the Pip-Boy, Quick-Boy and Power Armor screens in both INI files. Backup management lists and restores INI plus deployment snapshots. Discovery checks Steam library metadata and launcher configuration for Lutris, Heroic, Bottles, and Wine prefixes. Themes can be chosen, imported from .f76theme or .json files, copied and edited on the Themes page, and the choice is saved between launches.
 .SH OPTIONS
@@ -131,10 +143,11 @@ On the Backups page, mark a backup, mark all, and delete the marked ones (after 
 On the Mods page, import the new archives waiting in the downloads folder chosen in Settings, or skip them (they are not offered again).
 .TP
 .B /
+On the Mods page, find a mod by name. Type part of its name (words in any order, case ignored) and the selection jumps to the first mod that contains them; Up and Down go to the previous or next match, Enter stays there, Esc goes back to where the search started. The list is not narrowed.
 On the BA2 and Bundles pages, search the list. Type words (in any order, case ignored); the list narrows as you type to the entries, or the bundles by name or member, that contain all of them. Enter keeps the search, Esc clears it. Keys then act on the rows shown.
 .TP
 .B PgUp, PgDn, Home, End
-On the BA2 page, move the selection by twenty entries or to the first or last entry. Archives are listed from their index alone, so even the game's largest list quickly.
+On the Mods and BA2 pages, move the selection by twenty rows or to the first or last row. Archives are listed from their index alone, so even the game's largest list quickly.
 .TP
 .B p
 On the BA2 page, preview the selected entry. A .dds texture is drawn beside the list with half-block characters, two pixels per cell, at a smaller mip level when it is larger than 2048 pixels; it looks best in a terminal that sets COLORTERM to truecolor. A .nif mesh is drawn shaded with its own textures, which are found through its materials in the same archive, its - Textures.ba2 sibling, the rest of the library or the game's Data folder and archives (a skeleton is drawn as lines between its bones); H and L turn it, J and K tilt it, + and - zoom, and z resets the view. A .hkx animation plays on its skeleton, or on the actor's characterassets/skeleton.hkx from the same archive, the game's Data folder or its animation archives, on the actor's body mesh when one is found next to it (otherwise as bones); Space pauses it and the same keys turn the view. Behavior graphs and Havok's lossless-compressed clips are named, not played. A .wav, .xwm or .fuz sound plays through mpv or ffplay; WAV can also use pw-play, paplay or aplay.

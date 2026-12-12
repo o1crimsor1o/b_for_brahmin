@@ -9,7 +9,10 @@ use std::{fs, path::{Path, PathBuf}};
 
 /// What the interface shows first, if anything.
 #[derive(Debug, Default)]
-pub struct Started { pub notice: Option<String> }
+pub struct Started {
+    /// Startup message to show in the frontend, when present.
+    pub notice: Option<String>,
+}
 
 /// Shared data directory for both frontends, including installations predating the rename.
 pub fn project_dirs() -> Option<directories::ProjectDirs> {
@@ -44,8 +47,9 @@ pub fn prepare_with(state: &mut State, state_file: &Path, existed: bool, game_di
         Err(error) => notices.push(tr!("Could not read initial BA2 configuration: {error}", error = format!("{error:#}"))),
     }
     updates::note(state);
-    if let Err(error) = state.save_to(state_file) { notices.push(format!("{error:#}")); }
-    if let Some(old) = legacy {
+    let saved = state.save_to(state_file).map_err(|error| notices.push(format!("{error:#}")));
+    // The old state still references the old library until the save succeeds.
+    if let (Ok(()), Some(old)) = (saved, legacy) {
         // the game's links still point into the old folder: deploy again from the new one, and only then remove the old one
         let refreshed = if state.deployed_files.is_empty() { Ok(()) } else { deploy::deploy(state, state_file).map(|_| ()) };
         match refreshed.and_then(|()| fs::remove_dir_all(&old).context(tr!("removing the old Mods folder"))) {
@@ -94,6 +98,23 @@ pub fn rescan(state: &mut State, state_file: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use crate::{test_util::TempDir, ArchiveList, ModEntry};
+
+    #[test]
+    fn startup_keeps_the_legacy_library_when_saving_state_fails() {
+        let dir = TempDir::new("startup-migration-save-fails");
+        let state_file = dir.path().join("state.json");
+        fs::create_dir(&state_file).unwrap();
+        dir.write("Mods/Rocks/Meshes/rock.nif", b"mesh");
+        let mut state = State {
+            library_dir: Some(dir.path().join("new-library")),
+            ..State::default()
+        };
+
+        let started = prepare_with(&mut state, &state_file, true, None, None, &|| (None, None));
+
+        assert!(started.notice.is_some());
+        assert!(dir.path().join("Mods/Rocks/Meshes/rock.nif").is_file());
+    }
 
     #[test]
     fn a_first_start_tidies_the_state_and_moves_a_library_from_the_oldest_versions() {

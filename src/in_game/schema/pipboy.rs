@@ -1,3 +1,5 @@
+//! Pip-Boy configuration fields, defaults, and allowed values.
+
 use super::{Definition, Kind};
 
 const MAX_DELAY: i64 = i32::MAX as i64;

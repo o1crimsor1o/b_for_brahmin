@@ -6,32 +6,56 @@ use crate::tweaks::SaveSummary;
 use anyhow::{Context, Result};
 use std::path::Path;
 
+/// Game interface whose display color can be adjusted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target { Pipboy, QuickBoy, PowerArmor }
+pub enum Target {
+    /// Standard Pip-Boy screen.
+    Pipboy,
+    /// Quick-Boy overlay.
+    QuickBoy,
+    /// Power Armor HUD.
+    PowerArmor,
+}
 impl Target {
+    /// Color targets in UI and storage index order.
     pub const ALL: [Target; 3] = [Target::Pipboy, Target::QuickBoy, Target::PowerArmor];
+    /// Return the English target label.
     pub fn label(self) -> &'static str { match self { Self::Pipboy => "Pip-Boy", Self::QuickBoy => "Quick-Boy", Self::PowerArmor => "Power Armor" } }
     /// [`Target::label`] in the interface language.
     pub fn name(self) -> &'static str { crate::i18n::text(match self { Self::Pipboy => "interface_tab_pipboy", Self::QuickBoy => "interface_tab_quickboy", Self::PowerArmor => "interface_tab_pa" }, self.label()) }
+    /// Return the target's slot in the session's color arrays.
     pub fn index(self) -> usize { match self { Self::Pipboy => 0, Self::QuickBoy => 1, Self::PowerArmor => 2 } }
     /// Stable name used in saved profiles.
     pub fn slug(self) -> &'static str { match self { Self::Pipboy => "pipboy", Self::QuickBoy => "quickboy", Self::PowerArmor => "power_armor" } }
+    /// Find a target by its exact persisted identifier.
     pub fn from_slug(slug: &str) -> Option<Target> { Target::ALL.into_iter().find(|target| target.slug() == slug) }
     fn key_prefix(self) -> &'static str { match self { Self::Pipboy => "fPipboyEffectColor", Self::QuickBoy => "fQuickBoyEffectColor", Self::PowerArmor => "fPAEffectColor" } }
 }
 
+/// An RGB color with eight bits per channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }
+pub struct Rgb {
+    /// Red intensity.
+    pub r: u8,
+    /// Green intensity.
+    pub g: u8,
+    /// Blue intensity.
+    pub b: u8,
+}
 impl Rgb {
+    /// Construct a color from its channel intensities.
     pub const fn new(r: u8, g: u8, b: u8) -> Self { Self { r, g, b } }
     /// The game's own default Pip-Boy green.
     pub const GAME_DEFAULT: Rgb = Rgb::new(26, 255, 128);
+    /// Return the intensity of the selected channel.
     pub fn channel(self, channel: Channel) -> u8 { match channel { Channel::Red => self.r, Channel::Green => self.g, Channel::Blue => self.b } }
+    /// Return a color with one channel replaced.
     pub fn with_channel(mut self, channel: Channel, value: u8) -> Self { match channel { Channel::Red => self.r = value, Channel::Green => self.g = value, Channel::Blue => self.b = value } self }
     /// Move one channel by `delta`, stopping at 0 and 255.
     pub fn nudge(self, channel: Channel, delta: i16) -> Self { self.with_channel(channel, (i16::from(self.channel(channel)) + delta).clamp(0, 255) as u8) }
     /// Closest color in the 256-color palette, for terminals without 24-bit color.
     pub fn ansi256(self) -> u8 { crate::theme::nearest_ansi256(self.r, self.g, self.b) }
+    /// Format the color as uppercase #RRGGBB.
     pub fn to_hex(self) -> String { format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b) }
     /// Accepts `#1EFF00`, `1eff00` and the short `#0f8` form.
     pub fn parse_hex(text: &str) -> Result<Self> {
@@ -42,14 +66,25 @@ impl Rgb {
     }
 }
 
+/// A component of an RGB color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Channel { Red, Green, Blue }
+pub enum Channel {
+    /// Red component.
+    Red,
+    /// Green component.
+    Green,
+    /// Blue component.
+    Blue,
+}
 impl Channel {
+    /// Channels in display order.
     pub const ALL: [Channel; 3] = [Channel::Red, Channel::Green, Channel::Blue];
+    /// Return the English channel name.
     pub fn label(self) -> &'static str { match self { Self::Red => "Red", Self::Green => "Green", Self::Blue => "Blue" } }
     fn suffix(self) -> &'static str { match self { Self::Red => "R", Self::Green => "G", Self::Blue => "B" } }
 }
 
+/// Named colors offered by the editor as presets.
 pub const PRESETS: &[(&str, Rgb)] = &[
     ("Classic green", Rgb::new(30, 255, 0)),
     ("Amber", Rgb::new(255, 182, 66)),
@@ -77,6 +112,7 @@ pub fn write_color(docs: &mut IniDocs, target: Target, color: Rgb) {
     for channel in Channel::ALL { docs.set_both("Pipboy", &format!("{}{}", target.key_prefix(), channel.suffix()), &to_float_text(color.channel(channel))); }
 }
 
+/// Editable colors staged over the game INI pair.
 pub struct PipboySession {
     docs: IniDocs,
     saved: [Option<Rgb>; 3],
@@ -86,30 +122,39 @@ pub struct PipboySession {
 }
 
 impl PipboySession {
+    /// Load the game INIs and read their current colors.
     pub fn load(prefix: &Path) -> Self { Self::from_docs(IniDocs::load(prefix)) }
+    /// Start an editing session using already loaded INIs.
     pub fn from_docs(docs: IniDocs) -> Self {
         let saved = Target::ALL.map(|target| read_color(&docs, target));
         Self { docs, saved, staged: [None; 3], sync_all: false }
     }
+    /// Reload the prefix's INIs and discard staged colors while preserving the synchronization option.
     pub fn reload(&mut self, prefix: &Path) { let sync_all = self.sync_all; *self = Self::load(prefix); self.sync_all = sync_all; }
+    /// Borrow the INI pair used by the session.
     pub fn docs(&self) -> &IniDocs { &self.docs }
 
     /// The color stored in the INI files, if any.
     pub fn saved(&self, target: Target) -> Option<Rgb> { self.saved[target.index()] }
     /// What to show: the staged color, else the stored one, else the game's default green.
     pub fn color(&self, target: Target) -> Rgb { self.staged[target.index()].or(self.saved[target.index()]).unwrap_or(Rgb::GAME_DEFAULT) }
+    /// Whether this target has a staged color.
     pub fn is_pending(&self, target: Target) -> bool { self.staged[target.index()].is_some() }
+    /// Number of targets with staged colors.
     pub fn pending_count(&self) -> usize { self.staged.iter().flatten().count() }
 
+    /// Stage the color for the target, or for all targets when synchronization is enabled.
     pub fn set_color(&mut self, target: Target, color: Rgb) {
         let targets: &[Target] = if self.sync_all { &Target::ALL } else { std::slice::from_ref(&target) };
         for &each in targets { self.stage(each, color); }
     }
+    /// Stage an edit to one channel using the target's current editor color.
     pub fn set_channel(&mut self, target: Target, channel: Channel, value: u8) { self.set_color(target, self.color(target).with_channel(channel, value)); }
     fn stage(&mut self, target: Target, color: Rgb) {
         // choosing what is already stored clears the change, the same way tweaks behave
         self.staged[target.index()] = if self.saved[target.index()] == Some(color) { None } else { Some(color) };
     }
+    /// Drop the staged colors and return to the loaded values.
     pub fn discard(&mut self) { self.staged = [None; 3]; }
 
     /// Notice INI edits made outside the manager: read the files again and keep the staged colors on top of them (a staged color that
@@ -124,6 +169,7 @@ impl PipboySession {
         DiskSync::Reloaded { kept: self.pending_count() }
     }
 
+    /// Write staged colors to the game INIs with backups and report the changes.
     pub fn save(&mut self, backups_dir: &Path) -> Result<SaveSummary> {
         self.sync_with_disk();
         let mut applied = 0;

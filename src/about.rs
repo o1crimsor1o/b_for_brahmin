@@ -6,11 +6,20 @@ use std::path::Path;
 
 /// A heading and its label/value rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Section { pub title: &'static str, pub rows: Vec<(&'static str, String)> }
+pub struct Section {
+    /// Localized section heading.
+    pub title: &'static str,
+    /// Display labels and values in presentation order.
+    pub rows: Vec<(&'static str, String)>,
+}
 
-pub const NAME: &str = "B for brahmin";
+/// Application display name.
+pub const NAME: &str = "B for Brahmin";
+/// Version from the Cargo package manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Repository URL from the Cargo package manifest.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+/// Repository URL of the original F76Manager.
 pub const UPSTREAM: &str = "https://github.com/ModdedWolf/F76Manager";
 
 /// The build time as `YYYY-MM-DD HH:MM UTC`, from the seconds since 1970 recorded by `build.rs`.
@@ -72,13 +81,17 @@ pub fn sections(state: &State, state_file: &Path, extra: Vec<(&'static str, Stri
     ]
 }
 
+/// Animation frame width in pixels.
 pub const BRAHMIN_WIDTH: usize = 64;
+/// Animation frame height in pixels.
 pub const BRAHMIN_HEIGHT: usize = 32;
+/// Number of frames in the mascot animation loop.
 pub const BRAHMIN_FRAMES: usize = 8;
 const BRAHMIN_FRAME_BYTES: usize = BRAHMIN_WIDTH * BRAHMIN_HEIGHT * 4;
 const BRAHMIN_WALK: &[u8; BRAHMIN_FRAME_BYTES * BRAHMIN_FRAMES] =
     include_bytes!("../share/icons/brahmin-walk.rgba");
 
+/// Return the RGBA bytes of one frame, wrapping the index through the animation loop.
 pub fn brahmin_frame(index: usize) -> &'static [u8] {
     let start = index % BRAHMIN_FRAMES * BRAHMIN_FRAME_BYTES;
     &BRAHMIN_WALK[start..start + BRAHMIN_FRAME_BYTES]

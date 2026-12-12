@@ -3,6 +3,29 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.40.3
+
+- A profile exported for the Publisher carries each mod's NSFW mark. Before, marked mods were published as safe.
+- The export says which files are configs, so a mod update in the Downloader also keeps a player's edited `.xml`, `.cfg`, `.toml` and `.yaml` files, not only `.ini` and `.json`.
+- Profile and mod pack exports stop at a file name that Windows cannot store and say which one it is. Before, the Publisher rejected the finished file.
+
+## 0.40.2
+
+- `make deb`, `make rpm` and `make aur` build Debian, Fedora and Arch packages of the committed checkout into `dist/`. The Arch recipe now fetches the release tag over SSH, since the repository is private.
+- The app-menu and desktop icons and the README banner use the shared Brahmin family badge.
+- The app name is spelled "B for Brahmin" everywhere, as in the rest of the family.
+- Game settings can be edited on a standard Steam install, where the Steam folder is reached through a link.
+- Starting while the mod library's drive is not mounted no longer removes every mod from the list.
+- Animation previews refuse files that declare more frames than a preview can hold, instead of using up memory.
+
+## 0.40.1
+
+- Added simple first steps and pack-sharing instructions to the README and both Linux manuals.
+
+## 0.40.0
+
+- Preview what a pack publish will upload, reuse, or remove. The terminal Manager can save a pack draft and set which mods use shared files.
+
 ## 0.38.0 (2026-12-01)
 
 - New default theme: Brahmin, the look shared by every B for Brahmin app (the bot,
