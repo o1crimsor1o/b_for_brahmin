@@ -2,6 +2,7 @@
 /target/
 
 # Local Arch package builds
+/packaging/aur/b_for_brahmin/
 /packaging/aur/src/
 /packaging/aur/pkg/
 /packaging/aur/*.pkg.tar.*
