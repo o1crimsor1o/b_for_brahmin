@@ -3,7 +3,7 @@
 # the checkout's HEAD instead.
 pkgname=b-for-brahmin
 _repo=b_for_brahmin
-pkgver=0.41.0
+pkgver=0.41.1
 pkgrel=1
 pkgdesc="B for Brahmin utilities for Fallout 76 on Linux (terminal and desktop)"
 arch=('x86_64')

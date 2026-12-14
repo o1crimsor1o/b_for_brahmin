@@ -3,8 +3,9 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
-## Unreleased
+## 0.41.1
 
+- TUI: lists keep the selected row in the middle while scrolling, on every page, so the rows before and after it stay visible. Before, it sat on the bottom row.
 - The Arch recipe clones over HTTPS, so building from GitHub no longer needs an SSH key.
 
 ## 0.41.0

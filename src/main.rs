@@ -1429,10 +1429,10 @@ fn draw(f: &mut Frame, app: &App) {
             let (errors, warnings) = health::counts(&app.health);
             let items = if app.health.is_empty() { vec![ListItem::new(tr!("Health check has not run."))] }
                 else { app.health.iter().map(|item| ListItem::new(format!("[{}] {} - {}", item.level.label(), item.title, item.detail)).style(Style::default().fg(health_color(theme, item.level)))).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("HEALTH CHECK - {errors} error(s) - {warnings} warning(s) - r refresh - Enter opens the page - j/k browse", errors, warnings))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let mut health_state = ListState::default(); if !app.health.is_empty() { health_state.select(Some(app.health_selected.min(app.health.len()-1))); } f.render_stateful_widget(list, sections[1], &mut health_state);
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("HEALTH CHECK - {errors} error(s) - {warnings} warning(s) - r refresh - Enter opens the page - j/k browse", errors, warnings))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let offset = draw_list(f, list, items, sections[1], (!app.health.is_empty()).then(|| app.health_selected.min(app.health.len()-1)));
             let shown: Vec<usize> = if app.health.is_empty() { vec![tr!("Health check has not run.").chars().count()] } else { app.health.iter().map(|item| format!("▶ [{}] {} - {}", item.level.label(), item.title, item.detail).chars().count()).collect() };
-            paint_logo(f, app, theme, sections[1].inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), health_state.offset(), &shown);
+            paint_logo(f, app, theme, sections[1].inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), offset, &shown);
         }
         Feature::Mods => draw_mods(f, app, theme, chunks[1]),
         Feature::Profiles => {
@@ -1440,9 +1440,9 @@ fn draw(f: &mut Frame, app: &App) {
                 let description = profiles::describe(p);
                 ListItem::new(if p.groups.is_empty() { description } else { format!("{description}  +  {}", p.groups.join(", ")) })
             }).collect::<Vec<_>>();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
             let list = list.block(themed_block(theme).title(tr!("Profiles - {actions}", actions = ActionKind::ALL.iter().map(|kind| format!("{} {}", profile_key_for(*kind), kind.label().to_lowercase())).collect::<Vec<_>>().join(" - "))).title_bottom(format!("{} • P Make mod pack • X {}", tr!("c create group • g profile groups • ? help"), tr!("Export profile for publisher…"))));
-            let mut state = ListState::default(); if !app.state.profiles.is_empty() { state.select(Some(app.selected.min(app.state.profiles.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut state);
+            draw_list(f, list, items, chunks[1], (!app.state.profiles.is_empty()).then(|| app.selected.min(app.state.profiles.len()-1)));
         }
         Feature::IniEditor => {
             let title = app.ini_file.as_ref().map(|file| &file.path).map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_else(|| tr!("Choose an INI file").into());
@@ -1497,14 +1497,14 @@ fn draw(f: &mut Frame, app: &App) {
                 }).collect::<Vec<_>>()
             };
             let (real, harmless) = app.conflicts.counts();
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Conflicts • {tab} • {real} differ, {harmless} identical", real, harmless, tab = app.conflicts.tab.label())).title_bottom(tr!("j/k select • h/l pick a mod • w make it the winner • v switch view • 6 rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let mut list_state = ListState::default(); if !visible.is_empty() { list_state.select(Some(app.conflicts.selected.min(visible.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Conflicts • {tab} • {real} differ, {harmless} identical", real, harmless, tab = app.conflicts.tab.label())).title_bottom(tr!("j/k select • h/l pick a mod • w make it the winner • v switch view • 6 rescan"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            draw_list(f, list, items, chunks[1], (!visible.is_empty()).then(|| app.conflicts.selected.min(visible.len()-1)));
         }
         Feature::Backups => {
             let items = if app.backups.is_empty() { vec![ListItem::new(tr!("No backups found."))] }
                 else { app.backups.iter().enumerate().map(|(at, backup)| ListItem::new(format!("{} {}  {}", if app.backup_marked.contains(&at) { "[*]" } else { "[ ]" }, match backup.kind { BackupKind::Ini => "INI", BackupKind::Deployment => "DEPLOY" }, backup.label))).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Backups • {size} in all • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh", size = library::format_size(app.backup_total), marked = app.backup_marked.len()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let mut list_state = ListState::default(); if !app.backups.is_empty() { list_state.select(Some(app.backup_selected.min(app.backups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Backups • {size} in all • {marked} marked • j/k select • r restore • Space mark • M mark all • D delete marked (y confirm) • 7 refresh", size = library::format_size(app.backup_total), marked = app.backup_marked.len()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            draw_list(f, list, items, chunks[1], (!app.backups.is_empty()).then(|| app.backup_selected.min(app.backups.len()-1)));
         }
         Feature::Tweaks => draw_tweaks(f, app, theme, chunks[1]),
         Feature::Groups => {
@@ -1514,8 +1514,8 @@ fn draw(f: &mut Frame, app: &App) {
                     let enabled = members.iter().filter(|entry| entry.enabled).count();
                     ListItem::new(tr!("{group}  •  {enabled}/{members} enabled", group, enabled, members = members.len()))
                 }).collect::<Vec<_>>() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Mod Groups • c create • e edit members • R rename • Space toggle • r delete"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
-            let mut list_state = ListState::default(); if !app.state.groups.is_empty() { list_state.select(Some(app.selected.min(app.state.groups.len()-1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Mod Groups • c create • e edit members • R rename • Space toggle • r delete"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD)).highlight_symbol("▶ ");
+            draw_list(f, list, items, chunks[1], (!app.state.groups.is_empty()).then(|| app.selected.min(app.state.groups.len()-1)));
         }
         Feature::Pipboy => draw_pipboy(f, app, theme, chunks[1]),
         Feature::Themes => draw_themes(f, app, theme, chunks[1]),
@@ -1524,8 +1524,8 @@ fn draw(f: &mut Frame, app: &App) {
             let items = if app.state.bundles.is_empty() { vec![ListItem::new(tr!("No bundles yet. On the Mods page, select a loose-file mod and press n to put it in a new bundle."))] }
                 else { (0..app.bundle_filter.count(app.state.bundles.len())).filter_map(|row| app.bundle_filter.position(row, app.state.bundles.len())).map(|at| &app.state.bundles[at]).map(|bundle| ListItem::new(bundle.describe()).style(Style::default().fg(if bundle.is_built() && !bundle.stale { theme.text } else { theme.warn }))).collect() };
             let search = if app.bundle_filter.is_active() { tr!(" • /{query}", query = app.bundle_filter.query()) } else { tr!(" • / search").to_string() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Bundles{search} • j/k select • p build • f add files • D dissolve • n on Mods adds a mod", search))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
-            let mut list_state = ListState::default(); list_state.select(app.bundle_filter.row_of(app.selected, app.state.bundles.len()).or_else(|| app.bundle_filter.nearest_row(app.selected, app.state.bundles.len()))); f.render_stateful_widget(list, parts[0], &mut list_state);
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Bundles{search} • j/k select • p build • f add files • D dissolve • n on Mods adds a mod", search))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            draw_list(f, list, items, parts[0], app.bundle_filter.row_of(app.selected, app.state.bundles.len()).or_else(|| app.bundle_filter.nearest_row(app.selected, app.state.bundles.len())));
             let mut lines: Vec<Line> = Vec::new();
             if let Some(bundle) = app.selected_bundle() {
                 lines.push(Line::styled(tr!("Members (packed in load order; a later one wins a shared file):"), Style::default().fg(theme.accent)));
@@ -1549,8 +1549,8 @@ fn draw(f: &mut Frame, app: &App) {
                 let action = if setting.takes_path() { tr!("Enter to change") } else if setting.needs_confirmation() { tr!("Enter, then y") } else { "Enter" };
                 items.push(ListItem::new(Line::from(vec![Span::styled(format!("  {:<29}", setting.label()), Style::default().fg(theme.accent)), Span::styled(value.clone(), Style::default().fg(theme.text).add_modifier(Modifier::BOLD)), Span::styled(format!("   {action}"), Style::default().fg(theme.muted))])));
             }
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Settings • j/k select • Enter change • {hint}", hint = Setting::ALL[app.selected.min(Setting::ALL.len() - 1)].hint()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
-            let mut list_state = ListState::default(); list_state.select(Some(shown_at)); f.render_stateful_widget(list, chunks[1], &mut list_state);
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Settings • j/k select • Enter change • {hint}", hint = Setting::ALL[app.selected.min(Setting::ALL.len() - 1)].hint()))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            draw_list(f, list, items, chunks[1], Some(shown_at));
         }
         Feature::About => draw_about(f, app, theme, chunks[1]),
         Feature::InGame => draw_in_game(f, app, theme, chunks[1]),
@@ -1562,8 +1562,8 @@ fn draw(f: &mut Frame, app: &App) {
                     lines.extend(entry.item_lines(3).into_iter().map(|item| Line::from(Span::styled(format!("      • {item}"), Style::default().fg(theme.muted)))));
                     ListItem::new(lines)
                 }).collect() };
-            let list = List::new(items).style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Activity • newest first • j/k move • r refresh"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
-            let mut list_state = ListState::default(); if !app.activity.is_empty() { list_state.select(Some(app.selected.min(app.activity.len() - 1))); } f.render_stateful_widget(list, chunks[1], &mut list_state);
+            let list = List::default().style(Style::default().fg(theme.text).bg(theme.panel)).block(themed_block(theme).title(tr!("Activity • newest first • j/k move • r refresh"))).highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg).add_modifier(Modifier::BOLD));
+            draw_list(f, list, items, chunks[1], (!app.activity.is_empty()).then(|| app.selected.min(app.activity.len() - 1)));
         }
     }
     let footer = app.input.as_ref().map(|s| match app.input_mode { InputMode::Ba2Search | InputMode::BundleSearch => tr!(" Search: {s}_   (Enter keeps it, Esc clears) ", s), InputMode::ModSearch => tr!(" Find mod: {s}_   (Up/Down next match, Enter stays, Esc goes back) ", s), InputMode::BundleName => tr!(" Bundle name (blank: take it out): {s}_ ", s), InputMode::BundleFiles => tr!(" File or folder[|folder inside the bundle]: {s}_ ", s), InputMode::SettingPath => if app.editing_setting == Some(Setting::SevenZip) { tr!(" {setting} (blank: find on PATH): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) } else if app.editing_setting == Some(Setting::ModConfigs) { tr!(" {setting} (blank: use default): {s}_ ", s, setting = Setting::ModConfigs.label()) } else { tr!(" {setting} (blank: keep): {s}_ ", s, setting = app.editing_setting.map_or(tr!("Path"), |setting| setting.label())) }, InputMode::ImportStandalone => tr!("Standalone file or folder path: {s}_", s), InputMode::ImportFolder => tr!(" Folder path: {s}_ ", s), InputMode::ImportArchive => tr!(" Archive path: {s}_ ", s), InputMode::ImportBa2 => tr!(" BA2 path: {s}_ ", s), InputMode::AddFiles => tr!(" File or folder[|folder inside the mod]: {s}_ ", s), InputMode::PublisherProfile | InputMode::ExportList => tr!(" Export mod list to: {s}_ ", s), InputMode::PackDraft => format!(" Pack draft path: {s}_ "), InputMode::PackDependency => format!(" Pack files (name[|all] or name|source|destination[|all]): {s}_ "), InputMode::ShareExport => tr!(" Sharing export folder: {s}_ ", s), InputMode::ImportList => tr!(" Import mod list from: {s}_ ", s), InputMode::EditIni => tr!(" Section|Key|Value: {s}_ ", s), InputMode::SetModGroup => tr!(" Mod group (blank clears): {s}_ ", s), InputMode::CreateGroup => tr!(" New group name: {s}_ ", s), InputMode::RenameGroup => tr!(" Rename group: {s}_ ", s), InputMode::PipboyHex => tr!(" Hex color: {s}_ ", s), InputMode::ImportTheme => tr!(" Theme file: {s}_ ", s), InputMode::CopyTheme => tr!(" Copy name: {s}_ ", s), InputMode::EditTheme => tr!(" role=#hex: {s}_ ", s), InputMode::SaveProfile => tr!(" Profile name: {s}_ ", s), InputMode::RenameProfile => tr!(" New profile name: {s}_ ", s) }).unwrap_or_else(|| format!(" {}", app.notice));
@@ -1579,9 +1579,9 @@ fn draw(f: &mut Frame, app: &App) {
         let name = match &picker.target { MembershipTarget::Group(name) | MembershipTarget::Profile(name) => name };
         let items = picker.rows.iter().map(|(key, label)| ListItem::new(format!("{} {label}", if picker.checked.contains(key) { "[x]" } else { "[ ]" }))).collect::<Vec<_>>();
         f.render_widget(Clear, popup);
-        let list = List::new(items).block(themed_block(theme).title(name.as_str()).title_bottom(tr!("Space toggle • Enter save • Esc cancel")))
+        let list = List::default().block(themed_block(theme).title(name.as_str()).title_bottom(tr!("Space toggle • Enter save • Esc cancel")))
             .highlight_style(selected_style(theme)).highlight_symbol("▶ ");
-        f.render_stateful_widget(list, popup, &mut ListState::default().with_selected(Some(picker.selected)));
+        draw_list(f, list, items, popup, Some(picker.selected));
     }
     if let Some(scroll) = app.help_scroll { draw_help(f, theme, app.page, scroll); }
     // G with saved profiles: the launch setups, over the page
@@ -1595,8 +1595,8 @@ fn draw(f: &mut Frame, app: &App) {
         let (width, height) = (area.width.min(70), (choices.len() as u16 + 2).min(area.height.saturating_sub(4)));
         let popup = Rect { x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2, width, height };
         f.render_widget(Clear, popup);
-        let list = List::new(lines).style(plain(theme)).block(themed_block(theme).title(tr!("LAUNCH WITH • Enter start • Esc cancel"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
-        let mut chosen = ListState::default(); chosen.select(Some(at)); f.render_stateful_widget(list, popup, &mut chosen);
+        let list = List::default().style(plain(theme)).block(themed_block(theme).title(tr!("LAUNCH WITH • Enter start • Esc cancel"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+        draw_list(f, list, lines, popup, Some(at));
     }
 }
 /// The ? box over the page: the keys of the open page, then the keys that work everywhere.
@@ -1663,10 +1663,10 @@ fn draw_in_game(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
             ListItem::new(format!("{}  ·  {}", entry.label, entry.availability.label())).style(Style::default().fg(theme.muted))
         } else { ListItem::new(entry.label.clone()) }
     }).collect::<Vec<_>>();
-    let mut selected = ListState::default().with_selected(Some(index));
     let position = tr!("{index}/{total} • ↑/↓ or j/k browse configs", index = index + 1, total = entries.len());
-    f.render_stateful_widget(List::new(rows).block(themed_block(theme).title(Feature::InGame.name()).title_bottom(position))
-        .highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg)), panels[0], &mut selected);
+    let list = List::default().block(themed_block(theme).title(Feature::InGame.name()).title_bottom(position))
+        .highlight_style(Style::default().fg(theme.select_fg).bg(theme.select_bg));
+    draw_list(f, list, rows, panels[0], Some(index));
     let mut info = vec![
         Line::styled(entry.label.clone(), Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
         Line::from(entry.availability.path().map_or_else(|| format!("Data/{}", config.file), |path| path.display().to_string())),
@@ -1786,8 +1786,8 @@ fn draw_mods(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         // the files offered to the mod, in place of the table while picking
         let name = app.state.mods.get(picker.index).map(|entry| entry.name.as_str()).unwrap_or_default();
         let items: Vec<ListItem> = picker.choices.iter().map(|choice| ListItem::new(format!("{} {}{}", if choice.attached { "[x]" } else { "[ ]" }, choice.label(), if !choice.directory && configs::kind_of(&choice.path).is_some() { "  (e edit)" } else { "" }))).collect();
-        let list = List::new(items).style(plain(theme)).block(themed_block(theme).title(tr!("FILES FOR {name} • from {folder} • Space tick • e edit • Enter save • Esc cancel", name, folder = library::attached_root(&app.state, &app.state_file).display()))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
-        let mut picked = ListState::default(); picked.select(Some(picker.selected)); f.render_stateful_widget(list, parts[0], &mut picked);
+        let list = List::default().style(plain(theme)).block(themed_block(theme).title(tr!("FILES FOR {name} • from {folder} • Space tick • e edit • Enter save • Esc cancel", name, folder = library::attached_root(&app.state, &app.state_file).display()))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+        draw_list(f, list, items, parts[0], Some(picker.selected));
     } else {
         let header = Row::new([tr!("#"), tr!("On"), tr!("Mod"), tr!("Size"), tr!("Group"), tr!("INI list"), tr!("Data alias"), tr!("Files"), tr!("Notes")]).style(Style::default().fg(theme.accent).add_modifier(Modifier::BOLD));
         let rows: Vec<Row> = app.state.mods.iter().enumerate().map(|(index, m)| {
@@ -1804,7 +1804,9 @@ fn draw_mods(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         }).collect();
         let widths = [Constraint::Length(4), Constraint::Length(3), Constraint::Min(24), Constraint::Length(10), Constraint::Length(12), Constraint::Length(8), Constraint::Length(10), Constraint::Length(5), Constraint::Min(10)];
         let table = Table::new(rows, widths).header(header).block(block).style(plain(theme)).row_highlight_style(selected_style(theme)).highlight_symbol("▶ ");
-        let mut state = TableState::default(); state.select(Some(selected));
+        // the borders and the header row take three lines
+        let offset = centered_offset(&vec![1; app.state.mods.len()], selected, usize::from(parts[0].height.saturating_sub(3)));
+        let mut state = TableState::default().with_offset(offset).with_selected(Some(selected));
         f.render_stateful_widget(table, parts[0], &mut state);
     }
     f.render_widget(Paragraph::new(lines.join("\n")).style(plain(theme)).block(themed_block(theme).title(tr!("SELECTED MOD"))).wrap(Wrap { trim: true }), parts[1]);
@@ -1930,9 +1932,8 @@ fn draw_tweaks(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         let value = session.value(tweak.id);
         ListItem::new(format!("{} {:<30} {}", if session.is_pending(tweak.id) { "*" } else { " " }, tweak.name(), tweak.display(&value)))
     }).collect::<Vec<_>>();
-    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title(tr!("j/k select - h/l or Space change - H/L big step"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
-    let mut state = ListState::default(); if !tweaks_here.is_empty() { state.select(Some(app.selected.min(tweaks_here.len() - 1))); }
-    f.render_stateful_widget(list, columns[0], &mut state);
+    let list = List::default().style(plain(theme)).block(themed_block(theme).title(tr!("j/k select - h/l or Space change - H/L big step"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+    draw_list(f, list, items, columns[0], (!tweaks_here.is_empty()).then(|| app.selected.min(tweaks_here.len() - 1)));
     let mut lines = Vec::new();
     if let Some(tweak) = tweaks_here.get(app.selected.min(tweaks_here.len().saturating_sub(1))) {
         lines.push(Line::from(Span::styled(tweak.name(), Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
@@ -1994,9 +1995,8 @@ fn draw_themes(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
         spans.push(Span::styled(format!(" {}{}{}", each.name, if theme::is_builtin(&each.id) { "" } else { tr!(" (custom)") }, if each.id == active { tr!("  <- in use") } else { "" }), plain(theme)));
         ListItem::new(Line::from(spans))
     }).collect::<Vec<_>>();
-    let list = List::new(items).style(plain(theme)).block(themed_block(theme).title(tr!("Themes - j/k select - Enter use - i import - c copy - e edit - D delete"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
-    let mut state = ListState::default(); if !app.themes.is_empty() { state.select(Some(app.selected.min(app.themes.len() - 1))); }
-    f.render_stateful_widget(list, columns[0], &mut state);
+    let list = List::default().style(plain(theme)).block(themed_block(theme).title(tr!("Themes - j/k select - Enter use - i import - c copy - e edit - D delete"))).highlight_style(selected_style(theme)).highlight_symbol("▶ ");
+    draw_list(f, list, items, columns[0], (!app.themes.is_empty()).then(|| app.selected.min(app.themes.len() - 1)));
     let mut lines = Vec::new();
     if let Some(shown) = app.selected_theme() {
         lines.push(Line::from(Span::styled(format!("{}  ({})", shown.name, if theme::is_builtin(&shown.id) { tr!("built-in, press c to copy it and edit the copy") } else { tr!("yours, press e to edit") }), Style::default().fg(theme.accent).bg(theme.panel).add_modifier(Modifier::BOLD))));
@@ -2010,6 +2010,28 @@ fn draw_themes(f: &mut Frame, app: &App, theme: UiTheme, area: Rect) {
     for warning in &app.theme_warnings { lines.push(Line::from(Span::styled(warning.clone(), Style::default().fg(theme.warn).bg(theme.panel)))); }
     if !app.truecolor { lines.push(Line::from(Span::styled(tr!("This terminal does not advertise 24-bit color (COLORTERM); colors are shown as the closest of 256."), Style::default().fg(theme.muted).bg(theme.panel)))); }
     f.render_widget(Paragraph::new(lines).style(plain(theme)).block(themed_block(theme).title(tr!("Colors"))).wrap(Wrap { trim: true }), columns[1]);
+}
+/// The first row to show so that `selected` sits in the middle of `view` lines, for rows of the given `heights` in lines.
+///
+/// Near the top the list starts at its first row, and near the end it stops with the last row at the bottom, so no space is left blank.
+fn centered_offset(heights: &[usize], selected: usize, view: usize) -> usize {
+    // the earliest row from which everything up to `end` fits in `room` lines
+    let start_of = |end: usize, mut room: usize| {
+        let mut first = end;
+        while first > 0 && heights[first - 1] <= room { first -= 1; room -= heights[first]; }
+        first
+    };
+    let Some(height) = heights.get(selected) else { return 0 };
+    start_of(selected, view.saturating_sub(*height) / 2).min(start_of(heights.len(), view))
+}
+/// Draws `items` in `list`, which must have a border on all sides, with the selected one kept in the middle (see [`centered_offset`]).
+/// Returns the index of the first item shown.
+fn draw_list(f: &mut Frame, list: List, items: Vec<ListItem>, area: Rect, selected: Option<usize>) -> usize {
+    let heights: Vec<usize> = items.iter().map(ListItem::height).collect();
+    let offset = selected.map_or(0, |at| centered_offset(&heights, at, usize::from(area.height.saturating_sub(2))));
+    let mut state = ListState::default().with_offset(offset).with_selected(selected);
+    f.render_stateful_widget(list.items(items), area, &mut state);
+    state.offset()
 }
 fn themed_block(theme: UiTheme) -> Block<'static> {
     Block::default().borders(Borders::ALL).border_style(Style::default().fg(theme.border)).title_style(Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))
@@ -3199,6 +3221,44 @@ mod tui_feature_tests {
         app.open_feature(Feature::Mods);
         let screen = rendered(&app);
         assert!(screen.contains("{ top") && screen.contains("} bottom") && screen.contains("e enabled first"), "{screen}");
+    }
+
+    /// The selection stays in the middle, except at the ends of the list, which leave no blank space.
+    #[test]
+    fn a_long_list_keeps_the_selection_in_the_middle() {
+        let rows = [1; 20];
+        let first = |selected| centered_offset(&rows, selected, 9);
+        assert_eq!([first(0), first(4), first(5), first(10)], [0, 0, 1, 6]);
+        assert_eq!([first(15), first(16), first(19)], [11, 11, 11], "the last row stays at the bottom");
+        assert_eq!(centered_offset(&rows[..5], 4, 9), 0, "a list that fits does not scroll");
+        assert_eq!(centered_offset(&[], 0, 9), 0);
+        assert_eq!(centered_offset(&rows, 10, 0), 10, "no room at all");
+    }
+
+    /// Rows of several lines (Conflicts, Activity) are centered by their lines, not their count.
+    #[test]
+    fn centering_counts_the_lines_of_tall_rows() {
+        assert_eq!(centered_offset(&[3; 10], 5, 9), 4);
+        assert_eq!(centered_offset(&[3, 3, 3, 3, 4, 3, 3], 4, 10), 3);
+        assert_eq!(centered_offset(&[3; 10], 9, 10), 7);
+    }
+
+    /// The Mods table and the lists of the other pages show the rows after the selected one.
+    #[test]
+    fn the_rows_after_the_selection_are_on_screen() {
+        let dir = Scratch::new("centered");
+        let mut app = app_in(&dir, false);
+        let spec = (0..120).map(|at| format!("item{at:03}+")).collect::<Vec<_>>().join(" ");
+        mods_from(&mut app, &dir, &spec);
+        app.state.groups = (0..120).map(|at| format!("item{at:03}")).collect();
+        for page in [Feature::Mods, Feature::Groups] {
+            app.open_feature(page);
+            app.selected = 60;
+            let screen = rendered(&app);
+            for name in ["item057", "item060", "item063"] { assert!(screen.contains(name), "{page:?} {name}: {screen}"); }
+            app.selected = 119;
+            assert!(rendered(&app).contains("item119"), "{page:?}");
+        }
     }
 
     #[test]
