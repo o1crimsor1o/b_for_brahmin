@@ -3,6 +3,10 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.41.2
+
+- TUI: Enter in the Mods page search keeps the typed text, and F3 / Shift+F3 jump to the next or previous matching mod, wrapping round. The notice names the mod and which match it is ("match 2 of 5").
+
 ## 0.41.1
 
 - TUI: lists keep the selected row in the middle while scrolling, on every page, so the rows before and after it stay visible. Before, it sat on the bottom row.
