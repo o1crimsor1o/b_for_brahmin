@@ -63,7 +63,7 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 
 ## What it does
 
-- **Mods:** import folders, ZIP/7z/RAR archives and BA2s, or drop them on the GUI window. Mods can be enabled, grouped, saved in profiles and exported as a mod list. Find a mod by typing part of its name (the GUI's find box, or `/` in the TUI); the list jumps to it.
+- **Mods:** import folders, ZIP/7z/RAR archives and BA2s, or drop them on the GUI window. Mods can be enabled, grouped, saved in profiles and exported as a mod list. Find a mod by typing part of its name (the GUI's find box, or `/` in the TUI); the list jumps to it. In the TUI, F3 and Shift+F3 then go to the next or previous match.
 - **Deploy:** mods go into the game's `Data` folder as symlinks (or copies). Enabled BA2s get short aliases (`f76i1.ba2`, `f76a1.ba2`, …), and the manager keeps both archive lists in `Fallout76Custom.ini` in step with them.
 - **Launch:** `G` / **Launch game** deploys anything queued and starts the game through Steam. It can load a profile first.
 - **Live and PTS:** each has its own game folder, prefix and deployed files. Mods, load order and profiles are shared.

@@ -1,7 +1,7 @@
 //! Narrowing a long list by typed text, the same way in both frontends: the text is split into words, and a row is shown when it
 //! contains every word, ignoring case. [`Filter`] keeps the positions of the shown rows, worked out once when the text or the list
 //! changes rather than on every frame, so an archive with hundreds of thousands of entries stays quick to draw. [`find`] and [`find_next`]
-//! jump to a matching row instead, for lists that stay whole, such as the mods in load order.
+//! jump to a matching row instead (and [`match_rank`] says which match it is), for lists that stay whole, such as the mods in load order.
 
 /// Whether `text` contains every word of `query`, ignoring case. An empty query matches everything.
 pub fn matches(query: &str, text: &str) -> bool {
@@ -24,6 +24,14 @@ pub fn find_next<S: AsRef<str>>(query: &str, rows: &[S], current: usize, forward
     if len == 0 { return None; }
     let current = current.min(len - 1);
     find(query, rows, if forward { (current + 1) % len } else { (current + len - 1) % len }, forward)
+}
+
+/// Where row `at` stands among the rows matching `query`: its 1-based place in list order and how many rows match, for a
+/// "match 2 of 5" notice. `None` when `at` does not match, is past the end, or the query is blank.
+pub fn match_rank<S: AsRef<str>>(query: &str, rows: &[S], at: usize) -> Option<(usize, usize)> {
+    if query.trim().is_empty() || !rows.get(at).is_some_and(|row| matches(query, row.as_ref())) { return None; }
+    let place = rows[..at].iter().filter(|row| matches(query, row.as_ref())).count() + 1;
+    Some((place, place + rows[at + 1..].iter().filter(|row| matches(query, row.as_ref())).count()))
 }
 
 /// A query and the positions in the list (in list order) of the rows it shows. With no query every row is shown and no positions are
@@ -92,6 +100,14 @@ mod tests {
         assert_eq!(find("map better", &rows, 0, true), Some(2), "every word, in any order");
         assert_eq!(find("better", &rows, 99, true), Some(0), "a start past the end is the last row");
         assert_eq!((find("nothing", &rows, 0, true), find("  ", &rows, 0, true), find("a", &[] as &[&str], 0, true)), (None, None, None));
+    }
+
+    /// Guards the "match N of M" numbers shown when jumping between mod search matches.
+    #[test]
+    fn match_rank_counts_the_place_among_the_matches() {
+        let rows = ["Better Inventory", "Perk Loadout", "better map", "Clean HUD"];
+        assert_eq!((match_rank("better", &rows, 0), match_rank("better", &rows, 2)), (Some((1, 2)), Some((2, 2))));
+        assert_eq!((match_rank("better", &rows, 1), match_rank("better", &rows, 9), match_rank(" ", &rows, 0)), (None, None, None), "a row that does not match, is past the end, or a blank query");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use crossterm::{event::{self, Event, KeyCode, KeyEventKind}, execute, terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen}};
+use crossterm::{event::{self, Event, KeyCode, KeyEventKind, KeyModifiers}, execute, terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen}};
 use fs2::FileExt;
 use b_for_brahmin_tui::tr;
 use b_for_brahmin_tui::{atomic_write, ini_docs, load_state, typed_path, ba2_alias_for, custom_ini_path, discover_game, discover_prefix, index_file_list_line_chars_for_prefix, is_ba2_file, normalize_game_dir, archive_list_key, set_ini_value, ArchiveList, State};
@@ -52,7 +52,7 @@ struct MembershipPicker {
 }
 
 #[derive(Clone, Copy)] enum InputMode { ModSearch, PublisherProfile, PackDraft, PackDependency, ShareExport, Ba2Search, BundleSearch, SettingPath, BundleName, BundleFiles, ImportStandalone, ImportFolder, ImportArchive, ImportBa2, AddFiles, ExportList, ImportList, EditIni, SetModGroup, CreateGroup, RenameGroup, PipboyHex, ImportTheme, CopyTheme, EditTheme, SaveProfile, RenameProfile }
-struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<library::SizeCache>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter, mod_search_origin: usize,
+struct App { state: State, state_file: PathBuf, page: Feature, selected: usize, notice: String, input: Option<String>, input_mode: InputMode, ini_file: Option<ini_docs::OpenedIni>, ini_content: String, backups: Vec<BackupEntry>, backup_selected: usize, pending_remove: Option<usize>, pending_restore: Option<BackupEntry>, ba2_path: Option<PathBuf>, ba2_type: String, ba2_entries: Vec<String>, ba2_selected: usize, conflicts: ConflictBrowser, health: Vec<health::Finding>, health_selected: usize, mod_sizes: RefCell<library::SizeCache>, activity: Vec<activity::Entry>, settings: Vec<(Setting, String)>, editing_setting: Option<Setting>, pending_setting: Option<Setting>, pending_dissolve: Option<String>, ba2_filter: search::Filter, bundle_filter: search::Filter, mod_search_origin: usize, mod_search_query: String,
     tweaks: Option<TweakSession>, tweak_prefix: Option<PathBuf>, tweak_category: Category,
     /// When the INI files were last checked for outside edits.
     ini_checked: std::time::Instant,
@@ -106,7 +106,7 @@ impl App {
     fn new(state: State, state_file: PathBuf) -> Self {
         let (themes, theme_warnings) = theme::load_all(&theme::themes_dir(&state_file));
         App { state, state_file, page: Feature::Dashboard, selected: 0, notice: tr!("B for Brahmin - Linux TUI, press ? for keys").into(), input: None, input_mode: InputMode::ImportFolder, ini_file: None, ini_content: String::new(),
-            backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, ba2_filter: search::Filter::default(), bundle_filter: search::Filter::default(), mod_search_origin: 0, conflicts: ConflictBrowser::default(),
+            backups: Vec::new(), backup_selected: 0, pending_remove: None, pending_restore: None, ba2_path: None, ba2_type: String::new(), ba2_entries: Vec::new(), ba2_selected: 0, ba2_filter: search::Filter::default(), bundle_filter: search::Filter::default(), mod_search_origin: 0, mod_search_query: String::new(), conflicts: ConflictBrowser::default(),
             health: Vec::new(), health_selected: 0, mod_sizes: RefCell::new(library::SizeCache::default()), activity: Vec::new(), settings: Vec::new(), editing_setting: None, pending_setting: None, pending_dissolve: None,
             tweaks: None, tweak_prefix: None, tweak_category: Category::Performance, ini_checked: std::time::Instant::now(), pipboy: None, pipboy_prefix: None, pipboy_target: Target::Pipboy, pipboy_channel: Channel::Red,
             themes, theme_warnings, downloads: 0, mod_details: None, picker: None, unsaved_edit: None, backup_marked: Default::default(), pending_delete_backups: false, backup_total: 0, mascot_started: std::time::Instant::now(), pending_profile_group: None, membership: None, pending_config_restore: None, in_game_draft: None, help_scroll: None, launch_pick: None, pending_delete_theme: None, pending_delete_profile: None, truecolor: theme::truecolor_supported(&|name| std::env::var_os(name)), ba2_preview: None, ba2_mesh: None, ba2_anim: None, preview_view: preview::View::Color, audio: preview::AudioPlayer::default(), playing: None }
@@ -152,6 +152,22 @@ impl App {
     fn find_next_mod(&mut self, query: &str, forward: bool) {
         let names: Vec<&str> = self.state.mods.iter().map(|entry| entry.name.as_str()).collect();
         if let Some(found) = search::find_next(query, &names, self.selected, forward) { self.selected = found; }
+    }
+    /// Jump the Mods selection to the next (or previous) mod matching the search Enter kept, wrapping round, so the matches can be
+    /// walked after the search box has closed.
+    fn repeat_mod_search(&mut self, forward: bool) {
+        if self.mod_search_query.trim().is_empty() { self.notice = tr!("Press / to find a mod first").into(); return; }
+        let names: Vec<&str> = self.state.mods.iter().map(|entry| entry.name.as_str()).collect();
+        if let Some(found) = search::find_next(&self.mod_search_query, &names, self.selected, forward) { self.selected = found; }
+        self.notice = self.found_mod_notice();
+    }
+    /// The notice naming the selected mod and its place among the mods matching the kept search, or saying that none matches.
+    fn found_mod_notice(&self) -> String {
+        let names: Vec<&str> = self.state.mods.iter().map(|entry| entry.name.as_str()).collect();
+        match (self.state.mods.get(self.selected), search::match_rank(&self.mod_search_query, &names, self.selected)) {
+            (Some(entry), Some((at, count))) => tr!("Found {name}, match {at} of {count} (F3 next, Shift+F3 previous)", name = entry.name, at, count),
+            _ => tr!("No mod is named like that").into(),
+        }
     }
     /// The selected bundle, when the search shows it.
     fn selected_bundle(&self) -> Option<&bundles::Bundle> { let len = self.state.bundles.len(); self.bundle_filter.nearest_row(self.selected.min(len.saturating_sub(1)), len).and_then(|row| self.bundle_filter.position(row, len)).map(|at| &self.state.bundles[at]) }
@@ -1140,7 +1156,7 @@ fn run(app: &mut App) -> Result<()> {
                             let value = app.input.take().unwrap();
                             let result = match app.input_mode {
                                 InputMode::Ba2Search | InputMode::BundleSearch => Ok(()),
-                                InputMode::ModSearch => { if let Some(entry) = app.state.mods.get(app.selected) { app.notice = tr!("Found {name}", name = entry.name); } Ok(()) }
+                                InputMode::ModSearch => { app.mod_search_query = value.trim().to_string(); if !app.mod_search_query.is_empty() { app.notice = app.found_mod_notice(); } Ok(()) }
                                 InputMode::SettingPath => app.setting_path(&value),
                                 InputMode::BundleName => app.bundle_assign(&value),
                                 InputMode::BundleFiles => app.bundle_add_files(&value),
@@ -1243,6 +1259,9 @@ fn run(app: &mut App) -> Result<()> {
                     KeyCode::End if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_entries.len(), app.ba2_entries.len(), 0),
                     KeyCode::Up | KeyCode::Char('k') if app.page == Feature::Archives => app.ba2_selected = app.ba2_filter.step(app.ba2_selected, app.ba2_entries.len(), -1),
                     KeyCode::Down | KeyCode::Char('j') if app.page == Feature::About => { let lines: usize = about::sections(&app.state, &app.state_file, Vec::new()).iter().map(|section| section.rows.len() + 2).sum(); app.selected = (app.selected + 1).min(lines + 12); }
+                    // Terminals send Shift+F3 either as F3 with Shift or, in rxvt and the Linux console, as F15.
+                    KeyCode::F(3) if app.page == Feature::Mods => app.repeat_mod_search(!key.modifiers.contains(KeyModifiers::SHIFT)),
+                    KeyCode::F(15) if app.page == Feature::Mods => app.repeat_mod_search(false),
                     KeyCode::Char('/') if app.page == Feature::Mods && !app.state.mods.is_empty() => { app.mod_search_origin = app.selected.min(app.state.mods.len() - 1); app.input_mode = InputMode::ModSearch; app.input = Some(String::new()); app.find_mod(""); },
                     KeyCode::Char('/') if matches!(app.page, Feature::Archives | Feature::Bundles) => {
                         let (mode, query) = if app.page == Feature::Archives { (InputMode::Ba2Search, app.ba2_filter.query().to_string()) } else { (InputMode::BundleSearch, app.bundle_filter.query().to_string()) };
@@ -1623,7 +1642,7 @@ fn global_help() -> String {
 fn page_help(feature: Feature) -> String {
     match feature {
         Feature::Dashboard => tr!("j/k               browse the health check\nEnter             open the page a finding is about\nr                 run the health check again\nb                 switch between Live and PTS\nkeys in [ ]       open the page of a quick stat").into(),
-        Feature::Mods => format!("{}\n{}\n{}\nP                 make a mod pack draft\nN                 toggle NSFW for the selected mod\nD                 link, unlink, or add a pack dependency", tr!("j/k               select a mod\n/                 find a mod by name and jump to it\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), tr!("PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod"), tr!("Load order: {keys}", keys = order_help())),
+        Feature::Mods => format!("{}\n{}\n{}\n{}\nP                 make a mod pack draft\nN                 toggle NSFW for the selected mod\nD                 link, unlink, or add a pack dependency", tr!("j/k               select a mod\n/                 find a mod by name and jump to it\nSpace             enable or disable it\nEnter             what it contains and which mods it overrides\ni / a / b         import a folder / ZIP, 7z or RAR / BA2\nI / K             import / skip the new archives in the downloads folder\nf                 add files to the selected loose mod (path|folder inside)\nc                 attach config files (e edits one)\nn                 put the loose mod in a bundle\nw                 allow it to replace game files\ng                 set its group\nv                 inspect the BA2 on the BA2 page\np                 build BA2s from the loose mod\nL                 switch the BA2's INI list\nr then y          delete: disable, take out of the game, move with its attached files to the Trash\nm                 copy or symlink deployment\nd / u             deploy / undeploy\nX / O             export / import the mod list\nE                 sharing export: Fallout76Custom.ini with the real archive names, and an install guide\nR                 rescan the INI archive lists\nS                 measure sizes again"), tr!("F3 / Shift+F3     next / previous match of the last search"), tr!("PgUp / PgDn       move twenty mods up or down\nHome / End        jump to the first or last mod"), tr!("Load order: {keys}", keys = order_help())),
         Feature::Groups => tr!("j/k               select a group\nc                 create a group\ne                 edit members\nR                 rename the group\nSpace             enable all its mods, or disable them all\nr                 remove the group (its mods stay)\ng on Mods         put a mod in a group").into(),
         Feature::Profiles => {
             let mut actions = ActionKind::ALL.iter().map(|kind| format!("{:<18}{}", profile_key_for(*kind), kind.label())).collect::<Vec<_>>();
@@ -2810,6 +2829,30 @@ mod tui_feature_tests {
         assert!(screen.contains("Clean HUD") && screen.contains("Perk Loadout"), "nothing is hidden: {screen}");
         app.find_mod("zzz");
         assert_eq!(app.selected, 1, "no match goes back to the start");
+        assert!(app.notice.contains("No mod"));
+    }
+
+    /// F3 and Shift+F3 walk the matches of the search Enter kept, after the search box has closed.
+    #[test]
+    fn f3_repeats_the_kept_mod_search_after_enter() {
+        let dir = Scratch::new("tui-find-mod-again");
+        let mut app = app_in(&dir, false);
+        app.page = Feature::Mods;
+        for (index, name) in ["Better Inventory", "Perk Loadout", "Better Map", "Clean HUD"].iter().enumerate() { app.state.mods.push(ModEntry { name: (*name).into(), source: dir.path().join("lib").join(name), enabled: true, load_order: index + 1, group: None, deploy_name: None, archive_list: ArchiveList::Index }); }
+        app.repeat_mod_search(true);
+        assert!(app.notice.contains("Press /"), "nothing to repeat before a search: {}", app.notice);
+        app.mod_search_query = "better".into();
+        app.selected = 0;
+        app.repeat_mod_search(true);
+        assert_eq!(app.selected, 2);
+        assert!(app.notice.contains("Better Map") && app.notice.contains("2 of 2"), "{}", app.notice);
+        app.repeat_mod_search(true);
+        assert_eq!(app.selected, 0, "wraps round to the top");
+        app.repeat_mod_search(false);
+        assert_eq!(app.selected, 2, "Shift+F3 goes back, wrapping to the bottom");
+        app.mod_search_query = "zzz".into();
+        app.repeat_mod_search(true);
+        assert_eq!(app.selected, 2, "no match keeps the selection");
         assert!(app.notice.contains("No mod"));
     }
 
