@@ -1,5 +1,5 @@
 Name:           b-for-brahmin
-Version:        0.41.1
+Version:        0.41.2
 Release:        1%{?dist}
 Summary:        Fallout 76 mod manager and tools for Linux
 License:        MIT
@@ -61,6 +61,9 @@ cargo test --frozen --all-targets
 %{_mandir}/man1/b-for-brahmin-tui.1*
 
 %changelog
+* Tue Dec 15 2026 o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com> - 0.41.2-1
+- Jump between mod search matches with F3 in the terminal program.
+
 * Mon Dec 14 2026 o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com> - 0.41.1-1
 - Keep the selected row in the middle of terminal lists while scrolling.
 

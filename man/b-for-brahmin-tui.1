@@ -1,4 +1,4 @@
-.TH B-FOR-BRAHMIN-TUI 1 "2026-12-14" "b-for-brahmin-tui 0.41.1" "User Commands"
+.TH B-FOR-BRAHMIN-TUI 1 "2026-12-15" "b-for-brahmin-tui 0.41.2" "User Commands"
 .SH NAME
 b-for-brahmin-tui \- B for Brahmin tools for Fallout 76 in a Linux terminal
 .SH SYNOPSIS
@@ -143,8 +143,11 @@ On the Backups page, mark a backup, mark all, and delete the marked ones (after 
 On the Mods page, import the new archives waiting in the downloads folder chosen in Settings, or skip them (they are not offered again).
 .TP
 .B /
-On the Mods page, find a mod by name. Type part of its name (words in any order, case ignored) and the selection jumps to the first mod that contains them; Up and Down go to the previous or next match, Enter stays there, Esc goes back to where the search started. The list is not narrowed.
+On the Mods page, find a mod by name. Type part of its name (words in any order, case ignored) and the selection jumps to the first mod that contains them; Up and Down go to the previous or next match, Enter stays there and keeps the search for F3, Esc goes back to where the search started. The list is not narrowed.
 On the BA2 and Bundles pages, search the list. Type words (in any order, case ignored); the list narrows as you type to the entries, or the bundles by name or member, that contain all of them. Enter keeps the search, Esc clears it. Keys then act on the rows shown.
+.TP
+.B F3, Shift+F3
+On the Mods page, jump to the next or previous mod matching the last search kept with Enter, wrapping round at the ends. The notice names the mod and which match it is.
 .TP
 .B PgUp, PgDn, Home, End
 On the Mods and BA2 pages, move the selection by twenty rows or to the first or last row. Archives are listed from their index alone, so even the game's largest list quickly.
