@@ -68,7 +68,7 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 - **Launch:** `G` / **Launch game** deploys anything queued and starts the game through Steam. It can load a profile first.
 - **Live and PTS:** each has its own game folder, prefix and deployed files. Mods, load order and profiles are shared.
 - **Conflicts:** finds files that several mods provide and compares their contents. You can make any mod the winner.
-- **BA2 tools:** list, extract, build and edit archives. Preview textures, meshes, animations and sounds.
+- **BA2 tools:** list, extract, build and edit archives. Preview textures, meshes, animations and sounds. To pack several loose-file mods into one shared BA2, use the separate [B for Bundle](https://github.com/o1crimsor1o/b_for_bundle) app and import the archives it builds.
 - **Config files:** attach loose INI, JSON, or XML files to a mod, merge config files that mods share, and apply game INI snippets that are undone when the mod goes.
 - **Tweaks and Pip-Boy colors:** the original app's 47 tweaks with presets, and exact RGB for the Pip-Boy, Quick-Boy and Power Armor screens.
 - **Health check:** checks paths, mods, deployed files, INI archive lists and game updates. The Dashboard links each problem to the page that fixes it.
@@ -110,7 +110,7 @@ The Mods attachment editor highlights and validates JSON, JSONC, and XML before 
 
 Open **Mods → Profiles** and choose **Create group from profile** to put the profile's enabled mods into a standalone group. Use **Profile groups** to link groups to a profile. Loading a profile enables the mods saved individually and the current members of every linked group.
 
-To send a profile to the downloader's publisher, choose **More → Export for Publisher profile import…** on the profile row, or highlight it and press **X** in the TUI.
+To send a profile to the downloader's publisher, choose **Advanced → Export profile for legacy catalogue…** on the profile row, or highlight it and press **X** in the TUI.
 Import the resulting `b_for_brahmin_export.json` in the publisher. The
 export carries the mod list, enabled flags, NSFW marks, and saved order. The publisher
 reads mod files from the same library or a copy with the same layout.

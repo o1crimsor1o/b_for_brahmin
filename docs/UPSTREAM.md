@@ -35,7 +35,7 @@ week or more. Nexus Mods integration is deliberately left out and is not listed.
 | Live and PTS branches | Dashboard branch switch (`b` in the TUI, a button in the GUI); each install keeps its own game folder, prefix and deployment |
 | Activity log | Activity page (`A` in the TUI): deploys, imports, saves, profile loads, launches and branch switches, with failures, from one shared log |
 | Settings page | Settings page (`o` in the TUI): game folder, prefix, 7-Zip program, deployment mode, file locations, emptying the Trash, pruning deployment backups, clearing the log, reset |
-| Bundles | Not offered; moved to the standalone b_for_bundle app |
+| Bundles | Not offered here; the standalone [B for Bundle](https://github.com/o1crimsor1o/b_for_bundle) app packs loose mods into one shared BA2 plus a textures BA2 |
 | Config file merging | INI, JSON and TXT files are merged onto the game's own copy and onto each other in load order; `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets set keys in the prefix and are undone; files beside `Data` and in `Root/` go to the install folder |
 | Languages | Language setting with the original's 11 translations for the text both apps share (page titles, tweaks, options, presets, Pip-Boy screens), from `locales/` (`tools/import-locales.py`); the rest of the interface is English |
 | Vanilla file backup | Opt-in per mod (`w` in the TUI, a checkbox in the GUI): the game's file is backed up with the Steam build id and put back, except after a game update |
