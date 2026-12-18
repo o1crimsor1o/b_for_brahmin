@@ -2144,10 +2144,11 @@ impl GuiApp {
     }
 }
 
-/// egui's fonts plus, for Japanese, Korean or Chinese, a system font that has those characters (found with `fc-match`). Without one
+/// egui's fonts, with its monospace font as a fallback for normal text because only that one has arrows such as ▲ and →, plus, for Japanese, Korean or Chinese, a system font that has those characters (found with `fc-match`). Without one
 /// the text shows as boxes, so the status line says so.
 fn install_fonts(ctx: &egui::Context, language: i18n::Language) {
     let mut fonts = egui::FontDefinitions::default();
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().push("Hack".into());
     if language.needs_cjk_font() {
         let lang = match language { i18n::Language::Japanese => "ja", i18n::Language::Korean => "ko", i18n::Language::ChineseTraditional => "zh-tw", _ => "zh-cn" };
         let file = std::process::Command::new("fc-match").args(["-f", "%{file}", &format!("sans-serif:lang={lang}")]).output().ok().filter(|output| output.status.success()).map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).into_owned()));
@@ -3004,5 +3005,18 @@ mod gui_feature_tests {
         app.conflict_make_winner(&same.path, "First");
         assert!(app.notice.contains("Make winner:"), "identical copies have no winner to pick: {}", app.notice);
         assert_eq!(order(&app), "Second First");
+    }
+
+    /// The arrows used on buttons and in pack-file rows have a glyph in the normal text font, so they do not show as boxes.
+    #[test]
+    fn arrow_labels_have_glyphs_in_the_normal_font() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, i18n::Language::English);
+        // New fonts are taken up at the start of the next frame.
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_ui| {});
+        output.textures_delta.clear();
+        for arrows in ["▲▼", "→"] {
+            assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::proportional(14.0), arrows)), "{arrows} would show as a box");
+        }
     }
 }

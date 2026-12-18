@@ -5,7 +5,8 @@ is bumped together with every entry here.
 
 ## Unreleased
 
-- The Bundles page and its keys (`B` in the TUI, `n` on Mods) are gone; packing loose mods into one shared BA2 moves to the standalone b_for_bundle app. Archive browsing, extraction, previews and the conflict browser stay. A bundle archive you already built stays in the library as an ordinary BA2 mod, and its member mods stay disabled until you turn them back on.
+- GUI: the previous and next buttons beside **Find a mod by name**, and the arrow between a pack file and its destination, show their arrows. Before, they were empty boxes.
+- The Bundles page and its keys (`B` in the TUI, `n` on Mods) are gone; packing loose mods into one shared BA2 moves to the standalone [B for Bundle](https://github.com/o1crimsor1o/b_for_bundle) app. Archive browsing, extraction, previews and the conflict browser stay. A bundle archive you already built stays in the library as an ordinary BA2 mod, and its member mods stay disabled until you turn them back on.
 
 ## 0.41.2
 
