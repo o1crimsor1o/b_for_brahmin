@@ -15,7 +15,6 @@ pub mod anim;
 pub mod archive;
 pub mod attached;
 pub mod branches;
-pub mod bundles;
 pub mod ba2;
 pub mod ba2edit;
 pub mod conflicts;
@@ -202,8 +201,6 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub seven_zip: Option<PathBuf>,
     /// The interface language as a code such as `de-DE` (see [`i18n`]); `None` follows the system.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub language: Option<String>,
-    /// Sets of loose-file mods packed into one shared BA2 (see [`bundles`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")] pub bundles: Vec<bundles::Bundle>,
     /// Game INI keys set from mods' `Fallout76Custom.ini`/`Fallout76Prefs.ini` snippets, with their previous values (see [`merge`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub ini_merges: Vec<merge::IniMerge>,
     /// Mods allowed to replace files the game shipped (after a backup), by name. Every other mod is refused, as before.
@@ -246,7 +243,7 @@ impl State {
     }
 }
 impl Default for State {
-    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, bundles: Vec::new(), ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), nsfw_mods: Default::default(), pack_dependencies: Vec::new(), launch_setup: None } }
+    fn default() -> Self { Self { game_dir: None, prefix: None, theme: ThemeId::default(), theme_id: String::new(), virtual_mode: true, virtual_mode_configured: false, managed_archive_aliases: Vec::new(), managed_source_archive_names: Vec::new(), initial_ini_import_done: false, mods: Vec::new(), groups: Vec::new(), profiles: Vec::new(), deployed_files: Vec::new(), deployment_pending: false, parked_branches: Vec::new(), seven_zip: None, language: None, ini_merges: Vec::new(), replace_game_files: Vec::new(), seen_builds: Default::default(), downloads_dir: None, handled_downloads: Vec::new(), mod_configs_dir: None, library_dir: None, attached_files: Default::default(), nsfw_mods: Default::default(), pack_dependencies: Vec::new(), launch_setup: None } }
 }
 
 /// Return the game INI key for an archive list.
@@ -693,6 +690,16 @@ mod tests {
         assert!(state.mods.is_empty() && state.deployed_files.is_empty() && !state.deployment_pending);
         let old_mod: ModEntry = serde_json::from_str(r#"{"name":"m","source":"/x","enabled":true}"#).unwrap();
         assert!(old_mod.archive_list == ArchiveList::Index && old_mod.load_order == 0 && old_mod.group.is_none());
+    }
+
+    /// Guards that a state file saved while the Bundles page existed still loads, and that the next save drops the bundle records.
+    #[test]
+    fn state_with_removed_bundles_field_still_loads() {
+        let json = r#"{"game_dir":null,"prefix":null,"mods":[{"name":"Pack - Bundle.ba2","source":"/lib/Pack - Bundle.ba2","enabled":true}],
+            "bundles":[{"name":"Pack","members":["A"],"archives":["Pack - Bundle.ba2"],"stale":false}]}"#;
+        let state: State = serde_json::from_str(json).unwrap();
+        assert_eq!(state.mods[0].name, "Pack - Bundle.ba2", "a built bundle archive stays as an ordinary mod");
+        assert!(!serde_json::to_string(&state).unwrap().contains("\"bundles\""));
     }
 
     #[test]

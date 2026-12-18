@@ -50,7 +50,7 @@ impl Section {
         use Feature::*;
         match self {
             Self::Dashboard => &[Dashboard],
-            Self::Mods => &[Mods, Groups, Profiles, Archives, Bundles, Conflicts],
+            Self::Mods => &[Mods, Groups, Profiles, Archives, Conflicts],
             Self::System => &[Tweaks, Pipboy, IniEditor],
             Self::InGame => &[InGame],
             Self::Settings => &[Settings, Themes, Backups],
@@ -88,8 +88,6 @@ pub enum Feature {
     Activity,
     /// Manager preferences and upkeep actions.
     Settings,
-    /// Loose-file archive bundles.
-    Bundles,
     /// Application and build information.
     About,
     /// Editors for installed mod configuration.
@@ -98,9 +96,9 @@ pub enum Feature {
 
 impl Feature {
     /// Every feature, in navigation order.
-    pub const ALL: [Feature; 16] = [
+    pub const ALL: [Feature; 15] = [
         Feature::Dashboard,
-        Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Archives, Feature::Bundles, Feature::Conflicts,
+        Feature::Mods, Feature::Groups, Feature::Profiles, Feature::Archives, Feature::Conflicts,
         Feature::Tweaks, Feature::Pipboy, Feature::IniEditor,
         Feature::InGame,
         Feature::Settings, Feature::Themes, Feature::Backups,
@@ -111,7 +109,7 @@ impl Feature {
     pub fn title(self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard", Self::Mods => "Mods", Self::Groups => "Groups", Self::Profiles => "Profiles", Self::Tweaks => "Tweaks", Self::Pipboy => "Pip-Boy",
-            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings", Self::Bundles => "Bundles", Self::About => "About", Self::InGame => "In-game config",
+            Self::Themes => "Themes", Self::IniEditor => "INI editor", Self::Archives => "Archives", Self::Conflicts => "Conflicts", Self::Backups => "Backups", Self::Activity => "Activity", Self::Settings => "Settings", Self::About => "About", Self::InGame => "In-game config",
         }
     }
     /// Return the localized short description of the page.
@@ -130,7 +128,6 @@ impl Feature {
             Self::Backups => tr!("Restore INI and deployment backups"),
             Self::Activity => tr!("What the manager did, newest first"),
             Self::Settings => tr!("Paths, 7-Zip, deployment mode, where files are kept, and upkeep"),
-            Self::Bundles => tr!("Pack several loose-file mods into one shared BA2"),
             Self::InGame => tr!("Edit installed Fallout 76 mod configuration files"),
             Self::About => tr!("Version, build, install, helper programs and where files are kept"),
         }
@@ -139,7 +136,7 @@ impl Feature {
     pub fn name(self) -> &'static str {
         let key = match self {
             Self::Dashboard => "dashboard", Self::Mods => "mods", Self::Profiles => "profiles", Self::Tweaks => "tweaks", Self::Pipboy => "pip_boy", Self::IniEditor => "ini_editor_title",
-            Self::Conflicts => "stat_conflicts", Self::Activity => "activity_log", Self::Settings => "settings", Self::Bundles => "mod_bundles",
+            Self::Conflicts => "stat_conflicts", Self::Activity => "activity_log", Self::Settings => "settings",
             Self::Groups | Self::Themes | Self::Archives | Self::Backups => return self.title(),
             Self::About => return tr!("About"),
             Self::InGame => return tr!("In-game config"),

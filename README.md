@@ -69,7 +69,6 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 - **Live and PTS:** each has its own game folder, prefix and deployed files. Mods, load order and profiles are shared.
 - **Conflicts:** finds files that several mods provide and compares their contents. You can make any mod the winner.
 - **BA2 tools:** list, extract, build and edit archives. Preview textures, meshes, animations and sounds.
-- **Bundles:** pack several loose-file mods into one BA2.
 - **Config files:** attach loose INI, JSON, or XML files to a mod, merge config files that mods share, and apply game INI snippets that are undone when the mod goes.
 - **Tweaks and Pip-Boy colors:** the original app's 47 tweaks with presets, and exact RGB for the Pip-Boy, Quick-Boy and Power Armor screens.
 - **Health check:** checks paths, mods, deployed files, INI archive lists and game updates. The Dashboard links each problem to the page that fixes it.
@@ -78,7 +77,7 @@ In the TUI, `?` shows the keys of the open page. Every key is listed in `man b-f
 
 ## Navigation
 
-**Mods** contains the mod library, Groups, Profiles, Archives, Bundles, and Conflicts. **Game config (system)** contains Tweaks, Pip-Boy colors, and the INI editor. **Settings** contains Themes and Backups. **About** shows recent activity and links to the full log.
+**Mods** contains the mod library, Groups, Profiles, Archives, and Conflicts. **Game config (system)** contains Tweaks, Pip-Boy colors, and the INI editor. **Settings** contains Themes and Backups. **About** shows recent activity and links to the full log.
 
 ## In-game config
 

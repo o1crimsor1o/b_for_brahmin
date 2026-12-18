@@ -65,7 +65,7 @@ pub fn sections(state: &State, state_file: &Path, extra: Vec<(&'static str, Stri
     let library = vec![
         (tr!("Mods"), tr!("{total}: {enabled} enabled, {archives} BA2, {loose} loose", total = state.mods.len(), enabled = state.mods.iter().filter(|entry| entry.enabled).count(), archives, loose = state.mods.len() - archives)),
         (tr!("Attached files"), state.attached_files.values().map(Vec::len).sum::<usize>().to_string()),
-        (tr!("Bundles"), state.bundles.len().to_string()), (tr!("Profiles"), state.profiles.len().to_string()), (tr!("Groups"), state.groups.len().to_string()),
+        (tr!("Profiles"), state.profiles.len().to_string()), (tr!("Groups"), state.groups.len().to_string()),
         (tr!("Language"), i18n::current().native_name().to_string()),
     ];
     let path = std::env::var_os("PATH").unwrap_or_default();
