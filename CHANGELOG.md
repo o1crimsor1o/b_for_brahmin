@@ -3,7 +3,7 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
-## Unreleased
+## 0.42.0
 
 - Building or editing a BA2 stores sound, interface, strings, script and misc files uncompressed, as the game's own archives do. Before, every file was compressed, which can keep sounds from playing.
 - GUI: the previous and next buttons beside **Find a mod by name**, and the arrow between a pack file and its destination, show their arrows. Before, they were empty boxes.

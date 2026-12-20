@@ -1,5 +1,5 @@
 Name:           b-for-brahmin
-Version:        0.41.2
+Version:        0.42.0
 Release:        1%{?dist}
 Summary:        Fallout 76 mod manager and tools for Linux
 License:        MIT
@@ -61,6 +61,10 @@ cargo test --frozen --all-targets
 %{_mandir}/man1/b-for-brahmin-tui.1*
 
 %changelog
+* Sat Dec 19 2026 o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com> - 0.42.0-1
+- Store sound, interface, strings, script and misc files uncompressed in BA2s.
+- Move loose-mod bundling to the separate B for Bundle app.
+
 * Tue Dec 15 2026 o1CRiMSON1o <166033026+o1crimsor1o@users.noreply.github.com> - 0.41.2-1
 - Jump between mod search matches with F3 in the terminal program.
 
