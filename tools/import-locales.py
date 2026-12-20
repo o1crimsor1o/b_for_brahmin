@@ -12,7 +12,7 @@ import json, os, re, sys
 
 # Upstream keys whose English differs in meaning from ours.
 EXCLUDED = {"tweak_fpscap_desc", "tweak_vsync_warning"}
-FIXED = ["dashboard", "mods", "profiles", "tweaks", "pip_boy", "ini_editor_title", "stat_conflicts", "activity_log", "settings", "mod_bundles",
+FIXED = ["dashboard", "mods", "profiles", "tweaks", "pip_boy", "ini_editor_title", "stat_conflicts", "activity_log", "settings",
          "cat_performance", "cat_graphics", "cat_network", "interface_tab_pipboy", "interface_tab_quickboy", "interface_tab_pa",
          "preset_classic", "preset_amber", "preset_blue", "preset_white", "ui_language_label",
          "save", "cancel", "refresh", "close", "edit", "preview", "rename", "create", "remove", "switch", "save_changes", "preview_audio_play"]

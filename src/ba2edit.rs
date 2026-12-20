@@ -3,7 +3,7 @@
 //! archive is backed up and only then replaced, so a failure leaves it as it was.
 
 use crate::tr;
-use crate::{activity, ba2, bundles, fold_path, library, State};
+use crate::{activity, ba2, fold_path, library, State};
 use anyhow::{Context, Result};
 use std::{fs, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
@@ -75,7 +75,6 @@ fn save_text_unlogged(state: &mut State, state_file: &Path, index: usize, name: 
     let backup = outcome?;
     let mut message = tr!("Saved {name} in {name2} and repacked it; the previous archive is kept at {backup}", name, name2 = entry.name, backup = backup.display());
     if entry.enabled { state.deployment_pending = true; state.save_to(state_file)?; message += tr!(". Deploy to apply it"); }
-    if bundles::is_bundle_archive(state, &entry.name) { message += tr!(". This is a bundle's archive: rebuilding the bundle replaces it and drops this edit; edit the member mod instead to keep it"); }
     Ok(message)
 }
 

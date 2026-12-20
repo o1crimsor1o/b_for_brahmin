@@ -3,6 +3,12 @@
 Newest version first. The version number in Cargo.toml and in the two man pages
 is bumped together with every entry here.
 
+## 0.42.0
+
+- Building or editing a BA2 stores sound, interface, strings, script and misc files uncompressed, as the game's own archives do. Before, every file was compressed, which can keep sounds from playing.
+- GUI: the previous and next buttons beside **Find a mod by name**, and the arrow between a pack file and its destination, show their arrows. Before, they were empty boxes.
+- The Bundles page and its keys (`B` in the TUI, `n` on Mods) are gone; packing loose mods into one shared BA2 moves to the standalone [B for Bundle](https://github.com/o1crimsor1o/b_for_bundle) app. Archive browsing, extraction, previews and the conflict browser stay. A bundle archive you already built stays in the library as an ordinary BA2 mod, and its member mods stay disabled until you turn them back on.
+
 ## 0.41.2
 
 - TUI: Enter in the Mods page search keeps the typed text, and F3 / Shift+F3 jump to the next or previous matching mod, wrapping round. The notice names the mod and which match it is ("match 2 of 5").

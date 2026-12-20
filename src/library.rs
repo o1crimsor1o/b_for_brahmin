@@ -296,7 +296,7 @@ fn import_archive_unlogged(state: &mut State, state_file: &Path, path: &Path) ->
     Ok(Added { names, message: tr!("Imported {name}. Deploy to apply it.", name) })
 }
 
-/// Move the whole library to `to` (an empty or new folder) and point everything at it: each mod's source, bundle archives and the
+/// Move the whole library to `to` (an empty or new folder) and point everything at it: each mod's source, attached files and the
 /// manager's symlinks in the game (rewritten in place, so nothing needs to be deployed again and the INI lists stay as they are).
 /// A rename when both are on one filesystem, else a copy that removes the old folder only once everything is in place.
 pub fn move_library(state: &mut State, state_file: &Path, to: &Path) -> Result<String> {
@@ -619,10 +619,6 @@ fn add_files_unlogged(state: &mut State, state_file: &Path, index: usize, source
     let replaced = placed.iter().filter(|(_, replaced)| *replaced).count();
     let added = placed.len() - replaced;
     let message = tr!("Added {added} and replaced {replaced} file(s) in {name}{enabled}", added, replaced, name = entry.name, enabled = if entry.enabled { ". Deploy to apply them." } else { "" });
-    if crate::bundles::bundle_of(state, &entry.name).is_some() {
-        crate::bundles::mark_changed(state, &entry.name);
-        state.save_to(state_file).context(tr!("the files were added, but marking the mod's bundle for a rebuild could not be saved"))?;
-    }
     Ok(FilesAdded { added, replaced, message })
 }
 
@@ -723,23 +719,14 @@ fn trash_mod(state: &mut State, state_file: &Path, index: usize, entry: &ModEntr
         if let Err(error) = result { put_back(&moved); return Err(error.context(tr!("moving {path} into the Trash", path = from.display()))); }
         moved.push((from, to));
     }
-    let before = (state.mods.clone(), state.bundles.clone(), state.attached_files.clone(), state.replace_game_files.clone());
+    let before = (state.mods.clone(), state.attached_files.clone(), state.replace_game_files.clone());
     state.mods.remove(index);
     // its permission to replace game files goes too, so a later mod of the same name does not inherit it
     state.attached_files.remove(&entry.name);
     state.replace_game_files.retain(|name| !name.eq_ignore_ascii_case(&entry.name));
     modorder::renumber(&mut state.mods);
-    // A trashed member leaves its bundle (which then needs a rebuild); a trashed bundle archive is no longer the bundle's.
-    for bundle in &mut state.bundles {
-        let before_members = bundle.members.len();
-        bundle.members.retain(|member| !member.eq_ignore_ascii_case(&entry.name));
-        if bundle.members.len() != before_members { bundle.stale = true; }
-        bundle.archives.retain(|archive| !archive.eq_ignore_ascii_case(&entry.name));
-    }
-    // a bundle left with no members goes too; its archives stay, as ordinary mods
-    state.bundles.retain(|bundle| !bundle.members.is_empty());
     if let Err(error) = state.save_to(state_file) {
-        (state.mods, state.bundles, state.attached_files, state.replace_game_files) = before;
+        (state.mods, state.attached_files, state.replace_game_files) = before;
         put_back(&moved);
         return Err(error);
     }
@@ -1083,16 +1070,6 @@ mod tests {
     }
 
     #[test]
-    fn trashing_the_last_member_of_a_bundle_removes_the_bundle() {
-        let (dir, mut state, state_file) = setup("lib-remove-bundle");
-        dir.write("in/A/Meshes/a.nif", b"x");
-        import_folder(&mut state, &state_file, &dir.path().join("in/A")).unwrap();
-        crate::bundles::add_member(&mut state, &state_file, "Pack", 0).unwrap();
-        remove_mod(&mut state, &state_file, 0).unwrap();
-        assert!(state.bundles.is_empty() && saved(&state_file).bundles.is_empty());
-    }
-
-    #[test]
     fn removing_a_mod_takes_its_attached_files_into_the_same_trash_folder() {
         let (dir, mut state, state_file) = setup("lib-remove-attached");
         dir.write("in/A/a.txt", b"x");
@@ -1120,25 +1097,6 @@ mod tests {
         state.attached_files.insert("A".into(), vec![crate::attached::Attached { source: root.join("link.ini"), path: PathBuf::from("link.ini") }]);
         assert!(remove_mod(&mut state, &state_file, 0).unwrap_err().to_string().contains("not a file in the library's attachment folder"));
         assert!(outside.is_file() && root.join("link.ini").exists() && legacy_mods_dir(&state_file).join("A/a.txt").is_file() && state.mods.len() == 1);
-    }
-
-    #[test]
-    fn trashing_or_changing_a_bundle_member_keeps_the_bundle_in_step() {
-        let (dir, mut state, state_file) = setup("lib-bundle-sync");
-        for name in ["A", "B"] { dir.write(&format!("in/{name}/Meshes/{name}.nif"), b"x"); import_folder(&mut state, &state_file, &dir.path().join(format!("in/{name}"))).unwrap(); }
-        crate::bundles::add_member(&mut state, &state_file, "Pack", 0).unwrap();
-        crate::bundles::add_member(&mut state, &state_file, "Pack", 1).unwrap();
-        crate::bundles::build(&mut state, &state_file, "Pack").unwrap();
-        let extra = dir.write("loose/c.nif", b"c");
-        add_files(&mut state, &state_file, 0, &[extra], Path::new("Meshes")).unwrap();
-        assert!(state.bundles[0].stale, "changing a member's files means the bundle needs a rebuild");
-        crate::bundles::build(&mut state, &state_file, "Pack").unwrap();
-        remove_mod(&mut state, &state_file, 1).unwrap();
-        assert_eq!((state.bundles[0].members.clone(), state.bundles[0].stale), (vec!["A".to_string()], true));
-        let archive = state.mods.iter().position(|entry| entry.name == "Pack - Bundle.ba2").unwrap();
-        state.mods[archive].enabled = false;
-        remove_mod(&mut state, &state_file, archive).unwrap();
-        assert!(state.bundles[0].archives.is_empty() && !state.bundles[0].is_built());
     }
 
     #[test]

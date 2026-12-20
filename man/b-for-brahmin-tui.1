@@ -1,4 +1,4 @@
-.TH B-FOR-BRAHMIN-TUI 1 "2026-12-15" "b-for-brahmin-tui 0.41.2" "User Commands"
+.TH B-FOR-BRAHMIN-TUI 1 "2026-12-19" "b-for-brahmin-tui 0.42.0" "User Commands"
 .SH NAME
 b-for-brahmin-tui \- B for Brahmin tools for Fallout 76 in a Linux terminal
 .SH SYNOPSIS
@@ -73,14 +73,11 @@ Open Dashboard, Mods, Profiles, Configuration, BA2, Conflicts, Backups, Tweaks, 
 .B t
 Open the Themes page.
 .TP
-.B B
-Open the Bundles page. A bundle packs several loose-file mods into one shared BA2: p builds the selected bundle (members merged in load order, a later one winning a shared file, into NAME - Bundle.ba2 and NAME - Bundle - Textures.ba2) and disables the members; f adds a file or folder to the bundle's extra-files member; D then y dissolves it, moving the archives to the Trash and enabling the members again. On the Mods page, n puts the selected loose-file mod in a bundle (a new name creates it; a cleared name takes it out).
-.TP
 .B o
 Open the Settings page, grouped into the game install, Live, PTS, mods and deployment, interface and upkeep. Enter changes the selected setting: the active install (switches between Live and PTS), the Live or PTS game folder and Proton prefix (the inactive install's can be set without switching), or the 7-Zip program (type a path; blank 7-Zip uses PATH), detecting paths again, the deployment mode, the language (Enter goes from automatic through each language in turn; automatic follows LC_ALL, LC_MESSAGES or LANG), and, after y, emptying the Trash, removing all but the 10 newest deployment backups, clearing the activity log or resetting the settings (mods, groups and profiles are kept). Paths cannot change while files are deployed. The page lists where the manager keeps its files. Pages, prompts, key help and status messages are translated; tweak texts come from the original F76Manager. Only low-level file-format errors stay English.
 .TP
 .B V
-Open About for recent activity, the app logo beside the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, bundles, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits. j/k scroll it.
+Open About for recent activity, the app logo beside the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits. j/k scroll it.
 .TP
 .B A
 Open Activity under About. The log shows every deploy, undeploy, import, Trash move, BA2 build, file add, backup restore, tweak, Pip-Boy and INI save, profile action, mod list import, launch and branch switch, newest first, with failures marked and the first few specifics of each (files a deploy added, updated or removed, mods a profile turned on or off) indented under it. r refreshes it. The log is activity.jsonl next to the state file and keeps the newest 1000 entries.
@@ -144,7 +141,7 @@ On the Mods page, import the new archives waiting in the downloads folder chosen
 .TP
 .B /
 On the Mods page, find a mod by name. Type part of its name (words in any order, case ignored) and the selection jumps to the first mod that contains them; Up and Down go to the previous or next match, Enter stays there and keeps the search for F3, Esc goes back to where the search started. The list is not narrowed.
-On the BA2 and Bundles pages, search the list. Type words (in any order, case ignored); the list narrows as you type to the entries, or the bundles by name or member, that contain all of them. Enter keeps the search, Esc clears it. Keys then act on the rows shown.
+On the BA2 page, search the archive's entries. Type words (in any order, case ignored); the list narrows as you type to the entries that contain all of them. Enter keeps the search, Esc clears it. Keys then act on the rows shown.
 .TP
 .B F3, Shift+F3
 On the Mods page, jump to the next or previous mod matching the last search kept with Enter, wrapping round at the ends. The notice names the mod and which match it is.

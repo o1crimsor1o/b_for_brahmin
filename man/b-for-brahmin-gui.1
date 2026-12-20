@@ -1,4 +1,4 @@
-.TH B-FOR-BRAHMIN-GUI 1 "2026-12-15" "b-for-brahmin-gui 0.41.2" "User Commands"
+.TH B-FOR-BRAHMIN-GUI 1 "2026-12-19" "b-for-brahmin-gui 0.42.0" "User Commands"
 .SH NAME
 b-for-brahmin-gui \- B for Brahmin desktop tools for Fallout 76 on Linux
 .SH SYNOPSIS
@@ -40,11 +40,9 @@ The may replace checkbox on a mod row lets that mod replace files the game shipp
 .PP
 Deploying merges configuration instead of overwriting it: an .ini, .json or .txt file that is already in the game or that several enabled mods ship is merged in load order, and the game's own copy is put back on undeploy. Fallout76Custom.ini and Fallout76Prefs.ini at the top of a mod set keys in the prefix's INI files, which are undone when the mod is disabled. Files next to a mod's Data folder, and a Root folder, go to the game's install folder.
 .PP
-The Bundles page packs several loose-file mods into one shared BA2. Create a bundle with a mod, add more, then Build: the members are merged in load order (a later one wins a shared file) into NAME - Bundle.ba2 and, with textures, NAME - Bundle - Textures.ba2, and the members are disabled. Add files… and Add folder… copy into the bundle's extra-files member, and Dissolve moves the archives to the Trash and enables the members again.
-.PP
 The Settings page, grouped into the game install, Live, PTS, mods and deployment, interface and upkeep, switches the active install and sets the Live and PTS game folders and Proton prefixes and the 7-Zip program, switches the deployment mode, chooses the language (Automatic follows LC_ALL, LC_MESSAGES or LANG; pages, buttons, hints and status messages are translated, tweak texts come from the original F76Manager, and only low-level file-format errors stay English; Japanese, Korean and Chinese need a system CJK font, found with fc-match), detects paths again, lists where the manager keeps its files, and (after Confirm) empties the Trash, removes all but the 10 newest deployment backups, clears the activity log or resets the settings. Paths cannot change while files are deployed.
 .PP
-The About page shows the app logo with the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, bundles, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits.
+The About page shows the app logo with the version, build time, git commit, target and compiler of this build, the active install, game folder, prefix, Steam build and deploy mode, counts of mods, attached files, profiles and groups, the 7-Zip program and sound player found, where the manager keeps its files, and credits.
 .PP
 The Activity page lists what the manager did, newest first, with failures marked: deploys, imports, saves, profile actions, launches and branch switches. It reads the same log as the TUI.
 .PP
@@ -68,7 +66,7 @@ Attach… on a mod row lists the files in the Data folder of the mod library; ti
 .PP
 On the Profiles page, Rename edits the name on the profile's row (Enter or Save name), and each profile has a Live/PTS list. A profile for one install switches to it when loaded or launched. Create group from profile makes a standalone group using the profile's enabled mods. Profile groups selects linked groups. Loading enables individually saved mods and current group members. Export profile for publisher saves the selected profile as b_for_brahmin_export.json for import as a downloader preset. Edit members on Groups opens the full mod list with current members checked.
 .SH NAVIGATION
-Mods contains Groups, Profiles, Archives, Bundles, and Conflicts. Game config (system) contains Tweaks, Pip-Boy colors, and the INI editor. About shows recent activity and links to the full log. Themes and Backups are under Settings.
+Mods contains Groups, Profiles, Archives, and Conflicts. Game config (system) contains Tweaks, Pip-Boy colors, and the INI editor. About shows recent activity and links to the full log. Themes and Backups are under Settings.
 .P
 In-game config scans the library's MOD_CONFIGS directory and attachment folder for six supported mod configs. Set a different scan folder in Settings. It prefers regular library sources and can also detect the six known files in the active installation's Data folder. Missing or unsafe files cannot be edited. Each mod has a tab with its file location. Settings offers toggles, sliders, choices, and list or rule editing. Full file offers highlighted JSON or JSON5. Save validates the format and known options, checks for outside changes, and backs up the original. Use the editor's Backups menu to review and restore older versions. VATS limb choices come from the body part reference linked in the editor.
 .SH SHARED DATA

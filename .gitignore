@@ -37,3 +37,17 @@ Desktop.ini
 
 # Package builds (make deb / rpm / aur)
 /dist/
+
+# Debian package staging and helper files
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper
+/debian/b-for-brahmin/
+/debian/tmp/
+
+# Local editor and agent settings
+/.idea/
+/.vscode/
+/.claude/settings.local.json

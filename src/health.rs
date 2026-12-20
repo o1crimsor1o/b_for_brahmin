@@ -83,7 +83,6 @@ pub fn check(state: &State, state_file: &Path, scan: Scan) -> Vec<Finding> {
     ini_archive_lists(state, &mut findings);
     ini_structure(state, &mut findings);
     profiles(state, &mut findings);
-    bundles(state, &mut findings);
     conflicts(state, scan, &mut findings);
     backups(state_file, &mut findings);
     if archive::find_archive_tool().is_none() { findings.push(Finding::new(Level::Info, tr!("7z/RAR imports"), "Optional support unavailable; install 7zz, 7z, or 7za to import these formats")); }
@@ -279,13 +278,6 @@ fn ini_structure(state: &State, out: &mut Vec<Finding>) {
     if found.is_empty() { out.push(Finding::new(Level::Ok, tr!("INI structure"), format!("{checked} INI file(s) parse cleanly")).go(Feature::IniEditor)); return; }
     let level = if found.iter().any(|(level, _)| *level == Level::Error) { Level::Error } else { Level::Warn };
     out.push(Finding::new(level, tr!("INI structure"), found.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("; ")).go(Feature::IniEditor));
-}
-
-fn bundles(state: &State, out: &mut Vec<Finding>) {
-    if state.bundles.is_empty() { return; }
-    let problems = crate::bundles::problems(state);
-    if problems.is_empty() { out.push(Finding::new(Level::Ok, tr!("Bundles"), tr!("{bundles} bundle(s), all up to date", bundles = state.bundles.len()))); }
-    for problem in problems { out.push(Finding::new(Level::Warn, tr!("Bundles"), problem).go(Feature::Bundles)); }
 }
 
 fn profiles(state: &State, out: &mut Vec<Finding>) {

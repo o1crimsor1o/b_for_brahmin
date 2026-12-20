@@ -256,7 +256,25 @@ pub fn extract_with_limits(path: &Path, target: &Path, limits: &ExtractLimits) -
     }
 }
 
+/// Top folders whose files are stored uncompressed, as every file in them is in the game's own archives.
+const STORED_FOLDERS: [&str; 8] = ["interface", "programs", "sound", "music", "strings", "scripts", "misc", "shadersfx"];
+/// Extensions stored uncompressed in any folder: sound, voice, lip sync, menus and string tables.
+const STORED_EXTENSIONS: [&str; 8] = ["xwm", "wav", "fuz", "lip", "swf", "strings", "dlstrings", "ilstrings"];
+
+/// Returns whether a file goes into the general archive uncompressed. `archive_name` is its path with forward slashes.
+///
+/// Fallout 76's own archives decide this: sound, interface, strings, scripts and misc files are uncompressed there, while meshes,
+/// materials, animations and textures are compressed. Fallout 76 Quick Configuration documents the same settings for sound, menus
+/// and strings: <https://github.com/FelisDiligens/Fallout76-QuickConfiguration/blob/master/Docs/Fundamentals.md#types-of-assets>.
+/// Each file records its own packed size, so one archive can hold both kinds.
+fn is_stored(archive_name: &str) -> bool {
+    let name = archive_name.to_lowercase();
+    name.split_once('/').is_some_and(|(folder, _)| STORED_FOLDERS.contains(&folder))
+        || name.rsplit_once('.').is_some_and(|(_, ext)| STORED_EXTENSIONS.contains(&ext))
+}
+
 /// Pack loose files into the requested general and texture archives. Return their entry counts in that order.
+/// Files the game's own archives keep uncompressed, such as sound and interface files, are stored that way; the rest are compressed.
 /// Outputs are written in sequence. Use staging paths if both archives must be published together.
 pub fn pack(source: &Path, general_output: Option<&Path>, texture_output: Option<&Path>) -> Result<(usize, usize)> {
     let mut general = GnrlWriter::new();
@@ -286,7 +304,8 @@ pub fn pack(source: &Path, general_output: Option<&Path>, texture_output: Option
             textures.add_texture(&archive_name, bytes).with_context(|| format!("adding DDS texture {}", relative.display()))?;
             texture_count += 1;
         } else {
-            general.add_file(&archive_name, bytes).with_context(|| format!("adding {}", relative.display()))?;
+            let added = if is_stored(&archive_name) { general.add_file_stored(&archive_name, bytes) } else { general.add_file(&archive_name, bytes) };
+            added.with_context(|| format!("adding {}", relative.display()))?;
             general_count += 1;
         }
     }
@@ -403,6 +422,25 @@ mod tests {
         assert_eq!(fs::read(target.join("sound/fx/boom.bin")).unwrap(), [0u8, 1, 2, 3, 255]);
         assert_eq!(fs::read(target.join("strings/empty.txt")).unwrap(), b"");
         assert!(!target.join("Interface").exists());
+    }
+
+    /// Files are compressed or stored as in the game's own archives, by top folder or extension and whatever their letter case.
+    #[test]
+    fn files_are_compressed_as_in_the_games_own_archives() {
+        let dir = TempDir::new("ba2-stored");
+        let data = [7u8; 5000];
+        for name in ["Sound/fx/a.XWM", "Sound/Voice/c.fuz", "Interface/d.swf", "Programs/e.xml", "Music/f.bin", "Strings/g_en.DLSTRINGS", "Scripts/h.pex", "Misc/i.json",
+            "ShadersFX/j.fxp", "Extra/k.swf", "Meshes/l.nif", "Meshes/interface/m.hkx", "Materials/n.bgsm", "loose.txt"] {
+            dir.write(&format!("src/{name}"), &data);
+        }
+        let archive = dir.path().join("out.ba2");
+        pack(&dir.path().join("src"), Some(&archive), None).unwrap();
+        let bytes = fs::read(&archive).unwrap();
+        let read = Archive::read(&bytes).unwrap();
+        let Entries::General(entries) = read.entries() else { panic!("not a general archive") };
+        assert!(entries.iter().all(|entry| read.extract(entry).unwrap() == data));
+        let compressed = entries.iter().filter(|entry| entry.packed_size != 0).map(|entry| entry.path.clone().unwrap()).collect();
+        assert_eq!(folded(compressed), ["loose.txt", "materials/n.bgsm", "meshes/interface/m.hkx", "meshes/l.nif"]);
     }
 
     #[test]
